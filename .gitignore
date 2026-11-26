@@ -1,0 +1,58 @@
+# --- Course material and private process files (never public) ---
+docs/source/
+docs/reviews/
+docs/learn/
+docs/plan/
+docs/progress/STATE.md
+docs/progress/daily/
+.queue/
+
+# --- Secrets and local settings ---
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.claude/worktrees/
+.public-check.local
+
+# --- Generated / runtime data ---
+BUILD_INFO
+data/audio/
+data/*.db
+data/*.db-*
+*.sqlite
+*.sqlite3
+.space-export/
+deploy*.log
+
+# --- Model caches ---
+models/
+.cache/
+huggingface/
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+mutants/
+.mutmut-cache
+
+# --- OS / editors ---
+.DS_Store
+.idea/
+.vscode/
+
+# Local-only design record and progress (SPEC v1.23, ADR-004)
+docs/decisions/
+docs/progress/progress.json

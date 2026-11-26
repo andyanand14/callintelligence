@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "everycall"
+version = "0.0.0"
+description = "EveryCall: call center intelligence system (audio to transcript, QA score and report)"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = { text = "MIT" }
+dependencies = [
+    "langgraph>=1.2",
+    "langchain-core>=1.8",
+    "langchain-openai>=1.8",
+    "langchain-google-genai>=4.3,<4.4",
+    "langchain-groq>=1.2",
+    "langsmith>=0.16",
+    "faster-whisper>=1.2",
+    "pydantic>=2.12",
+    "sqlalchemy>=2.1",
+    "gradio>=5.50,<6",
+    "reportlab>=5.1",
+    "mutagen>=1.48",
+    "python-dotenv>=1.2",
+    "huggingface-hub>=1.33,<2",
+    "httpx>=0.28",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2",
+    "pytest-cov>=7.1",
+    "pytest-socket>=0.8",
+    "pytest-randomly>=5.1",
+    "mutmut>=3.7,<3.8",
+    "ruff>=0.17",
+    "pre-commit>=4.7",
+    "pip-audit>=2.10",
+    "pip-tools>=7.7",
+    "time-machine>=3.6",
+]
+
+[tool.setuptools.packages.find]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

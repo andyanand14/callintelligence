@@ -1,0 +1,58 @@
+PY := $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python; fi)
+UNIT_SUITES := $(wildcard tests/unit tests/security)
+ALL_SUITES := $(wildcard tests/unit tests/security tests/integration)
+
+.DEFAULT_GOAL := help
+.PHONY: help install test test-integration test-all lint format run clean smoke eval check-models docker-build docker-run deploy-space public-check
+
+help: ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
+
+install: ## Install the package with dev extras and pre-commit hooks
+	$(PY) -m pip install --prefer-binary -e ".[dev]"
+	@if [ -f .pre-commit-config.yaml ]; then $(PY) -m pre_commit install; else echo "no .pre-commit-config.yaml yet, skipping pre-commit install"; fi
+
+test: ## Unit and security tests
+	$(PY) -m pytest $(UNIT_SUITES)
+
+test-integration: ## Integration tests (if the suite exists)
+	@if [ -d tests/integration ]; then $(PY) -m pytest tests/integration; else echo "no integration suite yet"; fi
+
+test-all: ## All suites with coverage (fails under 90%)
+	$(PY) -m pytest $(ALL_SUITES) --cov=src --cov-branch --cov-report=term-missing --cov-fail-under=90
+
+lint: ## Ruff check and format check
+	$(PY) -m ruff check .
+	$(PY) -m ruff format --check .
+
+format: ## Auto-format and fix
+	$(PY) -m ruff format .
+	$(PY) -m ruff check --fix .
+
+run: ## Run the app on http://localhost:7860
+	@if [ -f app.py ]; then $(PY) app.py; else echo "app.py arrives in S2a"; fi
+
+clean: ## Remove caches and build artefacts
+	rm -rf .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov build dist *.egg-info src/*.egg-info mutants
+	find . -name __pycache__ -type d -not -path "./.venv/*" -prune -exec rm -rf {} +
+
+smoke: ## Live smoke checks (manual)
+	@echo "arrives in S2b"
+
+eval: ## Eval harness (manual)
+	@echo "not yet, arrives at M4"
+
+check-models: ## One tiny call per provider (manual)
+	@echo "not yet, arrives at M4"
+
+docker-build: ## Build the image
+	@echo "arrives in S2a"
+
+docker-run: ## Run the image on :7860
+	@echo "arrives in S2a"
+
+deploy-space: ## Deploy to the HF Space (window rules apply)
+	@echo "arrives in S2b"
+
+public-check: ## Scan for secrets, personal details, course text
+	@echo "arrives in S3a"
