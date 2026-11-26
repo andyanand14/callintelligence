@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.22 · 2026-11-24 |
+| **Version** | 1.23 · 2026-11-25 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -488,7 +488,7 @@ On the Space, a banner reads: "Demo storage resets on restart."
 
 ### 12.4 Build Progress (`SHOW_PROGRESS_TAB`)
 
-Renders `docs/progress/progress.json`:
+Renders `docs/progress/progress.json` (local, git-ignored; `deploy_space.sh` copies it into the exported tree and `make docker-build` into the build context, like `BUILD_INFO`; if it is missing the tab shows "No progress data yet"):
 - the milestone table (✅/🟡/⏳, release, date);
 - the current tests and coverage;
 - whether the milestone review passed (✅/⏳ only; scores and review text stay local, §21.4);
@@ -514,14 +514,14 @@ Renders `docs/progress/progress.json`:
 | `SESSION_ID_SALT` | not needed | not needed | Space secret (random, set once, kept across restarts) |
 | Limits | none | none | sleeps after ~48 h idle; upload size and rate limits; public-demo banner |
 
-**Build info.** `scripts/version.sh` computes the version and sha; `make docker-build` and `deploy_space.sh` write them into a `BUILD_INFO` file. `make docker-build` writes it before `docker build`; `deploy_space.sh` writes it into the exported tree, because the Space builds the image itself and can't receive build args. The Dockerfile uses `COPY BUILD_INFO* /app/` (a wildcard, so a missing file is not an error): a plain `docker build .` from a clean clone must succeed, and its footer then shows `dev+unknown` (§12). `BUILD_INFO` is generated and git-ignored. (`git archive` exports no `.git`, so the version can't be read at runtime.)
+**Build info.** `scripts/version.sh` computes the version and sha; `make docker-build` and `deploy_space.sh` write them into a `BUILD_INFO` file. `make docker-build` writes it before `docker build`; `deploy_space.sh` writes it into the exported tree, because the Space builds the image itself and can't receive build args. The Dockerfile uses `COPY app.py BUILD_INFO* /app/` (a wildcard, so a missing file is not an error; it sits next to a file that always exists because the legacy builder rejects a lone wildcard that matches nothing): a plain `docker build .` from a clean clone must succeed, and its footer then shows `dev+unknown` (§12). `BUILD_INFO` is generated and git-ignored. (`git archive` exports no `.git`, so the version can't be read at runtime.)
 
 **Space container contract.** The image runs as non-root uid 1000. `HF_HOME` and the faster-whisper cache (`tiny`) are baked at build into a path that user owns; `WORKDIR` is writable; a `HEALTHCHECK` GETs `/`.
 
 **Version string.** One helper, `scripts/version.sh [<ref>]` (default `HEAD`), computes it for the given ref; `deploy_space.sh` passes the deployed `TAG` or commit, so `BUILD_INFO` always describes the exported tree, including on rollback, and `smoke.py` compares the footer with `version.sh <deployed ref>`. It returns the exact tag if `<ref>` is tagged (`git describe --tags --exact-match --match 'v*' <ref>`), otherwise `v0.0.0-<short sha>` before any tag, or `<last tag>-<short sha>` after one. No `-dirty` suffix (deploys export a commit). `make run`, `make docker-build` and `deploy_space.sh` all use it, and `BUILD_INFO` falls back to the `APP_VERSION`/`GIT_SHA` env vars that `make run` exports. `smoke.py` requires an exact tag match at a milestone gate and accepts `<…>-<sha>` with the matching commit between gates.
 
 **Deploy:** `scripts/deploy_space.sh [TAG=<tag>]` (defaults to the latest commit; `TAG=<prev>` is the rollback path; at M0 there is no previous tag, so redeploy the last good commit):
-1. exports a clean tree (`git archive`) plus the generated `BUILD_INFO`: `src` (including `agents/prompts/`), `app.py`, `pyproject.toml`, `requirements.lock`, `data/samples`, `docs/progress/progress.json`, `README.md`, `LICENSE` (once it exists), `Dockerfile` and `.dockerignore`. Paths that don't exist yet at that commit are skipped, not an error;
+1. exports a clean tree (`git archive`) plus the generated `BUILD_INFO` and a copy of the local `docs/progress/progress.json`: `src` (including `agents/prompts/`), `app.py`, `pyproject.toml`, `requirements.lock`, `data/samples`, `README.md`, `LICENSE` (once it exists), `Dockerfile` and `.dockerignore`. Paths that don't exist yet at that commit are skipped, not an error;
 2. prepends the Space front matter (`sdk: docker`, `app_port: 7860`) to the exported `README.md` (the committed README has none);
 3. inits a throwaway git repo in the export folder, commits, and runs `git push --force space HEAD:main` (the Space history is disposable; the force push is covered by the R3 yes to create the Space, and it makes rollback with `TAG=<prev>` work).
 
@@ -708,6 +708,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.20 draft | 2026-11-23 | Revision: clean-clone `docker build`, Space README front matter, pre-M5 `error_step`, CI vs local public checks | — |
 | 1.21 | 2026-11-24 | Spec-gate fixes: REQ-TST-04 (unit/integration/security suite content per [RD] 5.9), 14 Pydantic models (`InjectionResult` promoted to `state.py`), cache-at-redaction deviation recorded in ADR-002 (§10 note, Q5). **Spec approved** | Learner, 2026-11-24 |
 | 1.22 | 2026-11-24 | ADR-001 accepted (option A: HF Docker Space on a paid personal tier, since Docker/Gradio Spaces are no longer free to create). REQ-DEP-09 source corrected: [RD] §11 requires only the public repo; the live demo is this spec's own goal. No behaviour change | Learner, 2026-11-24 |
+| 1.23 | 2026-11-25 | ADR-004: ADRs (`docs/decisions/`) and `docs/progress/progress.json` become local-only (learner decision); the deploy copies `progress.json` into the build like `BUILD_INFO`. §13 Dockerfile line is `COPY app.py BUILD_INFO* /app/` (legacy builder) | Learner, 2026-11-25 |
 
 ---
 
@@ -765,20 +766,20 @@ everycall/                                   M
     ├── process/ORCHESTRATOR-PROMPT.md   how the build is run               (exists)
     ├── source/ 🔒             course documents (+ .md copies)               (local only; learner adds at setup)
     ├── architecture.md        mermaid diagrams                             M0 → M5
-    ├── decisions/             ADR-000 template, ADR-001 hosting, ADR-002 conflicts (all M0 S1), later ADRs   M0 →
+    ├── decisions/             ADR-*.md 🔒 (local design record; git-ignored since v1.23)   M0 →
     ├── plan/ 🔒                  ROADMAP.md, M<n>/PLAN.md, M<n>/S<k>.md        M0 →
-    ├── progress/              progress.json (committed) · STATE.md 🔒, daily/ 🔒   M0 →
+    ├── progress/              progress.json 🔒 (copied into deploys) · STATE.md 🔒, daily/ 🔒   M0 →
     ├── reviews/ 🔒            RUBRIC-MATRIX.md, M<n>-selfcheck.md, M<n>-review.md, (local only, never committed; §21.3)   created locally in M0, never tracked
     ├── learn/ 🔒                 local study notes (per-slice notes, glossary, practice Q&A, M7 walkthrough)   M0 →
     ├── eval.md                                                             M4
     ├── images/                README screenshots (synthetic data only)     M7
-🔒 also git-ignored: BUILD_INFO (generated), .claude/worktrees/, docs/reviews/, docs/learn/, docs/plan/, .env, .queue/, docs/progress/STATE.md, docs/progress/daily/, .claude/settings.local.json, .public-check.local, model caches, .venv/, __pycache__/, .coverage, htmlcov/
+🔒 also git-ignored: BUILD_INFO (generated), docs/decisions/, docs/progress/progress.json, .claude/worktrees/, docs/reviews/, docs/learn/, docs/plan/, .env, .queue/, docs/progress/STATE.md, docs/progress/daily/, .claude/settings.local.json, .public-check.local, model caches, .venv/, __pycache__/, .coverage, htmlcov/
 ```
 
 ### 21.2 How the structure is created (milestone by milestone)
 
 - **The M column** is when an item first gets real content.
-- **M0 S1** creates only: root files (`pyproject.toml` + lock, `Makefile`, `.gitignore`, `README.md` stub, `CHANGELOG.md` header, `.env.example` header — every §11 variable by M1), `docs/architecture.md` (the §4.1 layer diagram), a stub `docs/progress/progress.json`, `data/samples/.gitkeep`, `.claude/commands/ec-resume.md`, `docs/decisions/ADR-000-template.md`, `ADR-001-hosting.md` and `ADR-002-source-conflicts.md` (drafted in the first session); `src/` with `ui/`, `services/`, `utils/` packages (empty `__init__.py`); `tests/unit/` and `conftest.py`; `scripts/`; and the `docs/` subfolders (`decisions`, `plan`, `progress`, `reviews`, `learn`) (`decisions/` and `progress/` are tracked through their real files; `plan/`, `reviews/` and `learn/` are created locally and stay git-ignored, with no `.gitkeep`). No product logic.
+- **M0 S1** creates only: root files (`pyproject.toml` + lock, `Makefile`, `.gitignore`, `README.md` stub, `CHANGELOG.md` header, `.env.example` header — every §11 variable by M1), `docs/architecture.md` (the §4.1 layer diagram), a local stub `docs/progress/progress.json` 🔒, `data/samples/.gitkeep`, `.claude/commands/ec-resume.md`, the local ADRs 🔒 `docs/decisions/ADR-000-template.md`, `ADR-001-hosting.md` and `ADR-002-source-conflicts.md` (drafted in the first session); `src/` with `ui/`, `services/`, `utils/` packages (empty `__init__.py`); `tests/unit/` and `conftest.py`; `scripts/`; and the `docs/` subfolders (`decisions`, `plan`, `progress`, `reviews`, `learn`) (`decisions/`, `plan/`, `reviews/`, `learn/` and `progress/`'s files are created locally and stay git-ignored, with no `.gitkeep`). No product logic.
 - `graph/` is first created at M1 for `state.py`.
 - `data/samples/` holds a `.gitkeep` from S1; S6 adds the sample files and `data/samples/scripts/`.
 - **Every other folder** (`agents/`, `security/`, `database/`, `tests/integration/`, `tests/security/`) is created by the slice that adds its first real file, per the M column.
@@ -803,11 +804,10 @@ The code is shared publicly, so a file is checked in only if a grader, a user or
 | `data/samples/**` (synthetic audio + generator script) | Demo and tests |
 | `scripts/` (`version.sh`, `deploy_space.sh`, `smoke.py`, `public_check.py`, `make_samples.py`, `eval.py`) | Build, deploy, checks |
 | `.github/` (`workflows/ci.yml`, `dependabot.yml`, `pull_request_template.md`; arrive in S3b), `.gitignore`, `.pre-commit-config.yaml`, `.gitleaks.toml`, `.public-check-allow` | CI and hygiene |
-| `docs/spec/SPEC.md`, `docs/architecture.md`, `docs/eval.md`, `docs/decisions/ADR-*.md` | Design, trade-offs and measured results for graders and readers |
-| `docs/progress/progress.json` | Feeds the Build Progress tab |
+| `docs/spec/SPEC.md`, `docs/architecture.md`, `docs/eval.md` | Design, trade-offs and measured results for graders and readers |
 | `CLAUDE.md`, `docs/process/ORCHESTRATOR-PROMPT.md`, `.claude/commands/ec-resume.md` | Shows the AI-assisted build process; generic; course files are referred to only as `docs/source/requirements.md`, `rubric.md` and `milestones.md`. If moved local, CLAUDE.md's links to them become dead and the README must not point to them. The learner can move these to local before v1.0.0 (one ADR line) |
 
-**Never checked in:** `docs/reviews/` (all reviews and scores), `docs/learn/` (local study notes), `docs/plan/`, `docs/progress/STATE.md`, deploy logs and the export folder, `docs/progress/daily/`, `docs/source/`, `.queue/`, `.env`, `.claude/settings.local.json`, `.public-check.local`, `BUILD_INFO`, `data/audio/`, `data/*.db`, model caches, `.venv/`, `__pycache__/`, `.coverage`, `htmlcov/`.
+**Never checked in:** `docs/reviews/` (all reviews and scores), `docs/decisions/` (ADRs), `docs/progress/progress.json`, `docs/learn/` (local study notes), `docs/plan/`, `docs/progress/STATE.md`, deploy logs and the export folder, `docs/progress/daily/`, `docs/source/`, `.queue/`, `.env`, `.claude/settings.local.json`, `.public-check.local`, `BUILD_INFO`, `data/audio/`, `data/*.db`, model caches, `.venv/`, `__pycache__/`, `.coverage`, `htmlcov/`.
 
 **Before every check-in** the orchestrator shows the learner `git status --short` and confirms that each staged path is on the allowlist. A new path type needs a spec change to this table first.
 
@@ -828,9 +828,9 @@ The code is shared publicly, so a file is checked in only if a grader, a user or
 - **Allowlist** `.public-check-allow` (committed) names the files and lines that describe the rules themselves, the synthetic §8 test values.
 - Scans every tracked file except `docs/source/`.
 
-**What stays local (git-ignored):** `docs/progress/STATE.md`, `docs/progress/daily/`, `.queue/`, `.claude/settings.local.json`, `.public-check.local`, `.env`. Also local: `docs/learn/` (learning notes, walkthrough notes, glossary) and `docs/plan/` (slice cards). They are personal study material, not part of the product. Committed and public: `progress.json` (it drives the Build Progress tab; it holds status, release, date, tests and coverage, and review pass/pending only, never scores).
+**What stays local (git-ignored):** `docs/progress/STATE.md`, `docs/progress/daily/`, `.queue/`, `.claude/settings.local.json`, `.public-check.local`, `.env`. Also local: `docs/learn/` (learning notes, walkthrough notes, glossary) and `docs/plan/` (slice cards). They are personal study material, not part of the product. Also local (v1.23, learner decision): `docs/decisions/` (ADRs) and `docs/progress/progress.json`; the deploy copies `progress.json` into the Space build so the Build Progress tab still works (status, release, date, tests and coverage, and review pass/pending only, never scores).
 
-**Deploy material that stays local.** The Space ID (`HF_SPACE_ID`) and the HF account name live only in the local `.env`; the HF token comes from `huggingface-cli login` (never a file in the repo); provider keys and `SESSION_ID_SALT` are Space secrets set in the HF UI; the export folder, deploy logs and `BUILD_INFO` are temporary and git-ignored. The deploy scripts that are checked in (`deploy_space.sh`, `smoke.py`, `version.sh`) are generic: they read the Space ID and URL from the environment and contain no account names, URLs or tokens. `public_check.py` flags any `huggingface.co/spaces/` or `*.hf.space` URL in tracked files. Public ADRs (including ADR-001), the README and `docs/eval.md` use `<owner>/<space>` placeholders and name no GitHub plan tier or review scores; at v1.0.0 the README demo-link line is added to `.public-check-allow` in the same commit.
+**Deploy material that stays local.** The Space ID (`HF_SPACE_ID`) and the HF account name live only in the local `.env`; the HF token comes from `huggingface-cli login` (never a file in the repo); provider keys and `SESSION_ID_SALT` are Space secrets set in the HF UI; the export folder, deploy logs and `BUILD_INFO` are temporary and git-ignored. The deploy scripts that are checked in (`deploy_space.sh`, `smoke.py`, `version.sh`) are generic: they read the Space ID and URL from the environment and contain no account names, URLs or tokens. `public_check.py` flags any `huggingface.co/spaces/` or `*.hf.space` URL in tracked files. The README and `docs/eval.md` use `<owner>/<space>` placeholders and name no GitHub plan tier or review scores; at v1.0.0 the README demo-link line is added to `.public-check-allow` in the same commit.
 
 **Reviews are private.** All of `docs/reviews/` (persona reviews, scores, self-checks, `RUBRIC-MATRIX.md`, the spec revisions) is git-ignored from M0 S1 and is never committed, pushed, put in a PR, release note, the Build Progress tab or the Space. Public outputs may say only that a review passed. The `.gitignore` rule is `docs/reviews/`; `make public-check` fails if any file under it is tracked.
 

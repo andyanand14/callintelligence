@@ -14,7 +14,7 @@ Built as a LangGraph pipeline with a Gradio UI.
 - **Rubric:** `docs/source/rubric.md`. Target the top rubric band; track progress in the local `docs/reviews/RUBRIC-MATRIX.md`.
 - **Milestones and FAQ:** `docs/source/milestones.md`.
 - All three are local only: the learner adds the course files to `docs/source/` at setup, and the first session converts them to these generic names (git-ignored).
-- **Precedence:** rubric > requirements > milestones doc > SPEC. Record decisions in `docs/decisions/ADR-*.md`.
+- **Precedence:** rubric > requirements > milestones doc > SPEC. Record decisions in `docs/decisions/ADR-*.md` (local, git-ignored).
 - `docs/source/` is git-ignored (course material). Never open the reference solution repo before v1.0.0.
 
 ## Stack
@@ -100,12 +100,12 @@ make public-check      # scan for secrets, personal details, course text (runs i
 - **While the window is closed:** work on `m<n>/wip`, run `git add -N .`, save `.queue/M<n>-S<k>.patch`, and record the slice, its file list and work date in the `STATE.md` queue. Drain in milestone order, then FIFO, at the next open window (ORCHESTRATOR §6.0). Tags and releases also go out in milestone order.
 - **Visibility:** the repo and the HF Space stay **private** until the v1.0.0 release, which needs the learner's explicit yes.
 - **Everything committed becomes public** at v1.0.0 (SPEC §21.4): no personal details, home paths, course text or reference-solution links; repo-relative paths only.
-- **Never commit:** `BUILD_INFO` (generated), `.env`, `.claude/settings.local.json`, `.public-check.local`, `docs/progress/STATE.md`, `docs/progress/daily/`, keys, `data/audio/`, `data/*.db`, model caches, `docs/source/`, `.queue/`, `docs/reviews/` (all reviews, scores and the rubric matrix are private), `docs/learn/` (local study notes), `docs/plan/`, deploy logs and the Space ID (local `.env` only). No HF account name or Space ID in any tracked file; use `<owner>/<space>`.
+- **Never commit:** `BUILD_INFO` (generated), `docs/decisions/` (ADRs), `docs/progress/progress.json`, `.env`, `.claude/settings.local.json`, `.public-check.local`, `docs/progress/STATE.md`, `docs/progress/daily/`, keys, `data/audio/`, `data/*.db`, model caches, `docs/source/`, `.queue/`, `docs/reviews/` (all reviews, scores and the rubric matrix are private), `docs/learn/` (local study notes), `docs/plan/`, deploy logs and the Space ID (local `.env` only). No HF account name or Space ID in any tracked file; use `<owner>/<space>`.
 - **Check in only what the product needs:** the allowlist in SPEC §21.3. Show `git status --short` before every check-in; anything off the list stays local.
 - **Secrets stay out of chat:** never ask for them. The learner sets them via `.env`, `gh auth login`, `huggingface-cli login` or Space secrets.
 
 ## Keep current
-- **Every slice:** `docs/progress/progress.json` (single status source, committed), `STATE.md` and `daily/YYYY-MM-DD.md` (local, git-ignored), and the learning note `docs/learn/M<n>-S<k>.md` (local, git-ignored).
+- **Every slice:** `docs/progress/progress.json` (single status source, local, git-ignored; copied into deploys), `STATE.md` and `daily/YYYY-MM-DD.md` (local, git-ignored), and the learning note `docs/learn/M<n>-S<k>.md` (local, git-ignored).
 - **Every milestone:** `docs/reviews/` and `RUBRIC-MATRIX.md` (local only), `CHANGELOG.md` and the release notes.
 - **When behaviour changes:** `README.md` and `docs/architecture.md`.
 - **When a decision is made:** an ADR.

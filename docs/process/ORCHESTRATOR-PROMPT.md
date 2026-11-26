@@ -416,7 +416,7 @@ Don't start M<n+1> without **"approve M<n>"**.
 ## 8. Hosting (ADR-001 — decided; confirm with the learner in M0)
 
 **Decision and runtime matrix: SPEC §13.** Your jobs here:
-- Draft `ADR-001-hosting.md` in the first session (§15) and commit it in M0 S1, from SPEC §13, with the rejected options (Vercel, Cloud Run, AWS) and why.
+- Draft `ADR-001-hosting.md` in the first session (§15) and keep it locally (git-ignored, SPEC v1.23), from SPEC §13, with the rejected options (Vercel, Cloud Run, AWS) and why.
 - **Verify and record current numbers** in the ADR: GitHub Actions minutes for private repos; HF free CPU limits and sleep; whether branch protection is available on the private repo (record only "available / not available", never the plan tier); free-tier RPM/RPD/TPM per LLM provider (check that one max-size transcript, `LLM_MAX_TRANSCRIPT_CHARS`, fits the TPM limit); the **quota-exhausted plan** (the learner switches `LLM_PROVIDER`; never automatic, per P7); LangSmith off by default (P11).
 - `make deploy-space` follows SPEC §13; the GitHub README is untouched.
 
@@ -466,8 +466,8 @@ docs/spec/SPEC.md       (build contract; change only via ADR + version bump)
 docs/process/ORCHESTRATOR-PROMPT.md (this playbook)
 docs/source/            (git-ignored originals + .md copies)
 docs/plan/ROADMAP.md (generated, with time-boxes) · docs/plan/M<n>/PLAN.md · S<k>.md
-docs/progress/progress.json (committed) · STATE.md and daily/YYYY-MM-DD.md (git-ignored, local only)
-docs/decisions/ADR-000-template.md (Context · Decision · Alternatives · Consequences · Status · Date)
+docs/progress/progress.json (local; copied into deploys) · STATE.md and daily/YYYY-MM-DD.md (git-ignored, local only)
+docs/decisions/ADR-000-template.md (local, git-ignored; Context · Decision · Alternatives · Consequences · Status · Date)
 docs/decisions/ADR-001-hosting.md · ADR-002-source-conflicts.md · then sequential
 docs/reviews/RUBRIC-MATRIX.md · M<n>-selfcheck.md · M<n>-review.md
 docs/learn/M<n>-S<k>.md · QUESTIONS.md · GLOSSARY.md   (local only)
@@ -529,7 +529,7 @@ Otherwise decide, record it (ADR or slice note), and continue.
 3. Write these:
    - drafts of ADR-000 (template), ADR-001 (hosting) and ADR-002 (conflicts), committed in M0 S1;
    - `ROADMAP.md` with time-boxes;
-   - drafts of `progress.json` (committed in M0 S1) and `STATE.md` (local);
+   - drafts of `progress.json` (local, git-ignored) and `STATE.md` (local);
    - a draft `docs/plan/M0/PLAN.md`, using the M0 slices from §4.1 with estimates and the budget.
 4. **Stop.** Show the learner:
    - the plan, ADR-001 and the budget;
