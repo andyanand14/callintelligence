@@ -1,0 +1,12 @@
+# Extend the default ruleset; only synthetic test values are allow-listed.
+title = "EveryCall gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic fake tokens used by tests"
+paths = [
+  '''tests/unit/test_smoke\.py''',
+  '''tests/unit/test_public_check\.py''',
+]

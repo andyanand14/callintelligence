@@ -10,7 +10,10 @@ help: ## Show this help
 
 install: ## Install the package with dev extras and pre-commit hooks
 	$(PY) -m pip install --prefer-binary -e ".[dev]"
-	@if [ -f .pre-commit-config.yaml ]; then $(PY) -m pre_commit install; else echo "no .pre-commit-config.yaml yet, skipping pre-commit install"; fi
+	@if [ -f .pre-commit-config.yaml ]; then \
+		git config --local core.hooksPath .git/hooks; \
+		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0= $(PY) -m pre_commit install; \
+	else echo "no .pre-commit-config.yaml yet, skipping pre-commit install"; fi
 
 test: ## Unit and security tests
 	$(PY) -m pytest $(UNIT_SUITES)
@@ -58,4 +61,4 @@ deploy-space: ## Deploy to the HF Space (window rules apply); TAG=<tag> to roll 
 	TAG="$(TAG)" scripts/deploy_space.sh
 
 public-check: ## Scan for secrets, personal details, course text
-	@echo "arrives in S3a"
+	$(PY) scripts/public_check.py

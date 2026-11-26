@@ -1,0 +1,12 @@
+# <path-glob> <RULE_ID> [literal substring the line must contain]
+# Entries describe the rules themselves or synthetic test values, never real data.
+
+# Synthetic test values in the smoke tests (fake token, made-up Space host)
+tests/unit/test_smoke.py TOKEN FAKE_TOKEN =
+tests/unit/test_smoke.py SPACE_URL hf.space
+
+# Graded technical constants that the spec shares with the course text (not prose)
+CLAUDE.md COURSE_TEXT **P3**
+docs/spec/SPEC.md COURSE_TEXT REQ-STT-03
+docs/spec/SPEC.md COURSE_TEXT `ignore_previous`
+docs/spec/SPEC.md COURSE_TEXT 04_injection.mp3

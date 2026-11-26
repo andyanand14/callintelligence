@@ -1,0 +1,27 @@
+"""Proves the global test guards from tests/conftest.py (REQ-TST-02)."""
+
+import os
+import socket
+import time
+from pathlib import Path
+
+import pytest
+from pytest_socket import SocketBlockedError
+
+
+def test_socket_connect_is_blocked() -> None:
+    with pytest.raises(SocketBlockedError):
+        socket.create_connection(("127.0.0.1", 9), timeout=1)
+
+
+def test_sleep_is_patched_and_recorded(sleep_calls: list[float]) -> None:
+    start = time.monotonic()
+    time.sleep(5)
+    time.sleep(0.5)
+    assert sleep_calls == [5, 0.5]
+    assert time.monotonic() - start < 1
+
+
+def test_tmp_db_url_points_into_tmp_path(tmp_db_url: str, tmp_path: Path) -> None:
+    assert tmp_db_url == f"sqlite:///{tmp_path / 'test.db'}"
+    assert os.environ["DATABASE_URL"] == tmp_db_url
