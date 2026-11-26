@@ -1,0 +1,369 @@
+"""scripts/smoke.py: footer parsing, version compare, exit codes, token hygiene (SPEC §15.1)."""
+
+import importlib.util
+import json
+import logging
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("smoke", ROOT / "scripts" / "smoke.py")
+assert _spec and _spec.loader
+smoke = importlib.util.module_from_spec(_spec)
+sys.modules["smoke"] = smoke
+_spec.loader.exec_module(smoke)
+
+FAKE_TOKEN = "hf_FAKETOKEN1234567890abcdef"
+SPACE = "alice/every_call.v2"
+SPACE_HOST = "https://alice-every-call-v2.hf.space"
+
+
+def _config(label: str, escaped: bool = False) -> str:
+    cfg = {
+        "version": "5.0",
+        "components": [
+            {"id": 1, "type": "markdown", "props": {"value": "# EveryCall — hello world"}},
+            {
+                "id": 2,
+                "type": "markdown",
+                "props": {"value": f"EveryCall · {label}", "elem_id": "build-footer"},
+            },
+        ],
+    }
+    return json.dumps(cfg, ensure_ascii=escaped)
+
+
+# --- parse_footer -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("escaped", [False, True])
+def test_parse_footer_from_config_json(escaped: bool) -> None:
+    assert smoke.parse_footer(_config("v0.0.0-4183cfe+4183cfe", escaped)) == (
+        "v0.0.0-4183cfe",
+        "4183cfe",
+    )
+
+
+def test_parse_footer_from_html() -> None:
+    html = '<p id="x">EveryCall · v1.2.0+abc1234</p>'
+    assert smoke.parse_footer(html) == ("v1.2.0", "abc1234")
+
+
+def test_parse_footer_dev_unknown() -> None:
+    assert smoke.parse_footer("EveryCall · dev+unknown") == ("dev", "unknown")
+
+
+def test_parse_footer_missing() -> None:
+    assert smoke.parse_footer("<html>nothing here</html>") is None
+
+
+# --- expected_version / compare -----------------------------------------------------------------
+
+
+def test_expected_version_runs_version_script() -> None:
+    version, sha = smoke.expected_version("HEAD", cwd=ROOT)
+    assert version.startswith("v")
+    assert sha
+
+
+def test_compare_between_gates_accepts_sha_suffix() -> None:
+    assert smoke.compare(("v0.0.0-abc", "abc"), ("v0.0.0-abc", "abc"), gate=False)
+    assert smoke.compare(("v0.1.0-abc", "abc"), ("v0.0.9-abc", "abc"), gate=False)
+
+
+def test_compare_gate_requires_exact_version() -> None:
+    assert smoke.compare(("v1.0.0", "abc"), ("v1.0.0", "abc"), gate=True)
+    assert not smoke.compare(("v0.9.0-abc", "abc"), ("v1.0.0", "abc"), gate=True)
+
+
+def test_compare_sha_mismatch_fails() -> None:
+    assert not smoke.compare(("v0.0.0-abc", "abc"), ("v0.0.0-def", "def"), gate=False)
+
+
+def test_compare_between_gates_rejects_non_sha_version() -> None:
+    assert not smoke.compare(("v0.9.0", "abc"), ("v0.0.0-abc", "abc"), gate=False)
+
+
+# --- space_url / read_space_id ------------------------------------------------------------------
+
+
+def test_space_url_derivation() -> None:
+    assert smoke.space_url("Alice/Every_Call.v2") == SPACE_HOST
+
+
+@pytest.mark.parametrize("bad", ["", "nospace", "a/b/c", "a b/c", "/x", "x/"])
+def test_valid_space_id_rejects(bad: str) -> None:
+    assert not smoke.valid_space_id(bad)
+
+
+def test_read_space_id_prefers_env(tmp_path: Path) -> None:
+    (tmp_path / "envfile").write_text("HF_SPACE_ID=file/space\n")
+    assert smoke.read_space_id({"HF_SPACE_ID": "env/space"}, tmp_path / "envfile") == "env/space"
+
+
+def test_read_space_id_from_file_only_that_line(tmp_path: Path) -> None:
+    f = tmp_path / "envfile"
+    f.write_text('GROQ_API_KEY=secret\n# HF_SPACE_ID=no/no\nHF_SPACE_ID="file/space"  \nX=1\n')
+    assert smoke.read_space_id({}, f) == "file/space"
+
+
+def test_read_space_id_missing_raises(tmp_path: Path) -> None:
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.read_space_id({}, tmp_path / "absent")
+    assert exc.value.code == 2
+
+
+def test_read_space_id_malformed_raises_without_value(tmp_path: Path) -> None:
+    f = tmp_path / "envfile"
+    f.write_text("HF_SPACE_ID=notashape\n")
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.read_space_id({}, f)
+    assert "notashape" not in str(exc.value)
+
+
+# --- token routing and hygiene -------------------------------------------------------------------
+
+
+def _client(handler) -> httpx.Client:
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (SPACE_HOST + "/", True),
+        ("https://huggingface.co/x", True),
+        ("http://127.0.0.1:7860", False),
+        ("https://evil.example.com/a.hf.space", False),
+        ("https://hf.space.evil.com/", False),
+    ],
+)
+def test_token_only_to_hf_hosts(url: str, expected: bool) -> None:
+    seen: dict[str, str | None] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, text="ok")
+
+    smoke.fetch(_client(handler), url, FAKE_TOKEN)
+    assert (seen["auth"] == f"Bearer {FAKE_TOKEN}") is expected
+    if not expected:
+        assert seen["auth"] is None
+
+
+def test_scrub_removes_token() -> None:
+    assert FAKE_TOKEN not in smoke.scrub(f"boom {FAKE_TOKEN} bang", FAKE_TOKEN)
+
+
+def test_fetch_error_message_has_no_token() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"failed with {FAKE_TOKEN}")
+
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.fetch(_client(handler), SPACE_HOST, FAKE_TOKEN)
+    assert FAKE_TOKEN not in str(exc.value)
+
+
+def test_main_never_logs_or_prints_token(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"nope {FAKE_TOKEN}")
+
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    code = smoke.main(["--milestone", "M0", "--no-wait"], client=_client(handler))
+    out = capsys.readouterr()
+    assert code == 4
+    assert FAKE_TOKEN not in caplog.text + out.out + out.err
+
+
+# --- runtime polling -----------------------------------------------------------------------------
+
+
+def _api(*stages: str) -> MagicMock:
+    api = MagicMock()
+    api.get_space_runtime.side_effect = [SimpleNamespace(stage=s) for s in stages]
+    return api
+
+
+def test_wait_for_running_polls_until_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(smoke.time, "sleep", sleeps.append)
+    smoke.wait_for_running(_api("BUILDING", "BUILDING", "RUNNING"), SPACE)
+    assert len(sleeps) == 2
+
+
+@pytest.mark.parametrize("stage", ["BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"])
+def test_wait_for_running_error_stage_exit_2(monkeypatch: pytest.MonkeyPatch, stage: str) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.wait_for_running(_api("BUILDING", stage), SPACE)
+    assert exc.value.code == 2
+
+
+def test_wait_for_running_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    api = MagicMock()
+    api.get_space_runtime.return_value = SimpleNamespace(stage="BUILDING")
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.wait_for_running(api, SPACE)
+    assert exc.value.code == 2
+
+
+def test_first_get_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(503 if calls["n"] < 3 else 200, text="hello")
+
+    assert smoke.fetch_with_retry(_client(handler), SPACE_HOST, None) == "hello"
+    assert calls["n"] == 3
+
+
+def test_first_get_gives_up_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    client = _client(lambda r: httpx.Response(503, text="x"))
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.fetch_with_retry(client, SPACE_HOST, None)
+    assert exc.value.code == 4
+
+
+# --- main exit codes -----------------------------------------------------------------------------
+
+
+def _main(
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    status: int = 200,
+    extra=(),
+    expected: tuple[str, str] = ("v0.0.0-abc", "abc"),
+) -> int:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: expected)
+    client = _client(lambda r: httpx.Response(status, text=body))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M0", *extra]
+    return smoke.main(argv, client=client)
+
+
+def test_main_pass_exit_0(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    assert _main(monkeypatch, "EveryCall · v0.0.0-abc+abc") == 0
+    assert "PASS" in capsys.readouterr().out
+
+
+def test_main_version_mismatch_exit_3(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _main(monkeypatch, "EveryCall · v0.0.0-def+def") == 3
+
+
+def test_main_gate_mismatch_exit_3(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Tagged commit: the gate needs the exact tag, a "<tag>-<sha>" footer is not enough.
+    body = "EveryCall · v0.9.0-abc+abc"
+    assert _main(monkeypatch, body, extra=["--gate"], expected=("v1.0.0", "abc")) == 3
+    assert _main(monkeypatch, body, expected=("v1.0.0", "abc")) == 0
+
+
+def test_main_footer_missing_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _main(monkeypatch, "<html>no footer</html>") == 4
+
+
+def test_main_page_down_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _main(monkeypatch, "down", status=500) == 4
+
+
+def test_main_unknown_milestone_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M9"]
+    assert smoke.main(argv, client=_client(lambda r: httpx.Response(200, text=""))) == 4
+
+
+def test_main_localhost_needs_no_token_or_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom() -> str:
+        raise AssertionError("token must not be required for localhost")
+
+    monkeypatch.setattr(smoke, "get_token", boom)
+    api_factory = MagicMock(side_effect=AssertionError("no runtime poll for localhost"))
+    monkeypatch.setattr(smoke, "HfApi", api_factory)
+    assert _main(monkeypatch, "EveryCall · v0.0.0-abc+abc") == 0
+
+
+def test_main_space_stage_error_exit_2(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(smoke, "HfApi", lambda token=None: _api("BUILD_ERROR"))
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    client = _client(lambda r: httpx.Response(200, text=""))
+    assert smoke.main(["--milestone", "M0"], client=client) == 2
+
+
+def test_main_missing_token_for_space_exit_2(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke, "get_token", lambda: None)
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    client = _client(lambda r: httpx.Response(200, text=""))
+    assert smoke.main(["--milestone", "M0", "--no-wait"], client=client) == 2
+
+
+# --- private Space guard (used by deploy_space.sh) ------------------------------
+
+
+def test_ensure_private_space_creates_private_and_accepts_private() -> None:
+    api = MagicMock()
+    api.space_info.return_value = SimpleNamespace(private=True)
+    smoke.ensure_private_space(api, SPACE)
+    kwargs = api.create_repo.call_args.kwargs
+    assert kwargs["private"] is True
+    assert kwargs["repo_type"] == "space"
+    assert kwargs["space_sdk"] == "docker"
+    assert kwargs["exist_ok"] is True
+
+
+def test_ensure_private_space_refuses_public() -> None:
+    api = MagicMock()
+    api.space_info.return_value = SimpleNamespace(private=False)
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.ensure_private_space(api, SPACE)
+    assert exc.value.code == 2
+
+
+def test_prepare_deploy_prints_header_not_token_in_logs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    api = MagicMock()
+    api.space_info.return_value = SimpleNamespace(private=True)
+    monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    assert smoke.main(["--prepare-deploy"]) == 0
+    out = capsys.readouterr()
+    lines = out.out.splitlines()
+    assert lines[0] == SPACE
+    assert lines[1].startswith("Authorization: Basic ")
+    assert lines[2] == SPACE_HOST
+    assert FAKE_TOKEN not in caplog.text + out.err + lines[0]
+
+
+def test_prepare_deploy_refuses_public_exit_2(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    api = MagicMock()
+    api.space_info.return_value = SimpleNamespace(private=False)
+    monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    assert smoke.main(["--prepare-deploy"]) == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_prepare_deploy_without_token_exit_2(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke, "get_token", lambda: None)
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    assert smoke.main(["--prepare-deploy"]) == 2

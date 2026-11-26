@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Live smoke checks against a running EveryCall page (SPEC §15.1).
+
+Usage: scripts/smoke.py [--url URL] --milestone M0 [--ref REF] [--gate] [--no-wait]
+
+Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
+The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
+hosts and is never printed or logged. ``--prepare-deploy`` is the helper deploy_space.sh uses.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import html
+import logging
+import os
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+from huggingface_hub import HfApi, get_token
+
+logger = logging.getLogger("smoke")
+
+ROOT = Path(__file__).resolve().parents[1]
+ENV_FILE = ROOT / ".env"
+EXIT_OK, EXIT_DEPLOY, EXIT_VERSION, EXIT_ASSERT = 0, 2, 3, 4
+
+POLL_INTERVAL_S = 10
+POLL_TIMEOUT_S = 15 * 60
+FIRST_GET_INTERVAL_S = 5
+FIRST_GET_TIMEOUT_S = 120
+HTTP_TIMEOUT_S = 20.0
+ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
+MILESTONES = {"M0"}
+
+_SPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+_FOOTER_RE = re.compile(r"EveryCall\s*(?:·|\\u00b7)\s*([^\s\"'<>\\+]+)\+([A-Za-z0-9]+)")
+
+
+class SmokeError(Exception):
+    """A failed check; ``code`` is the process exit code."""
+
+    def __init__(self, message: str, code: int) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def scrub(text: str, token: str | None) -> str:
+    return text.replace(token, "***") if token else text
+
+
+# --- pure helpers -------------------------------------------------------------------------------
+
+
+def valid_space_id(value: str) -> bool:
+    return bool(_SPACE_ID_RE.match(value))
+
+
+def space_url(space_id: str) -> str:
+    owner, name = space_id.lower().split("/", 1)
+    slug = re.sub(r"[_.]", "-", f"{owner}-{name}")
+    return f"https://{slug}.hf.space"
+
+
+def read_space_id(env: Mapping[str, str], env_file: Path = ENV_FILE) -> str:
+    """HF_SPACE_ID from the environment, else the single matching line of the env file."""
+    value = env.get("HF_SPACE_ID", "").strip()
+    if not value:
+        try:
+            lines = env_file.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            key, sep, rest = line.strip().partition("=")
+            if sep and key.strip() == "HF_SPACE_ID":
+                value = rest.strip().strip("\"'").strip()
+                break
+    if not value:
+        raise SmokeError("HF_SPACE_ID is not set (environment or local env file)", EXIT_DEPLOY)
+    if not valid_space_id(value):
+        raise SmokeError("HF_SPACE_ID must look like <owner>/<space>", EXIT_DEPLOY)
+    return value
+
+
+def parse_footer(text: str) -> tuple[str, str] | None:
+    """Extract (version, sha) from 'EveryCall · <version>+<sha>' in page HTML or /config JSON."""
+    match = _FOOTER_RE.search(html.unescape(text))
+    return (match.group(1), match.group(2)) if match else None
+
+
+def expected_version(ref: str, cwd: Path = ROOT) -> tuple[str, str]:
+    script = ROOT / "scripts" / "version.sh"
+
+    def run(*args: str) -> str:
+        try:
+            return subprocess.run(
+                [str(script), *args, ref], cwd=cwd, check=True, capture_output=True, text=True
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise SmokeError(f"version.sh failed for ref {ref!r}", EXIT_DEPLOY) from exc
+
+    return run(), run("--sha")
+
+
+def compare(actual: tuple[str, str], expected: tuple[str, str], gate: bool) -> bool:
+    """Gate: exact version and sha. Between gates: sha matches, version exact or ``<…>-sha``."""
+    (a_ver, a_sha), (e_ver, e_sha) = actual, expected
+    if a_sha != e_sha:
+        return False
+    if gate:
+        return a_ver == e_ver
+    return a_ver == e_ver or a_ver.endswith(f"-{e_sha}")
+
+
+def is_hf_host(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in {"huggingface.co", "hf.space"} or host.endswith((".hf.space", ".huggingface.co"))
+
+
+def is_local_host(url: str) -> bool:
+    return (urlparse(url).hostname or "") in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+# --- network ------------------------------------------------------------------------------------
+
+
+def fetch(client: httpx.Client, url: str, token: str | None) -> str:
+    headers = {"Authorization": f"Bearer {token}"} if token and is_hf_host(url) else {}
+    try:
+        response = client.get(url, headers=headers, timeout=HTTP_TIMEOUT_S, follow_redirects=True)
+    except httpx.HTTPError as exc:
+        raise SmokeError(
+            scrub(f"GET failed: {type(exc).__name__}: {exc}", token), EXIT_ASSERT
+        ) from None
+    if response.status_code != 200:
+        raise SmokeError(
+            f"GET {urlparse(url).path or '/'} returned {response.status_code}", EXIT_ASSERT
+        )
+    return response.text
+
+
+def fetch_with_retry(client: httpx.Client, url: str, token: str | None) -> str:
+    """First GET, retried for up to FIRST_GET_TIMEOUT_S to cover a cold wake."""
+    attempts = FIRST_GET_TIMEOUT_S // FIRST_GET_INTERVAL_S
+    last: SmokeError | None = None
+    for attempt in range(attempts):
+        try:
+            return fetch(client, url, token)
+        except SmokeError as exc:
+            last = exc
+            logger.info("page not ready (%s); retry %d/%d", exc, attempt + 1, attempts)
+            time.sleep(FIRST_GET_INTERVAL_S)
+    raise SmokeError(f"page did not load: {last}", EXIT_ASSERT)
+
+
+def wait_for_running(api: HfApi, space_id: str) -> None:
+    for _ in range(POLL_TIMEOUT_S // POLL_INTERVAL_S):
+        stage = str(api.get_space_runtime(space_id).stage)
+        logger.info("space stage: %s", stage)
+        if stage == "RUNNING":
+            return
+        if stage in ERROR_STAGES:
+            raise SmokeError(f"space stage {stage}", EXIT_DEPLOY)
+        time.sleep(POLL_INTERVAL_S)
+    raise SmokeError("timed out waiting for the Space to reach RUNNING", EXIT_DEPLOY)
+
+
+def ensure_private_space(api: HfApi, space_id: str) -> None:
+    """Create the Space as private if missing; refuse (exit 2) if it is public."""
+    api.create_repo(space_id, repo_type="space", space_sdk="docker", private=True, exist_ok=True)
+    if not api.space_info(space_id).private:
+        raise SmokeError("refusing to deploy: the Space is public (must be private)", EXIT_DEPLOY)
+
+
+# --- checks -------------------------------------------------------------------------------------
+
+
+def check_m0(
+    client: httpx.Client, url: str, token: str | None, expected: tuple[str, str], gate: bool
+) -> str:
+    """Page loads and the footer shows the expected version and commit. Returns the label."""
+    base = url.rstrip("/")
+    page = fetch_with_retry(client, base + "/", token)
+    footer = parse_footer(page)
+    if footer is None:
+        try:
+            footer = parse_footer(fetch(client, base + "/config", token))
+        except SmokeError:
+            footer = None
+    if footer is None:
+        raise SmokeError("footer 'EveryCall · <version>+<sha>' not found", EXIT_ASSERT)
+    if not compare(footer, expected, gate):
+        raise SmokeError(
+            f"version mismatch: footer {footer[0]}+{footer[1]}, "
+            f"expected {expected[0]}+{expected[1]}"
+            f"{' (gate: exact)' if gate else ''}",
+            EXIT_VERSION,
+        )
+    return f"{footer[0]}+{footer[1]}"
+
+
+CHECKS = {"M0": check_m0}
+
+
+def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--url")
+    parser.add_argument("--milestone", default="M0")
+    parser.add_argument("--ref", default="HEAD")
+    parser.add_argument("--gate", action="store_true", help="require an exact tag match")
+    parser.add_argument("--no-wait", action="store_true")
+    parser.add_argument("--prepare-deploy", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
+
+    token: str | None = None
+    try:
+        if args.prepare_deploy:
+            return _prepare_deploy()
+        space_id: str | None = None
+        url = args.url
+        if not url:
+            space_id = read_space_id(os.environ)
+            url = space_url(space_id)
+        local = is_local_host(url)
+        if not local:
+            token = get_token()
+            if not token:
+                raise SmokeError(
+                    "no Hugging Face token (run: hf auth login, or set HF_TOKEN)", EXIT_DEPLOY
+                )
+        if not (local or args.no_wait):
+            space_id = space_id or read_space_id(os.environ)
+            wait_for_running(HfApi(token=token), space_id)
+        if args.milestone not in CHECKS:
+            raise SmokeError(f"unknown milestone {args.milestone!r}", EXIT_ASSERT)
+        expected = expected_version(args.ref)
+        own = client or httpx.Client()
+        label = CHECKS[args.milestone](own, url, token, expected, args.gate)
+    except SmokeError as exc:
+        stream = sys.stderr if args.prepare_deploy else sys.stdout
+        print(f"FAIL {args.milestone} (exit {exc.code}): {scrub(str(exc), token)}", file=stream)
+        return exc.code
+    print(f"PASS {args.milestone} {label} {url}")
+    return EXIT_OK
+
+
+def _prepare_deploy() -> int:
+    """Create/verify the private Space; print space id, git auth header, URL."""
+    space_id = read_space_id(os.environ)
+    token = get_token()
+    if not token:
+        raise SmokeError("no Hugging Face token (run: hf auth login, or set HF_TOKEN)", EXIT_DEPLOY)
+    try:
+        ensure_private_space(HfApi(token=token), space_id)
+    except SmokeError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - hub errors may embed request details
+        raise SmokeError(
+            scrub(f"Space check failed: {type(exc).__name__}", token), EXIT_DEPLOY
+        ) from None
+    basic = base64.b64encode(f"user:{token}".encode()).decode()
+    print(space_id)
+    print(f"Authorization: Basic {basic}")
+    print(space_url(space_id))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -37,8 +37,9 @@ clean: ## Remove caches and build artefacts
 	rm -rf BUILD_INFO .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov build dist *.egg-info src/*.egg-info mutants
 	find . -name __pycache__ -type d -not -path "./.venv/*" -prune -exec rm -rf {} +
 
-smoke: ## Live smoke checks (manual)
-	@echo "arrives in S2b"
+M ?= M0
+smoke: ## Live smoke checks (manual); URL=<url> M=M<n>
+	$(PY) scripts/smoke.py --milestone $(M) $(if $(URL),--url $(URL))
 
 eval: ## Eval harness (manual)
 	@echo "not yet, arrives at M4"
@@ -53,8 +54,8 @@ docker-build: ## Build the image
 docker-run: ## Run the image on :7860
 	docker run --rm -p 7860:7860 $$( [ -f .env ] && echo --env-file .env ) everycall:local
 
-deploy-space: ## Deploy to the HF Space (window rules apply)
-	@echo "arrives in S2b"
+deploy-space: ## Deploy to the HF Space (window rules apply); TAG=<tag> to roll back
+	TAG="$(TAG)" scripts/deploy_space.sh
 
 public-check: ## Scan for secrets, personal details, course text
 	@echo "arrives in S3a"
