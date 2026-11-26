@@ -357,7 +357,7 @@ On **"stop"/"pause"** or at the end of a session:
      - Never ask a reviewer to raise a score; only fix things.
    - **Review depth.** The default is the learner's explicit requirement: **all 5 personas at every milestone**.
      - Cost control: for M0–M2, all 5 run on **sonnet**. Opus is used for Architect and Security from M3 on.
-     - At M0, offer the learner **"review: lite"**: M1, M2 and M4 run 2 personas (Grader + QA), and all other milestones run all 5. Only the learner can switch it on; record the choice in ADR-003.
+     - At M0, offer the learner **"review: lite"**: M1, M2 and M4 run 2 personas (Grader + QA), and all other milestones run all 5. Only the learner can switch it on; record the choice in an ADR (decided 2026-11-25: ON, ADR-005).
    - **Pass:** every persona that runs scores ≥ **9.0**.
    - **Fixing:**
      - Fix blockers as slices.

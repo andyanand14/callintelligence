@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.23 · 2026-11-25 |
+| **Version** | 1.24 · 2026-11-25 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -660,7 +660,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | Q3 | Retired Gemini model | Env-driven current Flash model | ADR (M4) |
 | Q4 | Spoken-digit PII normalisation | In scope, §8 | ADR (M3) |
 | Q5 | Cache stores redacted text | Yes, §10 | ADR-002 (spec gate) |
-| Q6 | "review: lite" | The learner decides at M0 | ADR-003 (M0 gate) |
+| Q6 | "review: lite" | **Decided 2026-11-25: ON** (M1, M2, M4 run Grader + QA) | ADR-005 |
 | Q7 | SQLCipher encryption | Optional; documented | README (M5) |
 
 ---
@@ -709,6 +709,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.21 | 2026-11-24 | Spec-gate fixes: REQ-TST-04 (unit/integration/security suite content per [RD] 5.9), 14 Pydantic models (`InjectionResult` promoted to `state.py`), cache-at-redaction deviation recorded in ADR-002 (§10 note, Q5). **Spec approved** | Learner, 2026-11-24 |
 | 1.22 | 2026-11-24 | ADR-001 accepted (option A: HF Docker Space on a paid personal tier, since Docker/Gradio Spaces are no longer free to create). REQ-DEP-09 source corrected: [RD] §11 requires only the public repo; the live demo is this spec's own goal. No behaviour change | Learner, 2026-11-24 |
 | 1.23 | 2026-11-25 | ADR-004: ADRs (`docs/decisions/`) and `docs/progress/progress.json` become local-only (learner decision); the deploy copies `progress.json` into the build like `BUILD_INFO`. §13 Dockerfile line is `COPY app.py BUILD_INFO* /app/` (legacy builder) | Learner, 2026-11-25 |
+| 1.24 | 2026-11-25 | Q6 resolved: "review: lite" ON for M1, M2, M4 (ADR-005) | Learner, 2026-11-25 |
 
 ---
 
