@@ -30,10 +30,11 @@ format: ## Auto-format and fix
 	$(PY) -m ruff check --fix .
 
 run: ## Run the app on http://localhost:7860
-	@if [ -f app.py ]; then $(PY) app.py; else echo "app.py arrives in S2a"; fi
+	@rm -f BUILD_INFO  # a stale file from docker-build would win over the env vars below
+	APP_VERSION=$$(scripts/version.sh) GIT_SHA=$$(scripts/version.sh --sha) $(PY) app.py
 
 clean: ## Remove caches and build artefacts
-	rm -rf .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov build dist *.egg-info src/*.egg-info mutants
+	rm -rf BUILD_INFO .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov build dist *.egg-info src/*.egg-info mutants
 	find . -name __pycache__ -type d -not -path "./.venv/*" -prune -exec rm -rf {} +
 
 smoke: ## Live smoke checks (manual)
@@ -46,10 +47,11 @@ check-models: ## One tiny call per provider (manual)
 	@echo "not yet, arrives at M4"
 
 docker-build: ## Build the image
-	@echo "arrives in S2a"
+	printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$$(scripts/version.sh)" "$$(scripts/version.sh --sha)" > BUILD_INFO
+	docker build -t everycall:local .
 
 docker-run: ## Run the image on :7860
-	@echo "arrives in S2a"
+	docker run --rm -p 7860:7860 $$( [ -f .env ] && echo --env-file .env ) everycall:local
 
 deploy-space: ## Deploy to the HF Space (window rules apply)
 	@echo "arrives in S2b"
