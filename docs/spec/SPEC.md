@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.27 · 2026-11-26 |
+| **Version** | 1.28 · 2026-11-26 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -521,7 +521,7 @@ Renders `docs/progress/progress.json` (local, git-ignored; `deploy_space.sh` cop
 **Version string.** One helper, `scripts/version.sh [<ref>]` (default `HEAD`), computes it for the given ref; `deploy_space.sh` passes the deployed `TAG` or commit, so `BUILD_INFO` always describes the exported tree, including on rollback, and `smoke.py` compares the footer with `version.sh <deployed ref>`. It returns the exact tag if `<ref>` is tagged (`git describe --tags --exact-match --match 'v*' <ref>`), otherwise `v0.0.0-<short sha>` before any tag, or `<last tag>-<short sha>` after one. No `-dirty` suffix (deploys export a commit). `make run`, `make docker-build` and `deploy_space.sh` all use it, and `BUILD_INFO` falls back to the `APP_VERSION`/`GIT_SHA` env vars that `make run` exports. `smoke.py` requires an exact tag match at a milestone gate and accepts `<…>-<sha>` with the matching commit between gates.
 
 **Deploy:** `scripts/deploy_space.sh [TAG=<tag>]` (defaults to the latest commit; `TAG=<prev>` is the rollback path; at M0 there is no previous tag, so redeploy the last good commit):
-1. exports a clean tree (`git archive`) plus the generated `BUILD_INFO` and a copy of the local `docs/progress/progress.json`: `src` (including `agents/prompts/`), `app.py`, `pyproject.toml`, `requirements.lock`, `data/samples`, `README.md`, `LICENSE` (once it exists), `Dockerfile` and `.dockerignore`. Paths that don't exist yet at that commit are skipped, not an error;
+1. exports a clean tree (`git archive`) plus the generated `BUILD_INFO` and a copy of the local `docs/progress/progress.json`: `src` (including `agents/prompts/`), `app.py`, `pyproject.toml`, `requirements.lock`, `README.md`, `LICENSE` (once it exists), `Dockerfile` and `.dockerignore`. `data/samples` is **not** exported: Hugging Face rejects binary files in a plain git push (Xet storage required), and the app does not read the samples at M0–M4 (ADR-009; revisit at M5 if the Space needs built-in samples). Paths that don't exist yet at that commit are skipped, not an error;
 2. prepends the Space front matter (`sdk: docker`, `app_port: 7860`) to the exported `README.md` (the committed README has none);
 3. inits a throwaway git repo in the export folder, commits, and runs `git push --force space HEAD:main` (the Space history is disposable; the force push is covered by the R3 yes to create the Space, and it makes rollback with `TAG=<prev>` work).
 
@@ -713,6 +713,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.25 | 2026-11-26 | ADR-006: CI `pip-audit` stays blocking with a committed `.pip-audit-ignore` for CVEs that cannot be fixed under the Gradio 5.x requirement (gradio, pillow, starlette) or the Intel-macOS wheel limit (cryptography); reviewed at every gate. Adds the file to §21.1/§21.3 | Learner, 2026-11-26 |
 | 1.26 | 2026-11-26 | ADR-007: product renamed EveryCall → **CallIntelligence** (package `callintelligence`, page title, footer, Space front matter, GitHub repo and HF Space). Behaviour unchanged | Learner, 2026-11-26 |
 | 1.27 | 2026-11-26 | ADR-008 (M0 gate fixes): REQ-DEP-07 lockfile is hash-pinned and installed with `--require-hashes`; `LICENSE` (MIT) moves from M7 to M0; `test_import_rules.py` starts at M0 | Learner, 2026-11-26 (M0 gate triage) |
+| 1.28 | 2026-11-26 | ADR-009: the Space export drops `data/samples` (HF rejects binaries without Xet); revisit at M5 | Learner, 2026-11-26 |
 
 ---
 

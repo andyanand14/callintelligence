@@ -85,7 +85,6 @@ def test_dry_run_exports_only_allowlisted_paths(repo: Path) -> None:
         "requirements.lock",
         "Dockerfile",
         ".dockerignore",
-        "data/samples/a.txt",
         "README.md",
         "BUILD_INFO",
     }
@@ -170,3 +169,12 @@ def test_progress_json_with_home_path_blocks_deploy(repo: Path) -> None:
     result = _run(repo, "--dry-run")
     assert result.returncode != 0
     assert "public-check" in result.stderr + result.stdout
+
+
+def test_binary_samples_are_not_exported(repo: Path) -> None:
+    # ADR-009: HF rejects binary files in a plain git push; the app does not read them at M0-M4.
+    _write(repo, "data/samples/01_normal.mp3", "ID3 fake\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "samples")
+    files = _files(_export_dir(_run(repo, "--dry-run")))
+    assert not any(f.startswith("data/") for f in files)

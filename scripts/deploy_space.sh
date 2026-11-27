@@ -19,7 +19,8 @@ for arg in "$@"; do
   esac
 done
 
-ALLOW=(src app.py pyproject.toml requirements.lock data/samples README.md LICENSE Dockerfile .dockerignore)
+# data/samples is not exported: HF rejects binaries in a plain git push (ADR-009)
+ALLOW=(src app.py pyproject.toml requirements.lock README.md LICENSE Dockerfile .dockerignore)
 
 cd "$ROOT"
 ref="${TAG:-HEAD}"
