@@ -1,0 +1,101 @@
+"""Pipeline service. M1: `analyze_audio` reports the format and properties of an audio file.
+
+Never imports gradio (import rules). Errors are returned as safe messages, never raised (UI-05),
+and logs carry the exception class only: no path, filename, bytes or message (P11).
+"""
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+from src.utils.audio import (
+    MAX_FILE_SIZE_BYTES,
+    AudioValidationError,
+    extract_audio_properties,
+    validate_audio_file,
+)
+
+logger = logging.getLogger(__name__)
+
+SAMPLES_DIR = Path(__file__).resolve().parents[2] / "data" / "samples"
+SAMPLE_SUFFIXES = (".mp3", ".wav", ".flac", ".m4a", ".ogg")
+
+NO_FILE_ERROR = "Please upload an audio file."
+UNREADABLE_ERROR = "Could not read the uploaded file."
+GENERIC_ERROR = "Something went wrong while analysing the file. Please try another file."
+
+
+@dataclass(frozen=True)
+class AudioView:
+    """What the Analyze tab shows for one audio file (SPEC §5)."""
+
+    format: str | None = None
+    duration_seconds: float | None = None
+    sample_rate: int | None = None
+    channels: int | None = None
+    error: str | None = None
+
+
+def _read_bytes(audio_path: str | Path) -> bytes | None:
+    try:
+        return Path(audio_path).read_bytes()
+    except OSError:
+        return None
+
+
+def analyze_audio(
+    audio_path: str | Path | None, *, max_bytes: int = MAX_FILE_SIZE_BYTES
+) -> AudioView:
+    """Validate the file at `audio_path` and read its properties; never raises."""
+    if not audio_path:
+        return AudioView(error=NO_FILE_ERROR)
+    data = _read_bytes(audio_path)
+    if data is None:
+        return AudioView(error=UNREADABLE_ERROR)
+    fmt: str | None = None
+    try:
+        result = validate_audio_file(data, Path(audio_path).name, max_bytes=max_bytes)
+        if not result.is_valid:
+            return AudioView(error=result.error)
+        fmt = result.format
+        props = extract_audio_properties(data, str(fmt))
+    except AudioValidationError as exc:
+        return AudioView(format=fmt, error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - last line of defence: no traceback to the user
+        logger.error("analyze_audio failed: %s", type(exc).__name__)
+        return AudioView(error=GENERIC_ERROR)
+    return AudioView(
+        format=props.format,
+        duration_seconds=props.duration_seconds,
+        sample_rate=props.sample_rate,
+        channels=props.channels,
+    )
+
+
+def _channels_label(channels: int) -> str:
+    names = {1: "1 (mono)", 2: "2 (stereo)"}
+    return names.get(channels, str(channels))
+
+
+def format_audio_view(view: AudioView) -> str:
+    """Render an `AudioView` as Markdown."""
+    if view.error:
+        return f"❌ **Error:** {view.error}"
+    seconds = view.duration_seconds or 0.0
+    minutes, secs = divmod(int(seconds), 60)
+    return "\n".join(
+        [
+            f"- **Format:** {(view.format or '').upper()}",
+            f"- **Duration:** {minutes:02d}:{secs:02d} ({seconds:.1f} s)",
+            f"- **Sample rate:** {view.sample_rate or 0:,} Hz",
+            f"- **Channels:** {_channels_label(view.channels or 0)}",
+        ]
+    )
+
+
+def list_samples(samples_dir: Path) -> list[tuple[str, str]]:
+    """(label, path) for each bundled sample audio file; empty when the dir is missing."""
+    if not samples_dir.is_dir():
+        return []
+    files = sorted(p for p in samples_dir.iterdir() if p.suffix.lower() in SAMPLE_SUFFIXES)
+    return [(p.name, str(p)) for p in files]

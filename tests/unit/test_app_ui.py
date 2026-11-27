@@ -70,3 +70,58 @@ def test_progress_tab_reads_progress_file_from_config(tmp_path: Path) -> None:
     demo = build_demo(INFO, _cfg(True, PROGRESS_FILE=str(path)))
     texts = [str(getattr(b, "value", "")) for b in demo.blocks.values()]
     assert any("From config" in t for t in texts)
+
+
+def _analyze_dep(demo):
+    return next(d for d in demo.config["dependencies"] if d.get("api_name") == "analyze")
+
+
+def _analyze_demo(**env: str):
+    return build_demo(INFO, _cfg(False, **env))
+
+
+def test_analyze_tab_components() -> None:
+    demo = _analyze_demo()
+    audios = [b for b in demo.blocks.values() if type(b).__name__ == "Audio"]
+    assert len(audios) == 1
+    assert audios[0].type == "filepath"
+    assert list(audios[0].sources) == ["upload", "microphone"]
+    buttons = [b for b in demo.blocks.values() if type(b).__name__ == "Button"]
+    assert [(b.value, b.variant) for b in buttons] == [("Analyze Call", "primary")]
+    assert _analyze_dep(demo)["inputs"] == [audios[0]._id]
+
+
+def test_sample_dropdown_visible_with_samples() -> None:
+    dds = [b for b in _analyze_demo().blocks.values() if type(b).__name__ == "Dropdown"]
+    assert len(dds) == 1
+    assert dds[0].visible is True
+    assert any(label == "01_normal.mp3" for label, _ in dds[0].choices)
+
+
+def test_sample_dropdown_hidden_without_samples(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from src.services import pipeline
+
+    monkeypatch.setattr(pipeline, "SAMPLES_DIR", tmp_path / "none")
+    dds = [b for b in _analyze_demo().blocks.values() if type(b).__name__ == "Dropdown"]
+    assert dds[0].visible is False
+
+
+def test_analyze_fn_reports_four_formats_for_bad_ogg() -> None:
+    demo = _analyze_demo()
+    dep = _analyze_dep(demo)
+    fn = demo.fns[dep["id"]].fn
+    text = fn(str(Path(__file__).resolve().parents[2] / "data" / "samples" / "bad.ogg"))
+    for name in ("WAV", "MP3", "FLAC", "M4A"):
+        assert name in text
+    assert "Traceback" not in text
+
+
+def test_analyze_fn_honours_config_limit(tmp_path: Path) -> None:
+    from tests.conftest import make_wav_bytes
+
+    wav = tmp_path / "big.wav"
+    wav.write_bytes(make_wav_bytes(seconds=40.0))  # ~1.2 MB
+    demo = _analyze_demo(MAX_FILE_SIZE_MB="1")
+    assert "exceeds maximum of 1 MB" in demo.fns[_analyze_dep(demo)["id"]].fn(str(wav))
