@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.29 · 2026-11-27 |
+| **Version** | 1.30 · 2026-11-27 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -290,7 +290,7 @@ Models are added to `state.py` by the milestone that first needs them: `AudioInp
 | `ComplianceFlag` | `description: str`, `severity: Literal[low,medium,high,critical]`, `timestamp_ref: str` (`MM:SS` or `MM:SS-MM:SS`) |
 | `InjectionResult` | `injection_detected: bool`, `matched_patterns: list[str]` (pattern names only, never the matched text; P11) |
 | `QAScoreResult` | `call_id`, `professionalism`, `empathy`, `problem_resolution`, `compliance`, `communication_clarity` (each `QADimensionScore`), `compliance_flags: list[ComplianceFlag]`, `overall_score: float (ge=1, le=5)` |
-| `CallReport` | `call_id`, `status`, `intake`, `transcription`, `summary \| None`, `qa \| None`, `error \| None`, `processing_seconds: float`, `created_at: datetime`, `trace_id: str \| None` |
+| `CallReport` | `call_id`, `status`, `intake`, `transcription \| None` (a failed intake has none; ADR-012), `summary \| None`, `qa \| None`, `error \| None`, `processing_seconds: float`, `created_at: datetime`, `trace_id: str \| None` |
 
 `PipelineState` is a `TypedDict, total=False` with the keys `session_id` (str \| None, REQ-SEC-06), `audio_input`, `intake`, `transcription`, `injection_matches`, `redacted`, `summary`, `qa_scores`, `report`, `error`, `status`. `injection_matches` and `redacted` go beyond [MF]'s key list, which is allowed because state is a superset.
 
@@ -715,6 +715,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.27 | 2026-11-26 | ADR-008 (M0 gate fixes): REQ-DEP-07 lockfile is hash-pinned and installed with `--require-hashes`; `LICENSE` (MIT) moves from M7 to M0; `test_import_rules.py` starts at M0 | Learner, 2026-11-26 (M0 gate triage) |
 | 1.28 | 2026-11-26 | ADR-009: the Space export drops `data/samples` (HF rejects binaries without Xet); revisit at M5 | Learner, 2026-11-26 |
 | 1.29 | 2026-11-27 | §6 `utils/audio.py`: documents the built gate order (WAV duration before size; oversize unknown type → size error per [MF]), the stat pre-check and bounded read; MP3 sync kept literally as in [MF] with the ADTS limit documented (ADR-011, M1 gate) | learner (via delegated proxy, standing instruction 2026-11-26) |
+| 1.30 | 2026-11-27 | §5 `CallReport.transcription` is optional (`\| None`): a call that fails intake has no transcript (ADR-012, M2 S1) | Learner, 2026-11-27 ("A") |
 
 ---
 
