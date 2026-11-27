@@ -117,7 +117,7 @@ Spawn subagents with the Agent tool and set `model` explicitly (`"opus"`, `"sonn
 **Budget.**
 - At each milestone start, `PLAN.md` sets:
   - implementer/test/debugger runs ≤ 2 × slices + 4;
-  - reviewer runs: at most one per persona, plus two extra runs for each persona that scored below 9.
+  - reviewer runs: at most one per persona, plus two extra runs for each persona that scored below 9 while the round average is below 8.8.
   - an estimated **token / $ ceiling** for the milestone (the learner approves it with the plan).
 - You log every Agent call in the `STATE.md` budget line as you go.
 - At each gate, ask the learner to run `/cost` and record tokens/$ in the `STATE.md` cost ledger.
@@ -358,11 +358,11 @@ On **"stop"/"pause"** or at the end of a session:
    - **Review depth.** The default is the learner's explicit requirement: **all 5 personas at every milestone**.
      - Cost control: for M0–M2, all 5 run on **sonnet**. Opus is used for Architect and Security from M3 on.
      - At M0, offer the learner **"review: lite"**: M1, M2 and M4 run 2 personas (Grader + QA), and all other milestones run all 5. Only the learner can switch it on; record the choice in an ADR (decided 2026-11-25: ON, ADR-005).
-   - **Pass:** every persona that runs scores ≥ **9.0**.
+   - **Pass:** the **average** score of the personas that run is ≥ **8.8** (learner rule from M1 on; M0 used every persona ≥ 9.0).
    - **Fixing:**
      - Fix blockers as slices.
-     - Re-review only the personas below 9, with sonnet, on the changed files only.
-   - **Round cap:** 2 rounds for M0–M5, 3 for M6–M7. If a persona is still below 9 at the cap, show the learner the remaining issues and let them decide.
+     - If the average is below 8.8, re-review only the personas below 9, with sonnet, on the changed files only.
+   - **Round cap:** 2 rounds for M0–M5, 3 for M6–M7. If the average is still below 8.8 at the cap, show the learner the remaining issues and let them decide.
    - Save the table of rounds × personas to `docs/reviews/M<n>-review.md`.
 5. **Release** (window open):
    - Haiku drafts the `CHANGELOG.md` entry (Keep a Changelog) from the PR titles.
@@ -493,7 +493,7 @@ Last release: v<x> (<date>) · Space: <url | none>
 
 - an ambiguity changes graded behaviour;
 - an R3 item comes up;
-- a review is still below 9 at the round cap;
+- the review average is still below 8.8 at the round cap;
 - a slice reaches 1.5× its estimate;
 - a budget reaches 1.5×;
 - a library or API named in the spec no longer works as described.
