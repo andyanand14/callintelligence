@@ -2,15 +2,21 @@
 
 - No network: pytest-socket is on globally via `--disable-socket` in pyproject.toml.
 - `time.sleep` is patched for every test; the recorded calls come from `sleep_calls`.
+- Gradio analytics are off for every test, as in app.py (P11).
 - `tmp_db_url` gives each test its own SQLite file under `tmp_path`.
 """
 
 import io
+import os
 import time
 import wave
 from collections.abc import Iterator
 
 import pytest
+
+# P11: same default as app.py. Tests that build the Gradio demo must not attempt analytics calls
+# (pytest-socket would block them, but the attempt itself is the leak we guard against).
+os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 
 
 @pytest.fixture(autouse=True)

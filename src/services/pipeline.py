@@ -12,6 +12,7 @@ from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
     extract_audio_properties,
+    size_error,
     validate_audio_file,
 )
 
@@ -36,9 +37,11 @@ class AudioView:
     error: str | None = None
 
 
-def _read_bytes(audio_path: str | Path) -> bytes | None:
+def _read_bytes(audio_path: str | Path, limit: int) -> bytes | None:
+    """Read at most `limit` bytes (callers pass max_bytes + 1 so oversize is still seen)."""
     try:
-        return Path(audio_path).read_bytes()
+        with Path(audio_path).open("rb") as f:
+            return f.read(limit)
     except OSError:
         return None
 
@@ -46,10 +49,22 @@ def _read_bytes(audio_path: str | Path) -> bytes | None:
 def analyze_audio(
     audio_path: str | Path | None, *, max_bytes: int = MAX_FILE_SIZE_BYTES
 ) -> AudioView:
-    """Validate the file at `audio_path` and read its properties; never raises."""
+    """Validate the file at `audio_path` and read its properties; never raises.
+
+    The size is checked with `stat` before any bytes are read, so an oversize upload is
+    rejected without loading it into memory (a WAV over the limit therefore reports the
+    size, not its duration). P4's WAV-duration-before-size ordering still holds inside
+    `validate_audio_file` for every file that is read.
+    """
     if not audio_path:
         return AudioView(error=NO_FILE_ERROR)
-    data = _read_bytes(audio_path)
+    try:
+        too_big = Path(audio_path).stat().st_size > max_bytes
+    except OSError:
+        return AudioView(error=UNREADABLE_ERROR)
+    if too_big:
+        return AudioView(error=size_error(max_bytes))
+    data = _read_bytes(audio_path, max_bytes + 1)
     if data is None:
         return AudioView(error=UNREADABLE_ERROR)
     fmt: str | None = None

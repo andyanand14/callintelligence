@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.28 · 2026-11-26 |
+| **Version** | 1.29 · 2026-11-27 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -312,7 +312,7 @@ The table holds **14 Pydantic models**, matching [RD] §4's "fourteen typed Pyda
 | Module | Signature | Notes |
 |---|---|---|
 | `utils/config.py` | `load_config() -> Config` (frozen dataclass) | Reads every variable in §11; fails fast on invalid values |
-| `utils/audio.py` | `detect_audio_format(data: bytes) -> str \| None` · `validate_audio_file(data, filename) -> ValidationResult` · `extract_audio_properties(data, fmt) -> AudioProperties` | Constants `MAX_FILE_SIZE_BYTES=52_428_800`, `MAX_DURATION_SECONDS=3600`, `SUPPORTED_FORMATS` |
+| `utils/audio.py` | `detect_audio_format(data: bytes) -> str \| None` · `validate_audio_file(data, filename) -> ValidationResult` · `extract_audio_properties(data, fmt) -> AudioProperties` | Constants `MAX_FILE_SIZE_BYTES=52_428_800`, `MAX_DURATION_SECONDS=3600`, `SUPPORTED_FORMATS`. **Gate order (P4):** empty → WAV header duration (≤ 60 min) → size (≤ 50 MB) → format; an oversize file of unknown type reports the size error ([MF] M1 self-check). `services/pipeline.analyze_audio` also rejects an oversize path by `stat()` before reading it. MP3 = `ID3` or the course's sync rule `0xFF` + `(b1 & 0xE0) == 0xE0` ([MF] wording kept literally; an AAC ADTS header also matches and is then rejected safely by `extract_audio_properties`); the read is bounded to `max_bytes + 1` |
 | `agents/intake.py` | `run_intake(audio: AudioInput) -> IntakeResult` | Never raises for bad input; returns a failed result |
 | `agents/transcription.py` | `_get_whisper_model() -> WhisperModel` · `_detect_device() -> tuple[str,str]` · `run_transcription(intake, db_engine) -> TranscriptionResult` (`db_engine` is the SQLAlchemy engine for the cache) · `SpeakerDiarizer` · `_clean_transcript_text(str) -> str` | Singleton; cache functions `_compute_audio_hash`, `_check_cache`, `_save_cache` |
 | `security/injection_detector.py` | `detect_injection(text) -> InjectionResult(injection_detected, matched_patterns)` · `INJECTION_PATTERNS: list[tuple[str,str]]` | §7 |
@@ -714,6 +714,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.26 | 2026-11-26 | ADR-007: product renamed EveryCall → **CallIntelligence** (package `callintelligence`, page title, footer, Space front matter, GitHub repo and HF Space). Behaviour unchanged | Learner, 2026-11-26 |
 | 1.27 | 2026-11-26 | ADR-008 (M0 gate fixes): REQ-DEP-07 lockfile is hash-pinned and installed with `--require-hashes`; `LICENSE` (MIT) moves from M7 to M0; `test_import_rules.py` starts at M0 | Learner, 2026-11-26 (M0 gate triage) |
 | 1.28 | 2026-11-26 | ADR-009: the Space export drops `data/samples` (HF rejects binaries without Xet); revisit at M5 | Learner, 2026-11-26 |
+| 1.29 | 2026-11-27 | §6 `utils/audio.py`: documents the built gate order (WAV duration before size; oversize unknown type → size error per [MF]), the stat pre-check and bounded read; MP3 sync kept literally as in [MF] with the ADTS limit documented (ADR-011, M1 gate) | learner (via delegated proxy, standing instruction 2026-11-26) |
 
 ---
 

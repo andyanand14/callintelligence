@@ -1,5 +1,6 @@
 """Format detection and validation (REQ-AUD-01..03, P4)."""
 
+import hashlib
 import struct
 from pathlib import Path
 
@@ -9,11 +10,14 @@ from src.graph.state import AudioProperties
 from src.utils.audio import (
     MAX_DURATION_SECONDS,
     MAX_FILE_SIZE_BYTES,
+    PROPERTIES_ERROR,
     SUPPORTED_FORMATS,
+    UNSUPPORTED_MESSAGE,
     AudioValidationError,
     ValidationResult,
     detect_audio_format,
     extract_audio_properties,
+    size_error,
     validate_audio_file,
 )
 from tests.conftest import make_wav_bytes
@@ -57,6 +61,28 @@ def test_detect_mp3_id3() -> None:
 
 def test_detect_mp3_sync() -> None:
     assert detect_audio_format(MP3_SYNC) == "mp3"
+
+
+@pytest.mark.parametrize("b1", [0xE0, 0xF1, 0xF9])
+def test_bare_ff_e0_sync_is_mp3_per_course_rule(b1: int) -> None:
+    """Course rule: 0xFF + 0xE0 sync bits -> mp3. AAC ADTS (FF F1/F9) matches too (known limit)."""
+    assert detect_audio_format(bytes([0xFF, b1]) + b"\x00" * 100) == "mp3"
+
+
+def test_sync_bits_not_all_set_is_not_mp3() -> None:
+    assert detect_audio_format(b"\xff\xd0" + b"\x00" * 100) is None
+
+
+def test_adts_rejected_at_properties() -> None:
+    data = bytes([0xFF, 0xF1, 0x50, 0x80]) + b"junk" * 50
+    with pytest.raises(AudioValidationError):
+        extract_audio_properties(data, "mp3")
+
+
+@pytest.mark.parametrize("b1", [0xFB, 0xF3, 0xE3])
+def test_detect_mp3_layer_iii_variants(b1: int) -> None:
+    """MPEG-1 (FB), MPEG-2 (F3) and MPEG-2.5 (E3) Layer III sync words."""
+    assert detect_audio_format(bytes([0xFF, b1, 0x90, 0x00]) + b"\x00" * 100) == "mp3"
 
 
 def test_detect_flac() -> None:
@@ -188,21 +214,65 @@ def test_wav_zero_framerate() -> None:
     assert res.error == "Could not read WAV header."
 
 
-def test_filename_never_in_errors() -> None:
-    name = "secret-caller-4155551234.wav"
-    cases = [
-        b"",
-        b"garbage",
+LEAKY_NAME = "caller-555-0199-ssn.wav"
+
+ONE_MB = 1024 * 1024
+
+LEAK_CASES = [
+    pytest.param(b"", MAX_FILE_SIZE_BYTES, "File is empty.", id="empty"),
+    pytest.param(b"garbage", MAX_FILE_SIZE_BYTES, UNSUPPORTED_MESSAGE, id="unsupported"),
+    pytest.param(
         b"RIFF\x00\x00\x00\x00WAVEjunkjunkjunk",
+        MAX_FILE_SIZE_BYTES,
+        "Could not read WAV header.",
+        id="wav-header",
+    ),
+    pytest.param(
         wav_claiming(7200),
-        MP3_SYNC + b"\x00" * MAX_FILE_SIZE_BYTES,
-    ]
-    for data in cases:
-        res = validate_audio_file(data, name)
-        assert res.error is not None
-        assert "secret" not in res.error
-        assert "4155551234" not in res.error
-        assert ".wav" not in res.error
+        MAX_FILE_SIZE_BYTES,
+        "Audio exceeds maximum duration of 60 minutes.",
+        id="duration",
+    ),
+    pytest.param(MP3_SYNC + b"\x00" * ONE_MB, ONE_MB, size_error(ONE_MB), id="oversize"),
+]
+
+
+@pytest.mark.parametrize(("data", "max_bytes", "expected"), LEAK_CASES)
+def test_filename_never_in_errors(data: bytes, max_bytes: int, expected: str) -> None:
+    res = validate_audio_file(data, LEAKY_NAME, max_bytes=max_bytes)
+    assert res.is_valid is False
+    assert res.error is not None
+    assert res.error == expected
+    for leak in ("caller", "555", "0199", "ssn", ".wav"):
+        assert leak not in res.error
+
+
+def test_size_error_text() -> None:
+    assert size_error(MAX_FILE_SIZE_BYTES) == "File size exceeds maximum of 50 MB."
+    assert size_error(ONE_MB) == "File size exceeds maximum of 1 MB."
+
+
+def _padded_wav() -> bytes:
+    """16-bit 44.1 kHz stereo WAV (~297 s when full) padded to the real 50 MB limit."""
+    frames = (MAX_FILE_SIZE_BYTES - 44) // 4
+    data = make_wav_bytes(frames / 44100, 44100, channels=2)
+    assert len(data) == MAX_FILE_SIZE_BYTES
+    return data
+
+
+def test_wav_exact_limit_is_valid_and_one_over_is_size_error() -> None:
+    data = _padded_wav()
+    assert validate_audio_file(data, "x.wav") == ValidationResult(True, "wav", None)
+    over = validate_audio_file(data + b"\x00", "x.wav")
+    assert over.is_valid is False
+    assert over.error == size_error(MAX_FILE_SIZE_BYTES)
+
+
+def test_wav_boundary_with_custom_max_bytes() -> None:
+    data = make_wav_bytes(2.0, 44100, channels=2)
+    assert validate_audio_file(data, "x.wav", max_bytes=len(data)).is_valid
+    res = validate_audio_file(data, "x.wav", max_bytes=len(data) - 1)
+    assert res.error == size_error(len(data) - 1)
 
 
 # --- [MF] M1 self-check lines 1-4 ---------------------------------------------------------
@@ -286,6 +356,9 @@ def test_properties_m4a() -> None:
     assert (props.sample_rate, props.channels, props.format) == (16000, 1, "m4a")
 
 
+FLAC_FIXTURE = (FIXTURES / "tiny.flac").read_bytes()
+M4A_FIXTURE = (FIXTURES / "tiny.m4a").read_bytes()
+
 CORRUPT = [
     pytest.param(make_wav_bytes(1.0)[:20], "wav", id="wav-truncated-mid-fmt"),
     pytest.param(b"RIFF\x00\x00\x00\x00WAVE", "wav", id="wav-header-only"),
@@ -293,6 +366,8 @@ CORRUPT = [
     pytest.param(b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"junk" * 20, "mp3", id="mp3-junk"),
     pytest.param(b"fLaC" + b"junk" * 20, "flac", id="flac-junk"),
     pytest.param(b"\x00\x00\x00\x20ftypM4A " + b"junk" * 20, "m4a", id="m4a-junk"),
+    pytest.param(FLAC_FIXTURE[:60], "flac", id="flac-fixture-truncated"),
+    pytest.param(M4A_FIXTURE[:200], "m4a", id="m4a-fixture-truncated"),
 ]
 
 
@@ -300,6 +375,19 @@ CORRUPT = [
 def test_corrupt_raises(data: bytes, fmt: str) -> None:
     with pytest.raises(AudioValidationError):
         extract_audio_properties(data, fmt)
+
+
+@pytest.mark.parametrize(("data", "fmt"), CORRUPT)
+def test_corrupt_error_is_clean(data: bytes, fmt: str) -> None:
+    """Each format: fixed message, no bytes or filename, cause not chained (P11)."""
+    tainted = data + b"SECRET-caller-555-0199-ssn.wav"
+    with pytest.raises(AudioValidationError) as exc:
+        extract_audio_properties(tainted, fmt)
+    assert str(exc.value) == PROPERTIES_ERROR
+    for leak in ("SECRET", "caller", "555", "0199", "ssn", ".wav", "junk"):
+        assert leak not in str(exc.value) + repr(exc.value)
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__ is True
 
 
 def test_unknown_format_raises() -> None:
@@ -332,3 +420,15 @@ def test_missing_sample_rate_or_channels_raises(monkeypatch: pytest.MonkeyPatch)
     info.channels, info.length = 1, -1.0  # pydantic rejects a negative duration
     with pytest.raises(AudioValidationError):
         extract_audio_properties(b"fLaC", "flac")
+
+
+FIXTURE_SHA256 = {
+    "tiny.flac": "24aed6e59d23bdc3cb3cbf8715d190627a14ce6c1cbd72f904528eed8f0f826e",
+    "tiny.m4a": "f80cd27baf32897872d9ca79968695c2de6ba35566b7e5f3475e131ae64d59b9",
+}
+
+
+@pytest.mark.parametrize("name", sorted(FIXTURE_SHA256))
+def test_fixture_sha256_is_pinned(name: str) -> None:
+    """A silent fixture replacement fails here; see tests/fixtures/audio/README.md."""
+    assert hashlib.sha256((FIXTURES / name).read_bytes()).hexdigest() == FIXTURE_SHA256[name]

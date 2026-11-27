@@ -5,11 +5,11 @@ import json
 import logging
 import sys
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import httpx
 import pytest
+from huggingface_hub import HfApi, SpaceInfo, SpaceRuntime
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("smoke", ROOT / "scripts" / "smoke.py")
@@ -214,9 +214,28 @@ def test_main_never_logs_or_prints_token(
 # --- runtime polling -----------------------------------------------------------------------------
 
 
-def _api(*stages: str) -> MagicMock:
-    api = MagicMock()
-    api.get_space_runtime.side_effect = [SimpleNamespace(stage=s) for s in stages]
+def _runtime(stage: str) -> SpaceRuntime:
+    runtime = create_autospec(SpaceRuntime, instance=True)
+    runtime.stage = stage
+    return runtime
+
+
+def _space_info(private: bool) -> SpaceInfo:
+    info = create_autospec(SpaceInfo, instance=True)
+    info.private = private
+    return info
+
+
+def _hf_api(*, private: bool | None = None) -> HfApi:
+    api = create_autospec(HfApi, instance=True)
+    if private is not None:
+        api.space_info.return_value = _space_info(private)
+    return api
+
+
+def _api(*stages: str) -> HfApi:
+    api = _hf_api()
+    api.get_space_runtime.side_effect = [_runtime(s) for s in stages]
     return api
 
 
@@ -237,8 +256,8 @@ def test_wait_for_running_error_stage_exit_2(monkeypatch: pytest.MonkeyPatch, st
 
 def test_wait_for_running_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
-    api = MagicMock()
-    api.get_space_runtime.return_value = SimpleNamespace(stage="BUILDING")
+    api = _hf_api()
+    api.get_space_runtime.return_value = _runtime("BUILDING")
     with pytest.raises(smoke.SmokeError) as exc:
         smoke.wait_for_running(api, SPACE)
     assert exc.value.code == 2
@@ -341,8 +360,7 @@ def test_main_missing_token_for_space_exit_2(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_ensure_private_space_creates_private_and_accepts_private() -> None:
-    api = MagicMock()
-    api.space_info.return_value = SimpleNamespace(private=True)
+    api = _hf_api(private=True)
     smoke.ensure_private_space(api, SPACE)
     kwargs = api.create_repo.call_args.kwargs
     assert kwargs["private"] is True
@@ -352,8 +370,7 @@ def test_ensure_private_space_creates_private_and_accepts_private() -> None:
 
 
 def test_ensure_private_space_refuses_public() -> None:
-    api = MagicMock()
-    api.space_info.return_value = SimpleNamespace(private=False)
+    api = _hf_api(private=False)
     with pytest.raises(smoke.SmokeError) as exc:
         smoke.ensure_private_space(api, SPACE)
     assert exc.value.code == 2
@@ -363,8 +380,7 @@ def test_prepare_deploy_prints_header_not_token_in_logs(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    api = MagicMock()
-    api.space_info.return_value = SimpleNamespace(private=True)
+    api = _hf_api(private=True)
     monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
     monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
     monkeypatch.setenv("HF_SPACE_ID", SPACE)
@@ -378,8 +394,7 @@ def test_prepare_deploy_prints_header_not_token_in_logs(
 
 
 def test_prepare_deploy_refuses_public_exit_2(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    api = MagicMock()
-    api.space_info.return_value = SimpleNamespace(private=False)
+    api = _hf_api(private=False)
     monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
     monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
     monkeypatch.setenv("HF_SPACE_ID", SPACE)

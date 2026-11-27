@@ -3,6 +3,8 @@
 Format comes from magic bytes (the first 12 bytes), never from the filename.
 Gate order (P4): empty; WAV duration from the header before size; size; then format
 (an oversize file of unknown type reports the size, per the [MF] M1 self-check).
+MP3 is detected by an ID3 tag or the course's sync rule (0xFF then 0xE0 sync bits). AAC
+ADTS (0xFF 0xF1/0xF9) also matches; it is rejected later by `extract_audio_properties`.
 Error messages never contain file bytes or the filename (P11).
 
 Properties (REQ-AUD-04) come from container headers only: stdlib `wave` for WAV and
@@ -55,12 +57,26 @@ class ValidationResult:
     error: str | None = None
 
 
+def _is_mpeg_sync(head: bytes) -> bool:
+    """The course's MP3 sync rule: 0xFF followed by a byte with the 0xE0 sync bits set.
+
+    AAC ADTS (0xFF 0xF1/0xF9) also matches; such a file is rejected safely by
+    `extract_audio_properties` (mutagen MP3 fails -> AudioValidationError).
+    """
+    return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0
+
+
+def size_error(max_bytes: int) -> str:
+    """The user-facing message for a file over `max_bytes`."""
+    return f"File size exceeds maximum of {max_bytes // _BYTES_PER_MB} MB."
+
+
 def detect_audio_format(data: bytes) -> str | None:
     """Return wav, mp3, flac or m4a from the first 12 bytes, else None."""
     head = data[:_HEADER_LEN]
     if head[0:4] == b"RIFF" and head[8:12] == b"WAVE":
         return "wav"
-    if head[0:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+    if head[0:3] == b"ID3" or _is_mpeg_sync(head):
         return "mp3"
     if head[0:4] == b"fLaC":
         return "flac"
@@ -91,7 +107,7 @@ def validate_audio_file(
     if not data:
         return _fail("File is empty.")
     fmt = detect_audio_format(data)
-    oversize = _fail(f"File size exceeds maximum of {max_bytes // _BYTES_PER_MB} MB.")
+    oversize = _fail(size_error(max_bytes))
     if fmt is None:
         # [MF] M1 line 4: an oversize file of unknown type reports the size, not the format.
         return oversize if len(data) > max_bytes else _fail(UNSUPPORTED_MESSAGE)

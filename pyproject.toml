@@ -47,6 +47,11 @@ include = ["src*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --disable-socket --allow-unix-socket"
+filterwarnings = [
+    # Gradio 5.50 deprecates api_name=False for 6.0, but its replacement raises on 5.x.
+    # Remove with the Gradio 6 migration (decided by M6, ADR-006).
+    "ignore:Setting 'api_name=False' in event listeners will be removed in Gradio 6.0:DeprecationWarning",
+]
 
 [tool.ruff]
 target-version = "py311"

@@ -7,6 +7,7 @@ import pytest
 
 from src.services import pipeline
 from src.services.pipeline import AudioView, analyze_audio, format_audio_view, list_samples
+from src.utils.audio import PROPERTIES_ERROR, size_error
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "data" / "samples"
@@ -153,3 +154,122 @@ def test_list_samples_missing_dir(tmp_path: Path) -> None:
 def test_samples_dir_points_at_repo_samples() -> None:
     assert pipeline.SAMPLES_DIR == SAMPLES
     assert any(label == "01_normal.mp3" for label, _ in list_samples(pipeline.SAMPLES_DIR))
+
+
+def test_oversize_file_rejected_without_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "big.mp3"
+    with path.open("wb") as f:
+        f.truncate(2048 + 1)  # sparse file just over the custom limit
+
+    def no_read(self: Path) -> bytes:
+        raise AssertionError("an oversize upload must not be read")
+
+    monkeypatch.setattr(Path, "read_bytes", no_read)
+    view = analyze_audio(path, max_bytes=2048)
+    assert view.error == size_error(2048)
+    assert view.format is None
+
+
+def test_file_exactly_at_limit_is_read(tmp_path: Path) -> None:
+    from tests.conftest import make_wav_bytes
+
+    data = make_wav_bytes(1.0)
+    path = tmp_path / "a.wav"
+    path.write_bytes(data)
+    assert analyze_audio(path, max_bytes=len(data)).error is None
+
+
+def test_stat_failure_is_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"x")
+
+    def boom(self: Path, **kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "stat", boom)
+    assert analyze_audio(path).error == pipeline.UNREADABLE_ERROR
+
+
+def test_truncated_flac_gives_properties_error_not_exception(tmp_path: Path) -> None:
+    real = (ROOT / "tests" / "fixtures" / "audio" / "tiny.flac").read_bytes()
+    path = tmp_path / "cut.flac"
+    path.write_bytes(real[:60])
+    view = analyze_audio(path)
+    assert view.format == "flac"
+    assert view.error == PROPERTIES_ERROR
+    assert view.duration_seconds is None
+
+
+def _long_wav(extra: int = 0) -> bytes:
+    from tests.unit.test_audio import wav_claiming
+
+    return wav_claiming(70 * 60, extra=extra)  # header claims 70 minutes
+
+
+def test_oversize_long_wav_reports_size_at_service(tmp_path: Path) -> None:
+    """Stat pre-check: a file over max_bytes reports size even if its header claims 70 min."""
+    data = _long_wav(extra=4096)
+    path = tmp_path / "long.wav"
+    path.write_bytes(data)
+    small = 1024
+    assert len(data) > small
+    assert analyze_audio(path, max_bytes=small).error == size_error(small)
+
+
+def test_long_wav_under_size_limit_reports_duration(tmp_path: Path) -> None:
+    path = tmp_path / "long.wav"
+    path.write_bytes(_long_wav())
+    view = analyze_audio(path)
+    assert view.error == "Audio exceeds maximum duration of 60 minutes."
+
+
+def test_adts_header_gives_properties_error_not_exception(tmp_path: Path) -> None:
+    path = tmp_path / "aac.mp3"
+    path.write_bytes(bytes([0xFF, 0xF1, 0x50, 0x80]) + b"junk" * 50)
+    view = analyze_audio(path)
+    assert view.format == "mp3"
+    assert view.error == PROPERTIES_ERROR
+
+
+def test_read_is_bounded_when_file_grows_after_stat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limit = 2048
+    path = tmp_path / "grown.mp3"
+    path.write_bytes(b"\xff\xfb\x90\x00" + b"\x00" * (limit * 4))
+    real_stat = Path.stat
+
+    class _Small:
+        st_size = 10
+
+    def fake_stat(self: Path, **kwargs: object) -> object:
+        return _Small() if self == path else real_stat(self, **kwargs)
+
+    reads: list[int] = []
+    real_open = Path.open
+
+    class _Spy:
+        def __init__(self, f: object) -> None:
+            self._f = f
+
+        def __enter__(self) -> "_Spy":
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            self._f.close()  # type: ignore[attr-defined]
+
+        def read(self, n: int = -1) -> bytes:
+            reads.append(n)
+            return self._f.read(n)  # type: ignore[attr-defined]
+
+    def fake_open(self: Path, *args: object, **kwargs: object) -> object:
+        f = real_open(self, *args, **kwargs)  # type: ignore[arg-type]
+        return _Spy(f) if self == path else f
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    monkeypatch.setattr(Path, "open", fake_open)
+    view = analyze_audio(path, max_bytes=limit)
+    assert view.error == size_error(limit)
+    assert reads == [limit + 1]
