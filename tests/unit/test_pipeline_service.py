@@ -47,7 +47,7 @@ def test_text_as_wav_is_unsupported() -> None:
 def test_empty_file(tmp_path: Path) -> None:
     path = tmp_path / "empty.mp3"
     path.write_bytes(b"")
-    assert analyze_audio(path).error == "File is empty."
+    assert analyze_audio(path).error == "Empty file."
 
 
 @pytest.mark.parametrize("value", [None, ""])

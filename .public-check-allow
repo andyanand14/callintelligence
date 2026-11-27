@@ -19,3 +19,6 @@ tests/unit/test_models.py WINDOW_TIME 01:30-02:45
 src/utils/pii_patterns.py EMAIL @co.com.wav
 tests/unit/test_pii_patterns.py EMAIL @co.com.
 .public-check-allow EMAIL @co.com.
+
+# Synthetic intake-agent test values (SPEC §8 domain co.com)
+tests/unit/test_intake.py EMAIL @co.com

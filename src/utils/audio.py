@@ -105,7 +105,7 @@ def validate_audio_file(
     """Validate audio bytes. `filename` is accepted for the caller's API but never used."""
     del filename  # never consulted and never echoed (P4, P11)
     if not data:
-        return _fail("File is empty.")
+        return _fail("Empty file.")
     fmt = detect_audio_format(data)
     oversize = _fail(size_error(max_bytes))
     if fmt is None:

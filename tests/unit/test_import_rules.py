@@ -3,6 +3,7 @@
 - No relative imports anywhere in src/ (they would hide the layer from this scan).
 - ui talks only to services and utils (never agents, graph, database, security directly).
 - services and utils never import ui or gradio; utils is a leaf layer.
+- agents never import ui, gradio, services or graph.workflow (they may use utils and state).
 - `src.graph.state` (the SPEC §5 contracts) is a leaf module that every layer may import;
   any other `src.graph.*` module stays forbidden where it was.
 """
@@ -60,6 +61,8 @@ def violations(layer: str, source: str) -> set[str]:
             bad |= _forbidden(mods, "src.services", "src.agents", "src.graph", "src.security")
             bad |= _under(mods, "src.database")
         return bad
+    if layer == "agents":
+        return bad | _under(mods, "src.ui", "gradio", "src.services", "src.graph.workflow")
     return bad
 
 
@@ -124,3 +127,20 @@ def test_graph_state_is_a_leaf_module() -> None:
     mods = _imports((ROOT / "src" / "graph" / "state.py").read_text())
     assert not _under(mods, "src"), mods
     assert RELATIVE not in mods
+
+
+def test_agents_layer_rule_detects_planted_violations() -> None:
+    assert violations("agents", "import gradio") == {"gradio"}
+    assert violations("agents", "from src.ui import app_ui")
+    assert violations("agents", "from src.services.pipeline import x")
+    assert violations("agents", "from src.graph.workflow import build")
+    assert violations("agents", "from ..utils import x") == {"<relative import>"}
+    assert violations("agents", "from src.graph.state import AudioInput") == set()
+    assert violations("agents", "from src.utils.audio import validate_audio_file") == set()
+
+
+def test_agents_never_import_ui_services_or_workflow() -> None:
+    files = _files("agents")
+    assert files
+    for path in files:
+        assert not violations("agents", path.read_text()), path

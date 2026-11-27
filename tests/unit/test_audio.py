@@ -136,7 +136,7 @@ def test_valid_wav() -> None:
 def test_empty_file() -> None:
     res = validate_audio_file(b"", "empty.wav")
     assert res.is_valid is False
-    assert res.error == "File is empty."
+    assert res.error == "Empty file."
 
 
 def test_oversize_non_wav() -> None:
@@ -219,7 +219,7 @@ LEAKY_NAME = "caller-555-0199-ssn.wav"
 ONE_MB = 1024 * 1024
 
 LEAK_CASES = [
-    pytest.param(b"", MAX_FILE_SIZE_BYTES, "File is empty.", id="empty"),
+    pytest.param(b"", MAX_FILE_SIZE_BYTES, "Empty file.", id="empty"),
     pytest.param(b"garbage", MAX_FILE_SIZE_BYTES, UNSUPPORTED_MESSAGE, id="unsupported"),
     pytest.param(
         b"RIFF\x00\x00\x00\x00WAVEjunkjunkjunk",
