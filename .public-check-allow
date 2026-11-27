@@ -14,3 +14,8 @@ docs/spec/SPEC.md COURSE_TEXT 04_injection.mp3
 # Synthetic MM:SS-MM:SS call-timestamp ranges in model tests (not clock times)
 tests/unit/test_models.py WINDOW_TIME 01:30-02:45
 .public-check-allow WINDOW_TIME 01:30-02:45
+
+# Synthetic filename-with-email values (SPEC §8 domain co.com + audio extension) in PII pattern docs/tests
+src/utils/pii_patterns.py EMAIL @co.com.wav
+tests/unit/test_pii_patterns.py EMAIL @co.com.
+.public-check-allow EMAIL @co.com.
