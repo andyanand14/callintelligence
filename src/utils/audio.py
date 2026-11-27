@@ -4,12 +4,26 @@ Format comes from magic bytes (the first 12 bytes), never from the filename.
 Gate order (P4): empty; WAV duration from the header before size; size; then format
 (an oversize file of unknown type reports the size, per the [MF] M1 self-check).
 Error messages never contain file bytes or the filename (P11).
+
+Properties (REQ-AUD-04) come from container headers only: stdlib `wave` for WAV and
+mutagen for MP3/FLAC/M4A. Audio frames are never decoded.
 """
 
 import io
 import logging
+import struct
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
+
+import mutagen
+from mutagen.flac import FLAC
+from mutagen.mp3 import MP3
+from mutagen.mp4 import MP4
+from pydantic import ValidationError
+
+from src.graph.state import AudioProperties
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +32,8 @@ MAX_DURATION_SECONDS = 3600
 SUPPORTED_FORMATS: tuple[str, ...] = ("wav", "mp3", "flac", "m4a")
 _BYTES_PER_MB = 1024 * 1024
 _HEADER_LEN = 12
+
+PROPERTIES_ERROR = "Could not read audio properties (corrupt or unreadable file)."
 
 UNSUPPORTED_MESSAGE = (
     "Unsupported audio format. Supported formats: "
@@ -89,3 +105,55 @@ def validate_audio_file(
         return oversize
     logger.debug("audio accepted: format=%s size=%d", fmt, len(data))
     return ValidationResult(is_valid=True, format=fmt)
+
+
+def _wav_properties(stream: io.BytesIO) -> tuple[float, int | None, int | None]:
+    with wave.open(stream) as w:
+        rate = w.getframerate()
+        return w.getnframes() / rate, rate, w.getnchannels()
+
+
+def _mutagen_properties(
+    stream: io.BytesIO, reader: Callable[[io.BytesIO], Any]
+) -> tuple[float, int | None, int | None]:
+    info = reader(stream).info
+    return info.length, info.sample_rate, info.channels
+
+
+_MUTAGEN_READERS: dict[str, Callable[[io.BytesIO], Any]] = {
+    "mp3": lambda f: MP3(f),
+    "flac": lambda f: FLAC(f),
+    "m4a": lambda f: MP4(f),
+}
+
+
+def extract_audio_properties(data: bytes, fmt: str) -> AudioProperties:
+    """Duration, sample rate and channels of `data`, read from headers (never decoded).
+
+    Raises `AudioValidationError` for an unsupported `fmt` or corrupt input. The message
+    carries no bytes, filename or parser text (P11), and the cause is not chained.
+    """
+    if fmt not in SUPPORTED_FORMATS:
+        raise AudioValidationError(UNSUPPORTED_MESSAGE)
+    stream = io.BytesIO(data)
+    try:
+        if fmt == "wav":
+            duration, rate, channels = _wav_properties(stream)
+        else:
+            duration, rate, channels = _mutagen_properties(stream, _MUTAGEN_READERS[fmt])
+        if not rate or not channels:
+            raise ValueError("missing sample rate or channels")
+        return AudioProperties.model_validate(
+            {"duration_seconds": duration, "sample_rate": rate, "channels": channels, "format": fmt}
+        )
+    except (
+        wave.Error,
+        EOFError,
+        struct.error,
+        mutagen.MutagenError,
+        ValueError,  # includes pydantic.ValidationError
+        ZeroDivisionError,
+        ValidationError,
+    ):
+        logger.debug("audio properties unreadable: format=%s size=%d", fmt, len(data))
+        raise AudioValidationError(PROPERTIES_ERROR) from None

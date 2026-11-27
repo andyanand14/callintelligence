@@ -3,6 +3,8 @@
 - No relative imports anywhere in src/ (they would hide the layer from this scan).
 - ui talks only to services and utils (never agents, graph, database, security directly).
 - services and utils never import ui or gradio; utils is a leaf layer.
+- `src.graph.state` (the SPEC §5 contracts) is a leaf module that every layer may import;
+  any other `src.graph.*` module stays forbidden where it was.
 """
 
 import ast
@@ -29,16 +31,33 @@ def _under(mods: set[str], *prefixes: str) -> set[str]:
     return {m for m in mods if any(m == p or m.startswith(p + ".") for p in prefixes)}
 
 
+STATE_MODULE = "src.graph.state"
+
+
+def _forbidden(mods: set[str], *prefixes: str) -> set[str]:
+    """`_under`, except that exactly `src.graph.state` (and the bare `src.graph` package
+    or `src.graph.state.<name>` it yields) is the allowed leaf module."""
+    bad = _under(mods, *prefixes)
+    if "src.graph" not in prefixes:
+        return bad
+    allowed = {STATE_MODULE} | {m for m in bad if m.startswith(STATE_MODULE + ".")}
+    if STATE_MODULE in mods or any(m.startswith(STATE_MODULE + ".") for m in mods):
+        # `from src.graph import state` yields `src.graph` + `src.graph.state`; the bare
+        # package is fine only when state is the sole name taken from it.
+        allowed.add("src.graph")
+    return bad - allowed
+
+
 def violations(layer: str, source: str) -> set[str]:
     """Imports in `source` (a module of `src.<layer>`) that break the layer rules."""
     mods = _imports(source)
     bad = {RELATIVE} & mods
     if layer == "ui":
-        return bad | _under(mods, "src.agents", "src.graph", "src.database", "src.security")
+        return bad | _forbidden(mods, "src.agents", "src.graph", "src.database", "src.security")
     if layer in {"services", "utils"}:
         bad |= _under(mods, "src.ui", "gradio")
         if layer == "utils":
-            bad |= _under(mods, "src.services", "src.agents", "src.graph", "src.security")
+            bad |= _forbidden(mods, "src.services", "src.agents", "src.graph", "src.security")
             bad |= _under(mods, "src.database")
         return bad
     return bad
@@ -78,3 +97,30 @@ def test_utils_import_no_other_layer() -> None:
 def test_ui_and_entrypoint_may_use_services_and_utils() -> None:
     for path in [*_files("ui"), ROOT / "app.py"]:
         assert not violations("ui", path.read_text()), path
+
+
+def test_graph_state_is_the_only_graph_module_every_layer_may_import() -> None:
+    ok = "from src.graph.state import AudioProperties"
+    for layer in ("utils", "services", "ui"):
+        assert violations(layer, ok) == set(), layer
+        assert violations(layer, "import src.graph.state") == set(), layer
+        assert violations(layer, "from src.graph import state") == set(), layer
+    bad = violations("utils", "from src.graph.workflow import x")
+    assert bad == {"src.graph.workflow", "src.graph.workflow.x"}
+    assert violations("ui", "import src.graph.edges")
+    assert violations("utils", "import src.graph")
+    assert violations("utils", "from src.graph import workflow")
+    assert violations("utils", "from src.graph import state, workflow") == {"src.graph.workflow"}
+    assert violations("utils", "import src.graph.state_extra")
+
+
+def test_other_layers_stay_forbidden_despite_state_allowance() -> None:
+    assert violations("utils", "from src.services.x import y")
+    assert violations("utils", "from src.agents.x import y")
+    assert violations("ui", "from src.database import models")
+
+
+def test_graph_state_is_a_leaf_module() -> None:
+    mods = _imports((ROOT / "src" / "graph" / "state.py").read_text())
+    assert not _under(mods, "src"), mods
+    assert RELATIVE not in mods

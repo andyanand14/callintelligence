@@ -1,9 +1,11 @@
 """Format detection and validation (REQ-AUD-01..03, P4)."""
 
 import struct
+from pathlib import Path
 
 import pytest
 
+from src.graph.state import AudioProperties
 from src.utils.audio import (
     MAX_DURATION_SECONDS,
     MAX_FILE_SIZE_BYTES,
@@ -11,9 +13,13 @@ from src.utils.audio import (
     AudioValidationError,
     ValidationResult,
     detect_audio_format,
+    extract_audio_properties,
     validate_audio_file,
 )
 from tests.conftest import make_wav_bytes
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "tests" / "fixtures" / "audio"
 
 M4A = b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 32
 MP3_SYNC = b"\xff\xfb\x90\x00" + b"\x00" * 100
@@ -225,3 +231,104 @@ def test_oversize_unknown_type_reports_size_small_unknown_reports_format() -> No
     small = validate_audio_file(b"OggS" + b"\x00" * 10, "a.ogg")
     assert small.error is not None
     assert "Unsupported" in small.error
+
+
+# --- properties (REQ-AUD-04) -----------------------------------------------------------
+def test_mf_5_wav_properties() -> None:
+    props = extract_audio_properties(make_wav_bytes(5.0, 16000), "wav")
+    assert isinstance(props, AudioProperties)
+    assert 4.9 <= props.duration_seconds <= 5.1
+    assert (props.sample_rate, props.channels, props.format) == (16000, 1, "wav")
+
+
+def test_properties_wav_stereo_44100() -> None:
+    props = extract_audio_properties(make_wav_bytes(2.0, 44100, channels=2), "wav")
+    assert props.duration_seconds == pytest.approx(2.0, abs=0.01)
+    assert (props.sample_rate, props.channels) == (44100, 2)
+
+
+def test_properties_mp3() -> None:
+    data = (ROOT / "data" / "samples" / "01_normal.mp3").read_bytes()
+    props = extract_audio_properties(data, "mp3")
+    assert props.format == "mp3"
+    assert props.duration_seconds == pytest.approx(68.976, abs=0.5)
+    assert props.sample_rate == 16000
+    assert props.channels == 1
+
+
+def test_properties_flac() -> None:
+    r"""Fixture made once with ffmpeg 9.1 (CI never regenerates it):
+
+    ffmpeg -hide_banner -loglevel error -y -f lavfi \
+      -i "sine=frequency=440:sample_rate=16000:duration=1" -ac 1 \
+      -fflags +bitexact -flags:a +bitexact -map_metadata -1 \
+      tests/fixtures/audio/tiny.flac
+    """
+    data = (FIXTURES / "tiny.flac").read_bytes()
+    assert detect_audio_format(data) == "flac"
+    props = extract_audio_properties(data, "flac")
+    assert props.duration_seconds == pytest.approx(1.0, abs=0.05)
+    assert (props.sample_rate, props.channels, props.format) == (16000, 1, "flac")
+
+
+def test_properties_m4a() -> None:
+    r"""Fixture made once with ffmpeg 9.1 (CI never regenerates it):
+
+    ffmpeg -hide_banner -loglevel error -y -f lavfi \
+      -i "sine=frequency=440:sample_rate=16000:duration=1" -ac 1 \
+      -fflags +bitexact -flags:a +bitexact -map_metadata -1 \
+      -c:a aac -b:a 32k tests/fixtures/audio/tiny.m4a
+    """
+    data = (FIXTURES / "tiny.m4a").read_bytes()
+    assert detect_audio_format(data) == "m4a"
+    props = extract_audio_properties(data, "m4a")
+    assert props.duration_seconds == pytest.approx(1.0, abs=0.1)
+    assert (props.sample_rate, props.channels, props.format) == (16000, 1, "m4a")
+
+
+CORRUPT = [
+    pytest.param(make_wav_bytes(1.0)[:20], "wav", id="wav-truncated-mid-fmt"),
+    pytest.param(b"RIFF\x00\x00\x00\x00WAVE", "wav", id="wav-header-only"),
+    pytest.param(wav_claiming(1.0, rate=0, extra=8), "wav", id="wav-framerate-zero"),
+    pytest.param(b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"junk" * 20, "mp3", id="mp3-junk"),
+    pytest.param(b"fLaC" + b"junk" * 20, "flac", id="flac-junk"),
+    pytest.param(b"\x00\x00\x00\x20ftypM4A " + b"junk" * 20, "m4a", id="m4a-junk"),
+]
+
+
+@pytest.mark.parametrize(("data", "fmt"), CORRUPT)
+def test_corrupt_raises(data: bytes, fmt: str) -> None:
+    with pytest.raises(AudioValidationError):
+        extract_audio_properties(data, fmt)
+
+
+def test_unknown_format_raises() -> None:
+    with pytest.raises(AudioValidationError):
+        extract_audio_properties(make_wav_bytes(), "ogg")
+
+
+def test_error_message_has_no_bytes_or_filename() -> None:
+    secret = b"SECRET-CALLER-4111111111111111"
+    with pytest.raises(AudioValidationError) as exc:
+        extract_audio_properties(b"fLaC" + secret * 3, "flac")
+    text = str(exc.value) + repr(exc.value)
+    assert "SECRET" not in text and "4111" not in text
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__ is True
+
+
+def test_missing_sample_rate_or_channels_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import src.utils.audio as audio
+
+    info = SimpleNamespace(length=1.0, sample_rate=0, channels=1)
+    monkeypatch.setattr(audio, "FLAC", lambda _f: SimpleNamespace(info=info))
+    with pytest.raises(AudioValidationError):
+        extract_audio_properties(b"fLaC", "flac")
+    info.sample_rate, info.channels = 16000, None
+    with pytest.raises(AudioValidationError):
+        extract_audio_properties(b"fLaC", "flac")
+    info.channels, info.length = 1, -1.0  # pydantic rejects a negative duration
+    with pytest.raises(AudioValidationError):
+        extract_audio_properties(b"fLaC", "flac")
