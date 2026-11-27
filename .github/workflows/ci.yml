@@ -102,6 +102,16 @@ jobs:
             exit 1
           fi
           echo "smoke ok: GET / returned 200"
+      - name: Container contract
+        run: |
+          img=callintelligence:local
+          uid=$(docker run --rm "$img" id -u)
+          [ "$uid" = "1000" ] || { echo "expected uid 1000, got $uid"; exit 1; }
+          leaked=$(docker run --rm "$img" sh -c 'ls -a /app | grep -c "^.env$" || true')
+          [ "$leaked" = "0" ] || { echo "env file present in image"; exit 1; }
+          docker run --rm --network none "$img" sh -c 'ls "$HF_HOME"/hub/models--Systran--faster-whisper-tiny/snapshots/*/model.bin'
+          docker run --rm "$img" sh -c 'test -w /app'
+          docker run --rm "$img" ffmpeg -version | head -1
       - name: Stop container
         if: always()
         run: docker rm -f callintelligence-smoke || true

@@ -105,6 +105,19 @@ def test_docker_smoke_uses_mock_provider() -> None:
     assert "localhost:7860" in text
 
 
+def test_docker_job_checks_container_contract() -> None:
+    steps = _ci()["jobs"]["docker"]["steps"]
+    matches = [s for s in steps if "Container contract" in s.get("name", "")]
+    assert matches, "no Container contract step"
+    run = str(matches[0]["run"])
+    assert "id -u" in run and "1000" in run
+    assert "--network none" in run and "model.bin" in run
+    assert "faster-whisper-tiny" in run
+    assert '"^.env$"' in run
+    assert "test -w /app" in run
+    assert "ffmpeg -version" in run
+
+
 def test_gitleaks_step_with_full_history() -> None:
     job = _ci()["jobs"]["gitleaks"]
     assert any(s.get("uses", "").startswith("gitleaks/gitleaks-action@") for s in job["steps"])

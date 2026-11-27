@@ -4,26 +4,42 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
+# Non-root user, Hugging Face Spaces convention (uid 1000). WORKDIR is owned by it so the app can write.
+RUN useradd -m -u 1000 user
+ENV HOME=/home/user \
+    HF_HOME=/home/user/.cache/huggingface
 WORKDIR /app
+RUN chown user:user /app
 
+# Dependencies stay root-owned in system site-packages.
 COPY requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
 
-COPY pyproject.toml ./
-COPY src/ ./src/
-RUN pip install --no-cache-dir --no-deps .
+USER user
+
+# Bake Whisper tiny into $HF_HOME/hub at build time (owned by uid 1000), before app source is copied so
+# source edits do not re-download it. No revision pin: "tiny" must still resolve via refs/main at runtime.
+RUN python -c "from faster_whisper import download_model; print(download_model('tiny'))"
+
+COPY --chown=user pyproject.toml ./
+COPY --chown=user src/ ./src/
+RUN pip install --no-cache-dir --no-deps --user .
 
 # Wildcard next to a file that always exists: a plain `docker build .` without BUILD_INFO must
 # still succeed (footer: dev+unknown), including with the legacy builder.
-COPY app.py BUILD_INFO* /app/
+COPY --chown=user app.py BUILD_INFO* /app/
 
 # Build Progress data (git-ignored, copied into the context when present). Same wildcard trick:
 # pyproject.toml always exists, so a missing progress.json does not fail the build. The wildcard sits in
 # the first segment (doc[s]) because BuildKit rejects a missing fixed folder (clean clone: docs/ is ignored).
-COPY pyproject.toml doc[s]/progress/progress.json* /app/docs/progress/
+COPY --chown=user pyproject.toml doc[s]/progress/progress.json* /app/docs/progress/
 
 ENV GRADIO_SERVER_NAME=0.0.0.0 \
     GRADIO_SERVER_PORT=7860
 
 EXPOSE 7860
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:7860/', timeout=4).status==200 else 1)"
+
 CMD ["python", "app.py"]

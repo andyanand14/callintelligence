@@ -1,0 +1,121 @@
+"""Static contract tests for the production Dockerfile and .dockerignore (REQ-DEP-02, RB7)."""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _instructions() -> list[tuple[str, str]]:
+    """Parse the Dockerfile into (INSTRUCTION, args) pairs, joining line continuations."""
+    text = (ROOT / "Dockerfile").read_text().replace("\\\n", " ")
+    out: list[tuple[str, str]] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, _, args = line.partition(" ")
+        out.append((name.upper(), args.strip()))
+    return out
+
+
+def _index(name: str, pattern: str) -> int:
+    for i, (n, a) in enumerate(_instructions()):
+        if n == name and re.search(pattern, a):
+            return i
+    raise AssertionError(f"no {name} instruction matching {pattern!r}")
+
+
+def _ignore_lines() -> list[str]:
+    lines = (ROOT / ".dockerignore").read_text().splitlines()
+    return [x.strip() for x in lines if x.strip() and not x.strip().startswith("#")]
+
+
+def test_base_image_pinned_by_digest() -> None:
+    first = _instructions()[0]
+    assert first[0] == "FROM"
+    assert re.fullmatch(r"python:3\.11-slim@sha256:[0-9a-f]{64}", first[1])
+
+
+def test_ffmpeg_installed_via_apt_without_recommends_and_lists_removed() -> None:
+    i = _index("RUN", r"apt-get install .*ffmpeg")
+    args = _instructions()[i][1]
+    assert "--no-install-recommends" in args
+    assert "rm -rf /var/lib/apt/lists" in args
+
+
+def test_non_root_user_uid_1000_created() -> None:
+    _index("RUN", r"useradd .*-u 1000")
+
+
+def test_last_user_before_cmd_is_non_root() -> None:
+    ins = _instructions()
+    cmd = max(i for i, (n, _) in enumerate(ins) if n == "CMD")
+    users = [a for i, (n, a) in enumerate(ins) if n == "USER" and i < cmd]
+    assert users, "no USER instruction before CMD"
+    assert users[-1] in {"user", "1000", "1000:1000"}
+    assert not any(a.split(":")[0] in {"root", "0"} for a in users)
+
+
+def test_hf_home_under_home_user() -> None:
+    env = " ".join(a for n, a in _instructions() if n == "ENV")
+    assert re.search(r"HF_HOME=/home/user/", env)
+    assert re.search(r"HOME=/home/user\b", env)
+
+
+def test_whisper_tiny_baked_after_user_switch() -> None:
+    dl = _index("RUN", r"faster_whisper import download_model.*download_model\('tiny'\)")
+    user = _index("USER", r"^(user|1000)")
+    assert dl > user
+    assert "revision" not in _instructions()[dl][1]
+    assert not any("HF_HUB_OFFLINE" in a for n, a in _instructions() if n == "ENV")
+
+
+def test_whisper_baked_before_app_source_copy() -> None:
+    dl = _index("RUN", r"download_model\('tiny'\)")
+    app = _index("COPY", r"app\.py")
+    assert dl < app
+
+
+def test_workdir_app_is_writable_by_user() -> None:
+    _index("WORKDIR", r"^/app$")
+    ins = _instructions()
+    assert any(n == "COPY" and "--chown=user" in a for n, a in ins) or any(
+        n == "RUN" and re.search(r"chown .*user.* /app", a) for n, a in ins
+    )
+
+
+def test_healthcheck_targets_port_7860_root() -> None:
+    i = _index("HEALTHCHECK", r"CMD")
+    args = _instructions()[i][1]
+    assert re.search(r"http://127\.0\.0\.1:7860/['\"]", args)
+    assert "--start-period" in args
+
+
+def test_build_info_wildcard_copy_kept() -> None:
+    _index("COPY", r"app\.py BUILD_INFO\* /app/")
+
+
+def test_progress_json_wildcard_copy_kept() -> None:
+    _index("COPY", r"pyproject\.toml doc\[s\]/progress/progress\.json\* ")
+
+
+def test_port_env_and_cmd() -> None:
+    _index("EXPOSE", r"^7860$")
+    _index("ENV", r"GRADIO_SERVER_NAME=0\.0\.0\.0")
+    _index("ENV", r"GRADIO_SERVER_PORT=7860")
+    assert _instructions()[-1] == ("CMD", '["python", "app.py"]')
+
+
+def test_dockerignore_excludes_secrets_and_private_docs() -> None:
+    lines = _ignore_lines()
+    for needed in (".env", ".git", ".queue", "data/*.db", "docs/source"):
+        assert needed in lines, needed
+
+
+def test_dockerignore_keeps_runtime_files() -> None:
+    lines = _ignore_lines()
+    for needed in ("BUILD_INFO", "app.py", "src", "pyproject.toml", "requirements.lock"):
+        assert needed not in lines
+    assert not any(x.startswith(("BUILD_INFO", "src/", "data/samples")) for x in lines)
+    assert "!docs/progress/progress.json" in lines

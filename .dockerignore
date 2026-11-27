@@ -22,3 +22,5 @@ data/audio
 .space-export
 models
 .cache
+docs/source
+data/*.db
