@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-27
+
+Milestone M1: config and audio layer.
+
+### Added
+- `src/utils/config.py`: one frozen `Config` loaded from environment variables for every documented setting;
+  invalid values fail fast with an error naming the variable (never its value). `.env.example` documents every
+  variable.
+- `src/utils/audio.py`: format detection from the first 12 bytes (WAV, MP3, FLAC, M4A; never the file extension),
+  validation (empty, 60-minute WAV limit read from the header before the 50 MB size limit, unsupported formats),
+  and duration / sample rate / channels via `wave` and mutagen without decoding.
+- `src/graph/state.py`: the first data contracts, `AudioInput` and `AudioProperties`.
+- Analyze tab: upload, record, or pick a sample; shows format and properties or a clear error, never a traceback.
+  `/analyze` API endpoint.
+- `scripts/smoke.py --milestone M1`: uploads sample calls through the API on a local, Docker or Space URL.
+
+### Security
+- Gradio enforces the upload size limit from config, hides raw errors, and bounds the request queue.
+- Uploads are size-checked with `stat()` and read with a bounded length.
+- Error messages and logs never contain the uploaded filename or file bytes; tests run with Gradio analytics off.
+
 ## [0.1.0] - 2026-11-26
 
 Milestone M0: foundation, live hello world, walking skeleton.
