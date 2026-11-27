@@ -18,8 +18,9 @@ RUN pip install --no-cache-dir --no-deps .
 COPY app.py BUILD_INFO* /app/
 
 # Build Progress data (git-ignored, copied into the context when present). Same wildcard trick:
-# pyproject.toml always exists, so a missing progress.json does not fail the build.
-COPY pyproject.toml docs/progress/progress.json* /app/docs/progress/
+# pyproject.toml always exists, so a missing progress.json does not fail the build. The wildcard sits in
+# the first segment (doc[s]) because BuildKit rejects a missing fixed folder (clean clone: docs/ is ignored).
+COPY pyproject.toml doc[s]/progress/progress.json* /app/docs/progress/
 
 ENV GRADIO_SERVER_NAME=0.0.0.0 \
     GRADIO_SERVER_PORT=7860

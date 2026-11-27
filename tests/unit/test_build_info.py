@@ -80,3 +80,20 @@ def test_demo_builds_with_footer_label() -> None:
     texts = [str(getattr(b, "value", "")) for b in demo.blocks.values()]
     assert any("v9.9.9+abc1234" in t for t in texts)
     assert any(getattr(b, "label", None) == "Analyze" for b in demo.blocks.values())
+
+
+def test_optional_dockerfile_copies_survive_a_clean_clone() -> None:
+    """BuildKit fails on `COPY dir/file*` when `dir` is absent (SPEC §13: clean-clone build).
+
+    Optional (git-ignored) sources must put the wildcard in the first path segment,
+    e.g. `doc[s]/progress/progress.json*`, so no fixed folder has to exist.
+    """
+    dockerfile = Path(__file__).resolve().parents[2] / "Dockerfile"
+    for line in dockerfile.read_text().splitlines():
+        parts = line.split()
+        if not parts or parts[0] != "COPY":
+            continue
+        for src in parts[1:-1]:
+            glob_at = min((src.index(c) for c in "*?[" if c in src), default=None)
+            if glob_at is not None:
+                assert "/" not in src[:glob_at], f"fixed folder before wildcard: {src}"
