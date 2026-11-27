@@ -1,6 +1,7 @@
 # pip-audit ignore list: known vulnerabilities accepted on purpose (see ADR-006).
 # Format: <vuln-id>  # <package>
 # Every entry must name a package from the accepted set below; tests/unit/test_ci_config.py enforces this.
+# pip-audit reports more entries than lines here (e.g. 105 vs 74): it counts each alias (CVE/GHSA/PYSEC) separately.
 # Review at every milestone gate; delete entries as soon as an upgrade is possible.
 #   gradio, pillow, starlette: fixes need Gradio 6 (pillow>=12, starlette>=1); the requirements fix Gradio 5.x.
 #   cryptography: fixes need >=49, which has no Intel-macOS wheel (same constraint as ADR-003).

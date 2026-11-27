@@ -5,6 +5,17 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: gradio  # ADR-003 cap
+        versions: [">=6"]
+      - dependency-name: huggingface-hub  # ADR-003 cap
+        versions: [">=2"]
+      - dependency-name: pydantic  # ADR-003 cap
+        versions: [">=2.12.4"]
+      - dependency-name: langchain-google-genai  # ADR-003 cap
+        versions: [">=4.4"]
+      - dependency-name: mutmut  # ADR-003 cap
+        versions: [">=3.8"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

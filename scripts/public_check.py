@@ -300,6 +300,12 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ci", action="store_true", help="skip the local-only rules")
+    parser.add_argument(
+        "--files",
+        nargs="+",
+        metavar="PATH",
+        help="scan these untracked (deployed) files instead of the tracked tree",
+    )
     args = parser.parse_args(argv)
     root = root or Path.cwd()
 
@@ -313,8 +319,8 @@ def main(
         personal, grams = _local_inputs(root)
         rules += personal
 
-    paths = ls_files()
-    findings = check_paths(paths, allow)
+    paths = list(args.files) if args.files else ls_files()
+    findings = [] if args.files else check_paths(paths, allow)
     for p in paths:
         if p == COURSE_DIR or p.startswith(COURSE_DIR + "/"):
             continue

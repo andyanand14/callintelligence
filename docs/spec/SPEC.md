@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.26 · 2026-11-26 |
+| **Version** | 1.27 · 2026-11-26 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -134,7 +134,7 @@ Each requirement has an ID, a source, **one owning milestone** (the gate that mu
 | REQ-DEP-04 ✱ | Makefile targets: install, test, test-integration, test-all, lint, format, run, clean (graded), plus smoke, eval, check-models, docker-build, docker-run, deploy-space, public-check | RD 5.10, RB7 | M0 | `make -n` for each target + CI actually runs install, lint, test-all and docker-build |
 | REQ-DEP-05 ✱ | README: architecture, setup, config, run, tests, **GPU deployment notes**, sample usage and screenshots | RD 5.10, RB7 | M6 (screenshots + demo link at M7) | `tests/unit/test_readme.py` (README has the required headings: architecture, setup, config, run, tests, GPU notes, usage) |
 | REQ-DEP-06 ✱ | ruff and pre-commit hooks, plus secret scanning | RD §7, RB7 | M0 | CI lint job + `pre-commit run --all-files` |
-| REQ-DEP-07 | Python 3.11 targeted (Docker and CI run 3.11; `pyproject.toml` allows 3.11–3.12 so graders on [RD] §11's "3.11 or higher" can install); dependencies have minimum versions plus a lockfile | RD §8, §11 | M0 | `pyproject.toml` `requires-python = ">=3.11,<3.13"` + lockfile present |
+| REQ-DEP-07 | Python 3.11 targeted (Docker and CI run 3.11; `pyproject.toml` allows 3.11–3.12 so graders on [RD] §11's "3.11 or higher" can install); dependencies have minimum versions plus a hash-pinned lockfile (`pip-compile --generate-hashes`; Docker and CI install it with `--require-hashes`) | RD §8, §11 | M0 | `pyproject.toml` `requires-python = ">=3.11,<3.13"` + lockfile with `--hash` on every pin (`tests/unit/test_dockerfile.py`) |
 | REQ-DEP-08 | `.gitignore` excludes every 🔒 path in §21.1 and every item in the §21.3 "Never checked in" list | RD §8, §11 | M0 | `git ls-files` lists none of them (`make public-check`) |
 | REQ-DEP-09 | Public GitHub repo ([RD] §11) and public live demo at v1.0.0 (this spec; hosting per ADR-001) | RD §11, this spec | M7 | live on the public URL, signed out |
 | REQ-DEP-10 | `scripts/public_check.py` (`make public-check`) blocks committing personal details, home paths, tokens and course text (§21.4) | this spec | M0 | `tests/unit/test_public_check.py` (planted leaks are caught; allow-listed rule text passes) |
@@ -204,7 +204,7 @@ app.py (thin entrypoint)
 - `utils`, `security` and `database` import nothing from `agents`, `graph.workflow`, `services` or `ui`. `security` may import `database` (the audit logger) and `utils`.
 - `ui` never imports `agents` or `database` directly.
 - `agents` never import `ui`, `services` or `graph.workflow`.
-- Enforced by `tests/unit/test_import_rules.py` (an AST scan of imports), from M2.
+- Enforced by `tests/unit/test_import_rules.py` (an AST scan of imports), from M0 (ui/services/utils rules; each later layer adds its rules when it is created).
 
 ### 4.2 Pipeline graph
 
@@ -712,6 +712,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.24 | 2026-11-25 | Q6 resolved: "review: lite" ON for M1, M2, M4 (ADR-005) | Learner, 2026-11-25 |
 | 1.25 | 2026-11-26 | ADR-006: CI `pip-audit` stays blocking with a committed `.pip-audit-ignore` for CVEs that cannot be fixed under the Gradio 5.x requirement (gradio, pillow, starlette) or the Intel-macOS wheel limit (cryptography); reviewed at every gate. Adds the file to §21.1/§21.3 | Learner, 2026-11-26 |
 | 1.26 | 2026-11-26 | ADR-007: product renamed EveryCall → **CallIntelligence** (package `callintelligence`, page title, footer, Space front matter, GitHub repo and HF Space). Behaviour unchanged | Learner, 2026-11-26 |
+| 1.27 | 2026-11-26 | ADR-008 (M0 gate fixes): REQ-DEP-07 lockfile is hash-pinned and installed with `--require-hashes`; `LICENSE` (MIT) moves from M7 to M0; `test_import_rules.py` starts at M0 | Learner, 2026-11-26 (M0 gate triage) |
 
 ---
 
@@ -727,7 +728,7 @@ callintelligence/                                   M
 ├── CLAUDE.md                  always-on rules for every agent               (exists)
 ├── README.md                  setup, run, test, architecture, GPU notes     M0 → M7
 ├── CHANGELOG.md               generated from merged PR titles              M0
-├── LICENSE                    MIT; holder line chosen by the learner at M7, shown in the pre-public diff and allow-listed   M7
+├── LICENSE                    MIT (holder "CallIntelligence contributors"; the learner may change it at M7, shown in the pre-public diff)   M0
 ├── pyproject.toml · requirements.lock                                      M0
 ├── Makefile                   all REQ-DEP-04 targets                       M0
 ├── Dockerfile · .dockerignore                                              M0 (S2a minimal; S5 production)
@@ -789,7 +790,7 @@ callintelligence/                                   M
 - **Every other folder** (`agents/`, `security/`, `database/`, `tests/integration/`, `tests/security/`) is created by the slice that adds its first real file, per the M column.
 - **Makefile test targets** select suites by directory and skip any that doesn't exist yet, so `make test` passes before `tests/security/` (M3) and `tests/integration/` (M4) exist.
 - **Each later slice** adds only the files its plan card names. A new top-level folder, or a file outside this tree, needs a SPEC change (ADR + learner approval) first.
-- **At each milestone gate** the Architect reviewer compares the tree with §21.1 (`tree -a -I '.git|.venv|__pycache__'` output in the review brief): missing items for that milestone, unexpected folders, and files in the wrong layer are findings. `tests/unit/test_import_rules.py` (§4.1) checks the layer rules automatically from M2.
+- **At each milestone gate** the Architect reviewer compares the tree with §21.1 (`tree -a -I '.git|.venv|__pycache__'` output in the review brief): missing items for that milestone, unexpected folders, and files in the wrong layer are findings. `tests/unit/test_import_rules.py` (§4.1) checks the layer rules automatically from M0.
 - **The learner sees it:** each milestone's learning note includes the current tree with new items marked, and one line per new folder on why it exists.
 
 ### 21.3 Check-in allowlist (only what the product needs)

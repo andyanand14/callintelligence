@@ -3,12 +3,13 @@ UNIT_SUITES := $(wildcard tests/unit tests/security)
 ALL_SUITES := $(wildcard tests/unit tests/security tests/integration)
 
 .DEFAULT_GOAL := help
-.PHONY: help install test test-integration test-all lint format run clean smoke eval check-models docker-build docker-run deploy-space public-check
+.PHONY: help install test test-integration test-all lint format run clean smoke eval check-models docker-build docker-run deploy-space public-check lock
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
-install: ## Install the package with dev extras and pre-commit hooks
+install: ## Install the hashed lock, then the package with dev extras and pre-commit hooks
+	$(PY) -m pip install --require-hashes -r requirements.lock
 	$(PY) -m pip install --prefer-binary -e ".[dev]"
 	@if [ -f .pre-commit-config.yaml ]; then \
 		git config --local core.hooksPath .git/hooks; \
@@ -59,6 +60,9 @@ docker-run: ## Run the image on :7860
 
 deploy-space: ## Deploy to the HF Space (window rules apply); TAG=<tag> to roll back
 	TAG="$(TAG)" scripts/deploy_space.sh
+
+lock: ## Regenerate requirements.lock with hashes (needs network; no upgrades)
+	$(PY) -m piptools compile --generate-hashes --no-emit-index-url --output-file=requirements.lock --pip-args='--prefer-binary' --strip-extras pyproject.toml
 
 public-check: ## Scan for secrets, personal details, course text
 	$(PY) scripts/public_check.py

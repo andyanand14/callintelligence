@@ -190,3 +190,19 @@ def test_audit_ignore_entries_are_well_formed_and_accepted() -> None:
     for vuln_id, package in entries:
         assert VULN_ID_RE.match(vuln_id), vuln_id
         assert package in ACCEPTED_PACKAGES, f"{vuln_id}: {package} is not an accepted package"
+
+
+DEPENDABOT_CAPS = {
+    "gradio": [">=6"],
+    "huggingface-hub": [">=2"],
+    "pydantic": [">=2.12.4"],
+    "langchain-google-genai": [">=4.4"],
+    "mutmut": [">=3.8"],
+}
+
+
+def test_dependabot_pip_ignores_adr003_caps() -> None:
+    data = yaml.safe_load((GITHUB / "dependabot.yml").read_text())
+    pip = next(u for u in data["updates"] if u["package-ecosystem"] == "pip")
+    ignores = {i["dependency-name"]: i["versions"] for i in pip["ignore"]}
+    assert ignores == DEPENDABOT_CAPS

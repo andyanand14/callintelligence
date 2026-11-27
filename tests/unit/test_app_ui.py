@@ -38,3 +38,11 @@ def test_product_name_in_title_and_footer() -> None:
     demo = build_demo(INFO, show_progress=False)
     assert demo.title == "CallIntelligence"
     assert str(_footers(demo)[0].value).startswith("CallIntelligence · ")
+
+
+def test_defaults_resolve_build_info_and_progress_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "false")
+    demo = build_demo()
+    assert "Build Progress" not in _tab_labels(demo)
+    assert len(_footers(demo)) == 1
+    assert str(_footers(demo)[0].value).startswith("CallIntelligence · ")

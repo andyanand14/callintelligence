@@ -119,3 +119,15 @@ def test_dockerignore_keeps_runtime_files() -> None:
         assert needed not in lines
     assert not any(x.startswith(("BUILD_INFO", "src/", "data/samples")) for x in lines)
     assert "!docs/progress/progress.json" in lines
+
+
+def test_lock_installed_with_require_hashes() -> None:
+    i = _index("RUN", r"pip install .*-r requirements\.lock")
+    assert "--require-hashes" in _instructions()[i][1]
+
+
+def test_local_package_install_leaves_no_build_artefacts() -> None:
+    i = _index("RUN", r"pip install .*--no-deps .*--user \.")
+    args = _instructions()[i][1]
+    assert re.search(r"rm -rf .*\bbuild\b", args)
+    assert "*.egg-info" in args

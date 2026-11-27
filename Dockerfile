@@ -13,7 +13,7 @@ RUN chown user:user /app
 
 # Dependencies stay root-owned in system site-packages.
 COPY requirements.lock ./
-RUN pip install --no-cache-dir -r requirements.lock
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 USER user
 
@@ -23,7 +23,7 @@ RUN python -c "from faster_whisper import download_model; print(download_model('
 
 COPY --chown=user pyproject.toml ./
 COPY --chown=user src/ ./src/
-RUN pip install --no-cache-dir --no-deps --user .
+RUN pip install --no-cache-dir --no-deps --user . && rm -rf build *.egg-info
 
 # Wildcard next to a file that always exists: a plain `docker build .` without BUILD_INFO must
 # still succeed (footer: dev+unknown), including with the legacy builder.

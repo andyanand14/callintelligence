@@ -163,3 +163,10 @@ def test_real_run_with_malformed_space_id_exit_2_without_network(repo: Path) -> 
     assert "not-a-space-id" not in result.stdout + result.stderr
     # export dir was cleaned up, nothing pushed
     assert "callintelligence-space" not in result.stdout
+
+
+def test_progress_json_with_home_path_blocks_deploy(repo: Path) -> None:
+    _write(repo, "docs/progress/progress.json", '{"n": "' + "/Users" + "/alice" + '/x"}\n')
+    result = _run(repo, "--dry-run")
+    assert result.returncode != 0
+    assert "public-check" in result.stderr + result.stdout

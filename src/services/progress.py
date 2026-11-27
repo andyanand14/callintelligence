@@ -97,6 +97,11 @@ def render_markdown(view: ProgressView) -> str:
     return "\n".join(lines)
 
 
+def progress_markdown(path: Path | None = None) -> str:
+    """One call for the tab: load progress.json (default path) and render it."""
+    return render_markdown(load_progress(path or DEFAULT_PATH))
+
+
 def show_progress_tab(env: Mapping[str, str] = os.environ) -> bool:
     """SHOW_PROGRESS_TAB: true/false/1/0/yes/no (case-insensitive); default and invalid: true."""
     raw = env.get(_SHOW_ENV)

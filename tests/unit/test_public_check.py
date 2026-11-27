@@ -278,3 +278,23 @@ def test_main_ignores_binary_and_missing_files(tmp_path: Path) -> None:
     (tmp_path / "docs/images/a.png").write_bytes(b"\x89PNG\x00\x00" + (HF + BODY).encode())
     listed = ["docs/images/a.png", "src/gone.py"]
     assert pc.main([], ls_files=lambda: listed, root=tmp_path) == 0
+
+
+PROGRESS = "docs/progress/progress.json"
+
+
+def _write_files(tmp_path: Path, files: dict[str, str]) -> None:
+    for rel, body in files.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body)
+
+
+def test_files_mode_scans_untracked_deploy_file(tmp_path: Path) -> None:
+    _write_files(tmp_path, {PROGRESS: '{"note": "' + "/Users" + "/alice" + '/x"}\n'})
+    assert pc.main(["--files", PROGRESS], ls_files=lambda: [], root=tmp_path) == 1
+
+
+def test_files_mode_clean_file_passes_without_path_allowlist(tmp_path: Path) -> None:
+    _write_files(tmp_path, {PROGRESS: '{"m": 0}\n'})
+    assert pc.main(["--files", PROGRESS], ls_files=lambda: [], root=tmp_path) == 0

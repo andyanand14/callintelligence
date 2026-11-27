@@ -40,6 +40,11 @@ done
 git archive "$ref" -- "${present[@]}" | tar -x -C "$export_dir"
 printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$version" "$sha" > "$export_dir/BUILD_INFO"
 if [[ -f docs/progress/progress.json ]]; then
+  # P11/SPEC 21.4: the deploy copy is untracked, so scan it explicitly before it ships
+  if ! "$PY" "$SCRIPT_DIR/public_check.py" --files docs/progress/progress.json; then
+    echo "public-check failed on docs/progress/progress.json; not deploying" >&2
+    exit 1
+  fi
   mkdir -p "$export_dir/docs/progress"
   cp docs/progress/progress.json "$export_dir/docs/progress/progress.json"
 fi

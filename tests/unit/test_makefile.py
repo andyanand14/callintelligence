@@ -49,3 +49,37 @@ def test_test_target_skips_missing_suites() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert "tests/integration" not in result.stdout
+
+
+def _recipe(target: str) -> str:
+    match = re.search(rf"^{target}:.*\n((?:\t.*\n?)*)", _makefile(), flags=re.M)
+    assert match, target
+    return match.group(1)
+
+
+def test_install_uses_hashed_lock_before_editable_install() -> None:
+    recipe = _recipe("install")
+    lock = recipe.index("--require-hashes")
+    assert "-r requirements.lock" in recipe
+    assert lock < recipe.index('-e ".[dev]"')
+
+
+def test_lock_target_generates_hashes_without_upgrade() -> None:
+    assert "lock" in _targets()
+    recipe = _recipe("lock")
+    assert "--generate-hashes" in recipe
+    assert "--output-file=requirements.lock" in recipe
+    assert "--upgrade" not in recipe
+
+
+def test_lock_is_phony_but_not_a_required_target() -> None:
+    assert "lock" not in REQUIRED
+    assert "lock" in " ".join(re.findall(r"^\.PHONY:(.*)$", _makefile(), flags=re.M)).split()
+
+
+def test_every_lock_pin_has_a_hash() -> None:
+    text = (ROOT / "requirements.lock").read_text().replace("\\\n", " ")
+    pins = [ln for ln in text.splitlines() if re.match(r"^[A-Za-z0-9][^ ]*==", ln)]
+    assert pins
+    for ln in pins:
+        assert "--hash=sha256:" in ln, ln.split()[0]

@@ -2,10 +2,10 @@
 
 import gradio as gr
 
-from src.services.progress import load_progress, render_markdown
+from src.services.progress import progress_markdown
 
 
 def build_progress_tab() -> gr.Tab:
     with gr.Tab("Build Progress") as tab:
-        gr.Markdown(render_markdown(load_progress()))
+        gr.Markdown(progress_markdown())
     return tab

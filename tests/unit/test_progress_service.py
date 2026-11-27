@@ -190,3 +190,20 @@ def test_show_progress_tab_invalid_logs_and_defaults_true(
 def test_show_progress_tab_reads_os_environ(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SHOW_PROGRESS_TAB", "0")
     assert show_progress_tab() is False
+
+
+def test_progress_markdown_renders_file(tmp_path: Path) -> None:
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps(SAMPLE))
+    assert progress.progress_markdown(f) == render_markdown(load_progress(f))
+
+
+def test_progress_markdown_missing_file_is_empty_message(tmp_path: Path) -> None:
+    assert progress.progress_markdown(tmp_path / "nope.json") == EMPTY_MESSAGE
+
+
+def test_progress_markdown_default_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps(SAMPLE))
+    monkeypatch.setattr(progress, "DEFAULT_PATH", f)
+    assert progress.progress_markdown() == render_markdown(load_progress(f))

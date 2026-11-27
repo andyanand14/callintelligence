@@ -10,7 +10,8 @@ from pytest_socket import SocketBlockedError
 
 
 def test_socket_connect_is_blocked() -> None:
-    with pytest.raises(SocketBlockedError):
+    # pytest-socket also warns on the blocked getaddrinfo; expect it so the run stays warning-free.
+    with pytest.warns(UserWarning, match="socket"), pytest.raises(SocketBlockedError):
         socket.create_connection(("127.0.0.1", 9), timeout=1)
 
 
@@ -25,3 +26,12 @@ def test_sleep_is_patched_and_recorded(sleep_calls: list[float]) -> None:
 def test_tmp_db_url_points_into_tmp_path(tmp_db_url: str, tmp_path: Path) -> None:
     assert tmp_db_url == f"sqlite:///{tmp_path / 'test.db'}"
     assert os.environ["DATABASE_URL"] == tmp_db_url
+
+
+def test_tmp_db_url_creates_a_real_sqlite_file_in_tmp_path(tmp_db_url: str, tmp_path: Path) -> None:
+    import sqlite3
+
+    db_file = Path(tmp_db_url.removeprefix("sqlite:///"))
+    with sqlite3.connect(db_file) as conn:
+        conn.execute("create table t (x int)")
+    assert db_file.parent == tmp_path and db_file.exists()
