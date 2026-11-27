@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from src.utils.build_info import BuildInfo, get_build_info
+from src.utils.config import load_config
 
 
 def _write(path: Path, text: str) -> Path:
@@ -66,17 +67,19 @@ def test_label_format() -> None:
     assert BuildInfo(version="v0.1.0", sha="abc").label == "v0.1.0+abc"
 
 
-def test_default_env_is_os_environ(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_no_env_given_means_defaults_never_os_environ(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("APP_VERSION", "vX")
     monkeypatch.setenv("GIT_SHA", "sX")
-    info = get_build_info(path=tmp_path / "nope")
-    assert info.label == "vX+sX"
+    assert get_build_info(path=tmp_path / "nope").label == "dev+unknown"  # env comes via Config
 
 
 def test_demo_builds_with_footer_label() -> None:
     from app import build_demo
 
-    demo = build_demo(BuildInfo(version="v9.9.9", sha="abc1234"))
+    config = load_config({}, dotenv=False)
+    demo = build_demo(BuildInfo(version="v9.9.9", sha="abc1234"), config)
     texts = [str(getattr(b, "value", "")) for b in demo.blocks.values()]
     assert any("v9.9.9+abc1234" in t for t in texts)
     assert any(getattr(b, "label", None) == "Analyze" for b in demo.blocks.values())

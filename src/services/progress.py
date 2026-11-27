@@ -6,23 +6,18 @@ so they cannot be rendered (§21.4).
 """
 
 import logging
-import os
-from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from src.utils.config import DEFAULT_PROGRESS_FILE
+
 logger = logging.getLogger(__name__)
 
-# Resolved from the app root (src/services/progress.py -> repo root), never from the cwd.
-DEFAULT_PATH = Path(__file__).resolve().parents[2] / "docs" / "progress" / "progress.json"
+# Resolved from the app root, never from the cwd; PROGRESS_FILE (config) can override it (P9).
+DEFAULT_PATH = DEFAULT_PROGRESS_FILE
 EMPTY_MESSAGE = "No progress data yet"
 _STATUS_EMOJI = {"done": "✅", "in_progress": "🟡", "planned": "⏳"}
-
-# TODO(M1): this flag moves into src/utils/config.py (P9) once the config module exists.
-_SHOW_ENV = "SHOW_PROGRESS_TAB"
-_TRUE = {"true", "1", "yes"}
-_FALSE = {"false", "0", "no"}
 
 
 class Milestone(BaseModel):
@@ -100,17 +95,3 @@ def render_markdown(view: ProgressView) -> str:
 def progress_markdown(path: Path | None = None) -> str:
     """One call for the tab: load progress.json (default path) and render it."""
     return render_markdown(load_progress(path or DEFAULT_PATH))
-
-
-def show_progress_tab(env: Mapping[str, str] = os.environ) -> bool:
-    """SHOW_PROGRESS_TAB: true/false/1/0/yes/no (case-insensitive); default and invalid: true."""
-    raw = env.get(_SHOW_ENV)
-    if raw is None:
-        return True
-    value = raw.strip().lower()
-    if value in _TRUE:
-        return True
-    if value in _FALSE:
-        return False
-    logger.warning("invalid %s value; defaulting to true", _SHOW_ENV)
-    return True

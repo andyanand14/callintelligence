@@ -1,4 +1,4 @@
-"""Build Progress service (SPEC §12.4): parsing, markdown rendering, SHOW_PROGRESS_TAB flag."""
+"""Build Progress service (SPEC §12.4): parsing, markdown rendering."""
 
 import json
 import logging
@@ -12,8 +12,8 @@ from src.services.progress import (
     ProgressView,
     load_progress,
     render_markdown,
-    show_progress_tab,
 )
+from src.utils.config import DEFAULT_PROGRESS_FILE
 
 SAMPLE = {
     "schema": 1,
@@ -158,38 +158,12 @@ def test_default_path_is_app_root_relative(monkeypatch: pytest.MonkeyPatch) -> N
     assert (progress.DEFAULT_PATH.parents[2] / "app.py").exists()
 
 
+def test_default_path_comes_from_config() -> None:
+    assert progress.DEFAULT_PATH == DEFAULT_PROGRESS_FILE
+
+
 def test_load_progress_default_path_never_raises() -> None:
     assert isinstance(load_progress(), ProgressView)
-
-
-# --- SHOW_PROGRESS_TAB ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("raw", ["true", "TRUE", "1", "yes", "Yes"])
-def test_show_progress_tab_truthy(raw: str) -> None:
-    assert show_progress_tab({"SHOW_PROGRESS_TAB": raw}) is True
-
-
-@pytest.mark.parametrize("raw", ["false", "False", "0", "no", "NO", " false "])
-def test_show_progress_tab_falsy(raw: str) -> None:
-    assert show_progress_tab({"SHOW_PROGRESS_TAB": raw}) is False
-
-
-def test_show_progress_tab_default_true() -> None:
-    assert show_progress_tab({}) is True
-
-
-def test_show_progress_tab_invalid_logs_and_defaults_true(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    with caplog.at_level(logging.WARNING):
-        assert show_progress_tab({"SHOW_PROGRESS_TAB": "maybe"}) is True
-    assert "SHOW_PROGRESS_TAB" in caplog.text
-
-
-def test_show_progress_tab_reads_os_environ(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SHOW_PROGRESS_TAB", "0")
-    assert show_progress_tab() is False
 
 
 def test_progress_markdown_renders_file(tmp_path: Path) -> None:
