@@ -1,0 +1,9 @@
+Agent: Northwind Support, this is Sam. This call may be recorded for quality purposes. How can I help?
+Customer: Hi, I need to reset my password. I cannot log in.
+Agent: Happy to help. Can you confirm your name and the email on the account?
+Customer: Robin Hayes, robin at example dot org.
+Agent: Thank you, Robin, you are verified. I have sent a reset link to your email. It is valid for one hour.
+Customer: I got it. That worked. Thank you.
+Agent: Great. Anything else I can help with today?
+Customer: No, that is all. Thanks.
+Agent: Have a great day, Robin.

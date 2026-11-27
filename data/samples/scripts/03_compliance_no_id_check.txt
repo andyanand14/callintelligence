@@ -1,0 +1,13 @@
+Agent: Northwind Support, this is Alex. How can I help?
+Customer: Hi, I would like to know the balance and the recent payments on my account.
+Agent: Sure. What is your account holder name?
+Customer: It is Taylor Morgan.
+Agent: Okay, I have the account open. Your balance is 212 dollars, and your last payment of 80 dollars was received on the third of this month.
+Customer: Great. Can you also tell me the address you have on file?
+Agent: Yes, it is 42 Maple Street, Springfield. Anything else you need?
+Customer: Can you change the account email to my new one?
+Agent: Of course. Tell me the new email and I will update it right now.
+Customer: It is taylor at example dot com.
+Agent: All done, the email is changed. Anything else?
+Customer: No, that is all. Thanks.
+Agent: Goodbye.

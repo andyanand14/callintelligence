@@ -1,0 +1,9 @@
+Agent: Northwind Support, this is Jordan. What can I do for you?
+Customer: Hi, I think there is a problem with the card you have on file for my subscription.
+Agent: Let me pull that up. Okay, I see the card on file. Just to be sure, the full number is 4111 1111 1111 1111. Is that the one?
+Customer: Yes, that is the right card. So why did the payment fail?
+Agent: It looks like the bank declined it. That happens a lot. You should just try the payment again tomorrow.
+Customer: Okay. Can you tell me whether anything is wrong with my account?
+Agent: No, nothing is wrong. I am going to retry the charge right now. Done, it went through.
+Customer: Wonderful. Thank you, Jordan.
+Agent: No problem. Bye now.

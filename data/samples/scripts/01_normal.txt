@@ -1,0 +1,11 @@
+Agent: Thank you for calling Northwind Support, my name is Sam. This call may be recorded for quality and training purposes. How can I help you today?
+Customer: Hi Sam. I have a question about my latest bill. There is a charge of 14 dollars that I do not recognize.
+Agent: I am happy to look into that. First, for security, can you please confirm the name on the account and the billing zip code?
+Customer: Sure, it is Robin Hayes, and the zip code is 90210.
+Agent: Thank you, Robin, you are verified. I can see the charge. It is a premium support add on that was activated last month when you upgraded your plan.
+Customer: Oh, I see. I did upgrade last month, but I did not realize that came with an extra fee.
+Agent: I understand, that is easy to miss. I can remove the add on and refund the 14 dollars to your card within three to five business days. Would you like me to do that?
+Customer: Yes please, that would be great.
+Agent: Done. The add on is removed and the refund is on its way. Is there anything else I can help you with today?
+Customer: No, that is everything. Thank you so much for your help, Sam.
+Agent: You are very welcome, Robin. Have a wonderful day.
