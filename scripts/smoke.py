@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+import json
 import logging
 import os
 import re
@@ -182,6 +183,62 @@ def ensure_private_space(api: HfApi, space_id: str) -> None:
 # --- checks -------------------------------------------------------------------------------------
 
 
+CORE_TABS = ("Analyze", "All MP3 History", "Observability")
+PROGRESS_TAB = "Build Progress"
+
+
+def progress_tab_expected(env: Mapping[str, str]) -> bool:
+    """SHOW_PROGRESS_TAB off (false/0/no) means the tab must be absent (M7 behaviour)."""
+    return env.get("SHOW_PROGRESS_TAB", "true").strip().lower() not in {"false", "0", "no"}
+
+
+def _tab_texts(config: dict) -> dict[str, str]:
+    """Map each tab label to the markdown text inside it, using the /config layout tree."""
+    comps = {c.get("id"): c for c in config.get("components", [])}
+    children: dict[object, list] = {}
+
+    def index(node: dict) -> None:
+        children[node.get("id")] = node.get("children", [])
+        for child in node.get("children", []):
+            index(child)
+
+    index(config.get("layout") or {})
+
+    def text(node_id: object) -> str:
+        own = comps.get(node_id, {})
+        value = own.get("props", {}).get("value") if own.get("type") == "markdown" else None
+        parts = [value] if isinstance(value, str) else []
+        parts += [text(child.get("id")) for child in children.get(node_id, [])]
+        return "\n".join(parts)
+
+    return {
+        c["props"].get("label", ""): text(c["id"])
+        for c in comps.values()
+        if c.get("type") == "tabitem"
+    }
+
+
+def check_tabs(config_text: str | None, progress_expected: bool) -> None:
+    """Assert the tab shell from /config (Gradio renders client-side)."""
+    try:
+        tabs = _tab_texts(json.loads(config_text or ""))
+    except (ValueError, TypeError, AttributeError, KeyError):
+        raise SmokeError("/config is not valid Gradio config JSON", EXIT_ASSERT) from None
+    missing = [t for t in CORE_TABS if t not in tabs]
+    if missing:
+        raise SmokeError(f"missing tabs: {', '.join(missing)}", EXIT_ASSERT)
+    if not progress_expected:
+        if PROGRESS_TAB in tabs:
+            raise SmokeError(
+                f"'{PROGRESS_TAB}' tab present but SHOW_PROGRESS_TAB is off", EXIT_ASSERT
+            )
+        return
+    if PROGRESS_TAB not in tabs:
+        raise SmokeError(f"'{PROGRESS_TAB}' tab not found", EXIT_ASSERT)
+    if "M0" not in tabs[PROGRESS_TAB]:
+        raise SmokeError(f"'{PROGRESS_TAB}' content has no milestone rows (no 'M0')", EXIT_ASSERT)
+
+
 def check_m0(
     client: httpx.Client, url: str, token: str | None, expected: tuple[str, str], gate: bool
 ) -> str:
@@ -189,11 +246,13 @@ def check_m0(
     base = url.rstrip("/")
     page = fetch_with_retry(client, base + "/", token)
     footer = parse_footer(page)
-    if footer is None:
-        try:
-            footer = parse_footer(fetch(client, base + "/config", token))
-        except SmokeError:
-            footer = None
+    config_text: str | None = None
+    try:
+        config_text = fetch(client, base + "/config", token)
+    except SmokeError:
+        config_text = None
+    if footer is None and config_text is not None:
+        footer = parse_footer(config_text)
     if footer is None:
         raise SmokeError("footer 'EveryCall · <version>+<sha>' not found", EXIT_ASSERT)
     if not compare(footer, expected, gate):
@@ -203,6 +262,7 @@ def check_m0(
             f"{' (gate: exact)' if gate else ''}",
             EXIT_VERSION,
         )
+    check_tabs(config_text, progress_tab_expected(os.environ))
     return f"{footer[0]}+{footer[1]}"
 
 

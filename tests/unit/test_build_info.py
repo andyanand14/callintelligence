@@ -79,4 +79,4 @@ def test_demo_builds_with_footer_label() -> None:
     demo = build_demo(BuildInfo(version="v9.9.9", sha="abc1234"))
     texts = [str(getattr(b, "value", "")) for b in demo.blocks.values()]
     assert any("v9.9.9+abc1234" in t for t in texts)
-    assert any("hello world" in t for t in texts)
+    assert any(getattr(b, "label", None) == "Analyze" for b in demo.blocks.values())

@@ -17,6 +17,10 @@ RUN pip install --no-cache-dir --no-deps .
 # still succeed (footer: dev+unknown), including with the legacy builder.
 COPY app.py BUILD_INFO* /app/
 
+# Build Progress data (git-ignored, copied into the context when present). Same wildcard trick:
+# pyproject.toml always exists, so a missing progress.json does not fail the build.
+COPY pyproject.toml docs/progress/progress.json* /app/docs/progress/
+
 ENV GRADIO_SERVER_NAME=0.0.0.0 \
     GRADIO_SERVER_PORT=7860
 

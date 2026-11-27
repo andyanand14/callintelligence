@@ -38,6 +38,30 @@ def _config(label: str, escaped: bool = False) -> str:
     return json.dumps(cfg, ensure_ascii=escaped)
 
 
+def _tabs_config(
+    label: str = "v0.0.0-abc+abc",
+    tabs: tuple[str, ...] = ("Analyze", "All MP3 History", "Observability", "Build Progress"),
+    progress_text: str = "| M0 Foundation | 🟡 |",
+) -> str:
+    components: list[dict] = [{"id": 0, "type": "column", "props": {}}]
+    layout_children = []
+    for i, name in enumerate(tabs):
+        tid, mid = 10 + i * 2, 11 + i * 2
+        text = progress_text if name == "Build Progress" else "placeholder"
+        components.append({"id": tid, "type": "tabitem", "props": {"label": name}})
+        components.append({"id": mid, "type": "markdown", "props": {"value": text}})
+        layout_children.append({"id": tid, "children": [{"id": mid}]})
+    components.append(
+        {
+            "id": 99,
+            "type": "markdown",
+            "props": {"value": f"EveryCall · {label}", "elem_id": "build-footer"},
+        }
+    )
+    layout = {"id": 0, "children": [{"id": 1, "children": layout_children}, {"id": 99}]}
+    return json.dumps({"components": components, "layout": layout}, ensure_ascii=False)
+
+
 # --- parse_footer -----------------------------------------------------------------------------
 
 
@@ -258,17 +282,17 @@ def _main(
 
 
 def test_main_pass_exit_0(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    assert _main(monkeypatch, "EveryCall · v0.0.0-abc+abc") == 0
+    assert _main(monkeypatch, _tabs_config()) == 0
     assert "PASS" in capsys.readouterr().out
 
 
 def test_main_version_mismatch_exit_3(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert _main(monkeypatch, "EveryCall · v0.0.0-def+def") == 3
+    assert _main(monkeypatch, _tabs_config("v0.0.0-def+def")) == 3
 
 
 def test_main_gate_mismatch_exit_3(monkeypatch: pytest.MonkeyPatch) -> None:
     # Tagged commit: the gate needs the exact tag, a "<tag>-<sha>" footer is not enough.
-    body = "EveryCall · v0.9.0-abc+abc"
+    body = _tabs_config("v0.9.0-abc+abc")
     assert _main(monkeypatch, body, extra=["--gate"], expected=("v1.0.0", "abc")) == 3
     assert _main(monkeypatch, body, expected=("v1.0.0", "abc")) == 0
 
@@ -294,7 +318,7 @@ def test_main_localhost_needs_no_token_or_wait(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(smoke, "get_token", boom)
     api_factory = MagicMock(side_effect=AssertionError("no runtime poll for localhost"))
     monkeypatch.setattr(smoke, "HfApi", api_factory)
-    assert _main(monkeypatch, "EveryCall · v0.0.0-abc+abc") == 0
+    assert _main(monkeypatch, _tabs_config()) == 0
 
 
 def test_main_space_stage_error_exit_2(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -367,3 +391,41 @@ def test_prepare_deploy_without_token_exit_2(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(smoke, "get_token", lambda: None)
     monkeypatch.setenv("HF_SPACE_ID", SPACE)
     assert smoke.main(["--prepare-deploy"]) == 2
+
+
+# --- tabs (M0 S4) --------------------------------------------------------------------------------
+
+
+def test_tabs_all_present_pass_exit_0(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    assert _main(monkeypatch, _tabs_config()) == 0
+
+
+def test_missing_core_tab_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    body = _tabs_config(tabs=("Analyze", "Observability", "Build Progress"))
+    assert _main(monkeypatch, body) == 4
+
+
+def test_missing_progress_tab_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    body = _tabs_config(tabs=("Analyze", "All MP3 History", "Observability"))
+    assert _main(monkeypatch, body) == 4
+
+
+def test_progress_tab_without_m0_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    assert _main(monkeypatch, _tabs_config(progress_text="No progress data yet")) == 4
+
+
+@pytest.mark.parametrize("raw", ["false", "0", "No"])
+def test_progress_tab_off_asserts_absent(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", raw)
+    absent = _tabs_config(tabs=("Analyze", "All MP3 History", "Observability"))
+    assert _main(monkeypatch, absent) == 0
+    assert _main(monkeypatch, _tabs_config()) == 4
+
+
+def test_non_json_config_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    assert _main(monkeypatch, "EveryCall · v0.0.0-abc+abc") == 4

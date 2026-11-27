@@ -11,6 +11,7 @@ htmlcov
 mutants
 tests
 docs
+!docs/progress/progress.json
 .env
 .env.*
 data/audio
