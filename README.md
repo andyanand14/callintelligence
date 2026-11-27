@@ -8,6 +8,25 @@ Built as a LangGraph pipeline with a Gradio UI.
 M0: foundation and a live hello world. The app starts with its four tabs and a build footer; the
 call-analysis pipeline arrives in later milestones.
 
+## What you can try
+
+### M1: the Analyze tab
+
+Upload (or pick a bundled sample) in the Analyze tab and press the button. The app checks the file
+and shows its format, duration, sample rate and channels. A file it cannot accept gets an error
+that lists the supported formats instead.
+
+- Supported formats: WAV, MP3, FLAC and M4A, detected from the file's first bytes, not its name.
+- Limits: 50 MB and 60 minutes.
+- Live check on any URL (local, Docker or a private Space `<owner>/<space>`): it runs the M0 checks,
+  then uploads `01_normal.mp3` and `bad.ogg` through the Gradio API and asserts the result:
+
+```
+.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M1
+```
+
+Exit codes: 0 pass, 2 build or deploy failure, 3 version mismatch, 4 assertion failure.
+
 ## Requirements
 
 - Python 3.11

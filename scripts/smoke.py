@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Live smoke checks against a running CallIntelligence page (SPEC §15.1).
 
-Usage: scripts/smoke.py [--url URL] --milestone M0 [--ref REF] [--gate] [--no-wait]
+Usage: scripts/smoke.py [--url URL] --milestone {M0,M1} [--ref REF] [--gate] [--no-wait]
+
+Checks are cumulative: M0 = page, footer version, tabs; M1 = M0 plus the Analyze live acceptance
+(upload 01_normal.mp3 and bad.ogg through the Gradio API and assert the format and error text).
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
@@ -20,8 +23,9 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -39,7 +43,9 @@ FIRST_GET_INTERVAL_S = 5
 FIRST_GET_TIMEOUT_S = 120
 HTTP_TIMEOUT_S = 20.0
 ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
-MILESTONES = {"M0"}
+MILESTONES = {"M0", "M1"}
+SAMPLES_DIR = ROOT / "data" / "samples"
+FORMAT_NAMES = ("WAV", "MP3", "FLAC", "M4A")
 
 _SPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 _FOOTER_RE = re.compile(r"CallIntelligence\s*(?:·|\\u00b7)\s*([^\s\"'<>\\+]+)\+([A-Za-z0-9]+)")
@@ -266,7 +272,84 @@ def check_m0(
     return f"{footer[0]}+{footer[1]}"
 
 
-CHECKS = {"M0": check_m0}
+def make_api_client(url: str, token: str | None) -> Any:
+    """Gradio API client; any failure becomes exit 2 with no message text (hub errors leak)."""
+    try:
+        from gradio_client import Client
+
+        # No third-party telemetry from the smoke run (P11).
+        return Client(url, hf_token=token, verbose=False, analytics_enabled=False)
+    except Exception as exc:  # noqa: BLE001 - messages may embed request details or the token
+        raise SmokeError(f"Gradio API client failed: {type(exc).__name__}", EXIT_DEPLOY) from None
+
+
+def analyze(api: Any, path: Path) -> str:
+    """Upload one audio file to the Analyze endpoint; return the Markdown result."""
+    from gradio_client import handle_file
+
+    return str(api.predict(handle_file(str(path)), api_name="/analyze"))
+
+
+def _excerpt(text: str, token: str | None) -> str:
+    return scrub(" ".join(text.split())[:160], token)
+
+
+def _analyze_sample(api: Any, samples_dir: Path, name: str, token: str | None) -> str:
+    path = samples_dir / name
+    if not path.is_file():
+        raise SmokeError(f"sample {name} is missing", EXIT_ASSERT)
+    started = time.monotonic()
+    try:
+        text = analyze(api, path)
+    except SmokeError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - messages may embed request details or the token
+        raise SmokeError(
+            f"analyze call failed for {name}: {type(exc).__name__}", EXIT_ASSERT
+        ) from None
+    logger.info("analyze %s took %.1f s", name, time.monotonic() - started)
+    return text
+
+
+def check_analyze(api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None) -> None:
+    """UJ5 / REQ-UI-05: the mp3 shows its properties; the ogg lists the four accepted formats."""
+    good = _analyze_sample(api, samples_dir, "01_normal.mp3", token)
+    problems = []
+    if "MP3" not in good:
+        problems.append("no MP3 format")
+    if not re.search(r"\d\d:\d\d \(\d+(\.\d)? s\)", good):
+        problems.append("no duration like 00:12 (12.3 s)")
+    if not re.search(r"[\d,]+ Hz", good):
+        problems.append("no sample rate")
+    if not re.search(r"\b(?:mono|stereo)\b|Channels:\W*\d", good, re.IGNORECASE):
+        problems.append("no channels")
+    if problems:
+        raise SmokeError(
+            f"01_normal.mp3: {', '.join(problems)}; got: {_excerpt(good, token)}", EXIT_ASSERT
+        )
+    bad = _analyze_sample(api, samples_dir, "bad.ogg", token)
+    missing = [f for f in FORMAT_NAMES if f not in bad]
+    if "Error" not in bad or missing:
+        what = "no 'Error'" if "Error" not in bad else f"missing {', '.join(missing)}"
+        raise SmokeError(f"bad.ogg: {what}; got: {_excerpt(bad, token)}", EXIT_ASSERT)
+
+
+def check_m1(
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    api_factory: Callable[[str, str | None], Any] | None = None,
+) -> str:
+    """M0 checks, then the Analyze live acceptance through the Gradio API. Returns the label."""
+    label = check_m0(client, url, token, expected, gate)
+    api = (api_factory or make_api_client)(url, token)
+    check_analyze(api, SAMPLES_DIR, token)
+    return label
+
+
+CHECKS = {"M0": check_m0, "M1": check_m1}
 
 
 def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) -> int:

@@ -429,3 +429,171 @@ def test_progress_tab_off_asserts_absent(monkeypatch: pytest.MonkeyPatch, raw: s
 def test_non_json_config_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
     assert _main(monkeypatch, "CallIntelligence · v0.0.0-abc+abc") == 4
+
+
+# --- M1 live acceptance (S5) ---------------------------------------------------------------------
+
+GOOD_MP3 = "\n".join(
+    [
+        "- **Format:** MP3",
+        "- **Duration:** 01:05 (65.3 s)",
+        "- **Sample rate:** 44,100 Hz",
+        "- **Channels:** mono",
+    ]
+)
+GOOD_OGG = "❌ **Error:** Unsupported format. Accepted: WAV, MP3, FLAC, M4A."
+
+
+class FakeApi:
+    """Stands in for gradio_client.Client; predict returns canned text per sample name."""
+
+    def __init__(self, mp3: str = GOOD_MP3, ogg: str = GOOD_OGG) -> None:
+        self.outputs = {"01_normal.mp3": mp3, "bad.ogg": ogg}
+        self.calls: list[str] = []
+
+    def predict(self, file, api_name: str) -> str:
+        assert api_name == "/analyze"
+        name = Path(file["path"] if isinstance(file, dict) else str(file)).name
+        self.calls.append(name)
+        return self.outputs[name]
+
+
+def _m1(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) -> int:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M1"]
+    return smoke.main(argv, client=client)
+
+
+def test_m1_passes_with_good_outputs(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    api = FakeApi()
+    assert _m1(monkeypatch, api) == 0
+    assert "PASS M1" in capsys.readouterr().out
+    assert api.calls == ["01_normal.mp3", "bad.ogg"]
+
+
+@pytest.mark.parametrize(
+    "mp3",
+    [
+        GOOD_MP3.replace("MP3", "WAV"),
+        GOOD_MP3.replace("01:05 (65.3 s)", "65 seconds"),
+        GOOD_MP3.replace("44,100 Hz", "44100"),
+        GOOD_MP3.replace("mono", "unknown"),
+    ],
+)
+def test_m1_bad_mp3_output_exit_4(monkeypatch: pytest.MonkeyPatch, capsys, mp3: str) -> None:
+    assert _m1(monkeypatch, FakeApi(mp3=mp3)) == 4
+    assert "FAIL M1" in capsys.readouterr().out
+
+
+def test_m1_channels_line_with_digit_is_enough(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _m1(monkeypatch, FakeApi(mp3=GOOD_MP3.replace("mono", "6"))) == 0
+
+
+@pytest.mark.parametrize("fmt", ["WAV", "MP3", "FLAC", "M4A"])
+def test_m1_ogg_missing_a_format_exit_4(monkeypatch: pytest.MonkeyPatch, fmt: str) -> None:
+    assert _m1(monkeypatch, FakeApi(ogg=GOOD_OGG.replace(fmt, "XXX"))) == 4
+
+
+def test_m1_ogg_without_error_word_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _m1(monkeypatch, FakeApi(ogg="WAV MP3 FLAC M4A")) == 4
+
+
+def test_m1_failure_excerpt_is_scrubbed(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
+    api = FakeApi(mp3=f"nothing useful {FAKE_TOKEN}")
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    err = smoke.SmokeError
+    with pytest.raises(err) as exc:
+        smoke.check_analyze(api, smoke.SAMPLES_DIR, FAKE_TOKEN)
+    assert FAKE_TOKEN not in str(exc.value)
+    assert "nothing useful" in str(exc.value)
+
+
+def test_m1_missing_sample_exit_4(tmp_path: Path) -> None:
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.check_analyze(FakeApi(), tmp_path)
+    assert exc.value.code == 4
+
+
+def test_m1_predict_exception_exit_4_no_token(tmp_path: Path) -> None:
+    (tmp_path / "01_normal.mp3").write_bytes(b"x")
+
+    class Boom:
+        def predict(self, *a, **k):
+            raise RuntimeError(f"leak {FAKE_TOKEN}")
+
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.check_analyze(Boom(), tmp_path, FAKE_TOKEN)
+    assert exc.value.code == 4
+    assert FAKE_TOKEN not in str(exc.value)
+
+
+def test_m1_runs_m0_first_and_skips_api_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeApi()
+    assert _m1(monkeypatch, api, body="<html>no footer</html>") == 4
+    assert api.calls == []
+    assert _m1(monkeypatch, api, body=_tabs_config("v0.0.0-def+def")) == 3
+    assert api.calls == []
+
+
+def test_m1_logs_elapsed_seconds(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="smoke")
+    assert _m1(monkeypatch, FakeApi()) == 0
+    assert "01_normal.mp3 took" in caplog.text
+    assert "bad.ogg took" in caplog.text
+
+
+def test_make_api_client_error_exit_2_no_message_text(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import gradio_client
+
+    def boom(*a, **k):
+        raise ValueError(f"hub said {FAKE_TOKEN}")
+
+    monkeypatch.setattr(gradio_client, "Client", boom)
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    client = _client(lambda r: httpx.Response(200, text=_tabs_config()))
+    argv = ["--url", SPACE_HOST, "--milestone", "M1", "--no-wait"]
+    assert smoke.main(argv, client=client) == 2
+    out = capsys.readouterr()
+    assert FAKE_TOKEN not in out.out + out.err
+    assert "ValueError" in out.out
+    assert "hub said" not in out.out
+
+
+def test_make_api_client_passes_token_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+    import gradio_client
+
+    seen: dict = {}
+
+    def fake(url, **kwargs):
+        seen.update(url=url, **kwargs)
+        return "client"
+
+    monkeypatch.setattr(gradio_client, "Client", fake)
+    assert smoke.make_api_client("http://x", FAKE_TOKEN) == "client"
+    assert seen == {
+        "url": "http://x",
+        "hf_token": FAKE_TOKEN,
+        "verbose": False,
+        "analytics_enabled": False,
+    }
+
+
+def test_analyze_uploads_file_and_returns_text(tmp_path: Path) -> None:
+    f = tmp_path / "a.mp3"
+    f.write_bytes(b"x")
+    api = MagicMock()
+    api.predict.return_value = "md"
+    assert smoke.analyze(api, f) == "md"
+    assert api.predict.call_args.kwargs["api_name"] == "/analyze"
