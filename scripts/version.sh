@@ -10,7 +10,7 @@ if [[ "${1:-}" == "--sha" ]]; then
 fi
 ref="${1:-HEAD}"
 
-sha="$(git rev-parse --short "$ref")"
+sha="$(git rev-parse --short "${ref}^{commit}")"  # peel annotated tags to the commit
 if [[ "$want_sha" -eq 1 ]]; then
   echo "$sha"
   exit 0

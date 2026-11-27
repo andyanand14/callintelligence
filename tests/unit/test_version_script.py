@@ -74,3 +74,11 @@ def test_non_version_tag_ignored(repo: Path) -> None:
     sha = _commit(repo)
     _git(repo, "tag", "release-x")
     assert _run(repo) == f"v0.0.0-{sha}"
+
+
+def test_annotated_tag_sha_is_the_commit_not_the_tag_object(repo: Path) -> None:
+    # Release tags are annotated (`git tag -a`); the footer must show the commit sha.
+    first = _commit(repo)
+    _git(repo, "tag", "-a", "v0.3.0", "-m", "release")
+    assert _run(repo, "--sha", "v0.3.0") == first
+    assert _run(repo, "v0.3.0") == "v0.3.0"
