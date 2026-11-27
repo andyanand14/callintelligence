@@ -1,4 +1,4 @@
-"""EveryCall entrypoint. Host/port come from GRADIO_SERVER_* env vars."""
+"""CallIntelligence entrypoint. Host/port come from GRADIO_SERVER_* env vars."""
 
 import logging
 import os

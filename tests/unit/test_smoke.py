@@ -19,19 +19,19 @@ sys.modules["smoke"] = smoke
 _spec.loader.exec_module(smoke)
 
 FAKE_TOKEN = "hf_FAKETOKEN1234567890abcdef"
-SPACE = "alice/every_call.v2"
-SPACE_HOST = "https://alice-every-call-v2.hf.space"
+SPACE = "alice/call_intelligence.v2"
+SPACE_HOST = "https://alice-call-intelligence-v2.hf.space"
 
 
 def _config(label: str, escaped: bool = False) -> str:
     cfg = {
         "version": "5.0",
         "components": [
-            {"id": 1, "type": "markdown", "props": {"value": "# EveryCall — hello world"}},
+            {"id": 1, "type": "markdown", "props": {"value": "# CallIntelligence — hello world"}},
             {
                 "id": 2,
                 "type": "markdown",
-                "props": {"value": f"EveryCall · {label}", "elem_id": "build-footer"},
+                "props": {"value": f"CallIntelligence · {label}", "elem_id": "build-footer"},
             },
         ],
     }
@@ -55,7 +55,7 @@ def _tabs_config(
         {
             "id": 99,
             "type": "markdown",
-            "props": {"value": f"EveryCall · {label}", "elem_id": "build-footer"},
+            "props": {"value": f"CallIntelligence · {label}", "elem_id": "build-footer"},
         }
     )
     layout = {"id": 0, "children": [{"id": 1, "children": layout_children}, {"id": 99}]}
@@ -74,12 +74,12 @@ def test_parse_footer_from_config_json(escaped: bool) -> None:
 
 
 def test_parse_footer_from_html() -> None:
-    html = '<p id="x">EveryCall · v1.2.0+abc1234</p>'
+    html = '<p id="x">CallIntelligence · v1.2.0+abc1234</p>'
     assert smoke.parse_footer(html) == ("v1.2.0", "abc1234")
 
 
 def test_parse_footer_dev_unknown() -> None:
-    assert smoke.parse_footer("EveryCall · dev+unknown") == ("dev", "unknown")
+    assert smoke.parse_footer("CallIntelligence · dev+unknown") == ("dev", "unknown")
 
 
 def test_parse_footer_missing() -> None:
@@ -117,7 +117,7 @@ def test_compare_between_gates_rejects_non_sha_version() -> None:
 
 
 def test_space_url_derivation() -> None:
-    assert smoke.space_url("Alice/Every_Call.v2") == SPACE_HOST
+    assert smoke.space_url("Alice/Call_Intelligence.v2") == SPACE_HOST
 
 
 @pytest.mark.parametrize("bad", ["", "nospace", "a/b/c", "a b/c", "/x", "x/"])
@@ -428,4 +428,4 @@ def test_progress_tab_off_asserts_absent(monkeypatch: pytest.MonkeyPatch, raw: s
 
 def test_non_json_config_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
-    assert _main(monkeypatch, "EveryCall · v0.0.0-abc+abc") == 4
+    assert _main(monkeypatch, "CallIntelligence · v0.0.0-abc+abc") == 4

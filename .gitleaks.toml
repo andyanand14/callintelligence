@@ -1,5 +1,5 @@
 # Extend the default ruleset; only synthetic test values are allow-listed.
-title = "EveryCall gitleaks config"
+title = "CallIntelligence gitleaks config"
 
 [extend]
 useDefault = true

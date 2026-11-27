@@ -89,7 +89,7 @@ jobs:
         run: make docker-build
       - name: Smoke test (LLM_PROVIDER=mock)
         run: |
-          docker run -d --name everycall-smoke -p 7860:7860 -e LLM_PROVIDER=mock everycall:local
+          docker run -d --name callintelligence-smoke -p 7860:7860 -e LLM_PROVIDER=mock callintelligence:local
           code=000
           for _ in $(seq 1 30); do
             code=$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:7860/ || true)
@@ -98,13 +98,13 @@ jobs:
           done
           if [ "$code" != "200" ]; then
             echo "smoke failed, last status: $code"
-            docker logs everycall-smoke
+            docker logs callintelligence-smoke
             exit 1
           fi
           echo "smoke ok: GET / returned 200"
       - name: Stop container
         if: always()
-        run: docker rm -f everycall-smoke || true
+        run: docker rm -f callintelligence-smoke || true
 
   gitleaks:
     runs-on: ubuntu-latest

@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "everycall"
+name = "callintelligence"
 version = "0.0.0"
-description = "EveryCall: call center intelligence system (audio to transcript, QA score and report)"
+description = "CallIntelligence: call center intelligence system (audio to transcript, QA score and report)"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license = { text = "MIT" }

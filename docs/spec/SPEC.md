@@ -1,14 +1,14 @@
-# EveryCall — Product & Technical Specification
+# CallIntelligence — Product & Technical Specification
 
 | | |
 |---|---|
-| **Version** | 1.25 · 2026-11-26 |
+| **Version** | 1.26 · 2026-11-26 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
 | **Change control** | After approval, changes need an ADR, a version bump, a line in §20 **and the learner's explicit approval**. Implementation follows the spec. If the code needs to differ, the spec is changed first |
 
-This document says **what** EveryCall is and **when it counts as done**. `docs/process/ORCHESTRATOR-PROMPT.md` says **how the work is run**. `CLAUDE.md` holds the always-on rules: P1–P11, commands and git.
+This document says **what** CallIntelligence is and **when it counts as done**. `docs/process/ORCHESTRATOR-PROMPT.md` says **how the work is run**. `CLAUDE.md` holds the always-on rules: P1–P11, commands and git.
 
 ---
 
@@ -19,7 +19,7 @@ This document says **what** EveryCall is and **when it counts as done**. `docs/p
 - **Consistency:** reviewers agree only 40–60% of the time.
 - **Latency:** problems surface days later.
 
-**Product.** EveryCall analyses every call automatically. It produces a speaker-labelled transcript with PII redacted, an executive summary, a 5-dimension QA score computed deterministically, compliance flags, and PDF/JSON reports. All of this is audit-logged and visible in a dashboard.
+**Product.** CallIntelligence analyses every call automatically. It produces a speaker-labelled transcript with PII redacted, an executive summary, a 5-dimension QA score computed deterministically, compliance flags, and PDF/JSON reports. All of this is audit-logged and visible in a dashboard.
 
 | User | What they do |
 |---|---|
@@ -434,7 +434,7 @@ The summarization prompt (`prompts/summarization.md`) has the same grounding rul
 | `DB_ENCRYPTION_KEY` | — | Optional (SQLCipher only) |
 | `TEMP_FILE_MAX` | `50` | Rolling temp cleanup cap |
 | `DAILY_CALL_CAP` | `100` | Real-LLM analyses per day on the Space; at the cap the UI says "Demo quota reached, try tomorrow". Sized under the provider's RPD in ADR-001. Counts `llm_call_made` rows (one per analysis, i.e. 2 LLM calls) with `session_id IS NOT NULL` (never mock or seeded runs); best effort, since a Space restart resets storage, and the provider's RPD stays the hard limit and resets at 00:00 UTC |
-| `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` | `false` / — / `everycall` | LangSmith tracing; off by default (P11) |
+| `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` | `false` / — / `callintelligence` | LangSmith tracing; off by default (P11) |
 | `SHOW_PROGRESS_TAB` | `true` (until M7), then `false` | Build Progress tab |
 | `HF_SPACE_ID` | none | `<owner>/<space>` for `deploy_space.sh` and `smoke.py`; local `.env` only, never in a tracked file |
 | `SESSION_ID_SALT` | none (required when `APP_ENV=space` from M5, when `process_call` first uses it; the learner adds the Space secret before the M5 deploy; M0–M4 Spaces start without it) | Salt for `session_id` (REQ-SEC-06). A Space secret; never logged, never hard-coded |
@@ -711,6 +711,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.23 | 2026-11-25 | ADR-004: ADRs (`docs/decisions/`) and `docs/progress/progress.json` become local-only (learner decision); the deploy copies `progress.json` into the build like `BUILD_INFO`. §13 Dockerfile line is `COPY app.py BUILD_INFO* /app/` (legacy builder) | Learner, 2026-11-25 |
 | 1.24 | 2026-11-25 | Q6 resolved: "review: lite" ON for M1, M2, M4 (ADR-005) | Learner, 2026-11-25 |
 | 1.25 | 2026-11-26 | ADR-006: CI `pip-audit` stays blocking with a committed `.pip-audit-ignore` for CVEs that cannot be fixed under the Gradio 5.x requirement (gradio, pillow, starlette) or the Intel-macOS wheel limit (cryptography); reviewed at every gate. Adds the file to §21.1/§21.3 | Learner, 2026-11-26 |
+| 1.26 | 2026-11-26 | ADR-007: product renamed EveryCall → **CallIntelligence** (package `callintelligence`, page title, footer, Space front matter, GitHub repo and HF Space). Behaviour unchanged | Learner, 2026-11-26 |
 
 ---
 
@@ -721,7 +722,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 The **M** column is the milestone that first creates the item. Everything listed here is committed and **public** at v1.0.0, unless it is marked 🔒 (git-ignored, never committed).
 
 ```
-everycall/                                   M
+callintelligence/                                   M
 ├── app.py                     thin entrypoint (< 50 lines; ~36 at M6)       M0
 ├── CLAUDE.md                  always-on rules for every agent               (exists)
 ├── README.md                  setup, run, test, architecture, GPU notes     M0 → M7

@@ -1,4 +1,4 @@
-# EveryCall Architecture
+# CallIntelligence Architecture
 
 ## Layers
 

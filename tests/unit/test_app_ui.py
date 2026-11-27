@@ -32,3 +32,9 @@ def test_single_footer_with_label(show: bool) -> None:
     footers = _footers(build_demo(INFO, show_progress=show))
     assert len(footers) == 1
     assert "v9.9.9+abc1234" in str(footers[0].value)
+
+
+def test_product_name_in_title_and_footer() -> None:
+    demo = build_demo(INFO, show_progress=False)
+    assert demo.title == "CallIntelligence"
+    assert str(_footers(demo)[0].value).startswith("CallIntelligence · ")

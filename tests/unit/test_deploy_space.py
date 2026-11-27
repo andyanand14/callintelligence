@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "deploy_space.sh"
-FRONT_MATTER = "---\ntitle: EveryCall\nsdk: docker\napp_port: 7860\n---\n"
+FRONT_MATTER = "---\ntitle: CallIntelligence\nsdk: docker\napp_port: 7860\n---\n"
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
 
@@ -40,7 +40,7 @@ def repo(tmp_path: Path) -> Path:
     _write(r, ".dockerignore", ".git\n")
     _write(r, "data/samples/a.txt")
     _write(r, "data/audio/private.wav")
-    _write(r, "README.md", "# EveryCall\n")
+    _write(r, "README.md", "# CallIntelligence\n")
     _write(r, "tests/test_x.py")
     _write(r, "docs/spec/SPEC.md")
     _write(r, ".env.example")
@@ -53,7 +53,7 @@ def _run(repo: Path, *args: str, env: dict[str, str] | None = None):
     full_env = {
         "PATH": os.environ["PATH"],
         "HOME": str(repo.parent),
-        "EVERYCALL_ROOT": str(repo),
+        "CALLINTELLIGENCE_ROOT": str(repo),
         "TMPDIR": str(repo.parent),
         "HF_TOKEN": "hf_FAKE_not_used",
         "DEPLOY_PYTHON": sys.executable,
@@ -102,8 +102,8 @@ def test_readme_has_space_front_matter(repo: Path) -> None:
     export = _export_dir(_run(repo, "--dry-run"))
     text = (export / "README.md").read_text()
     assert text.startswith(FRONT_MATTER)
-    assert text.endswith("# EveryCall\n")
-    assert (repo / "README.md").read_text() == "# EveryCall\n"
+    assert text.endswith("# CallIntelligence\n")
+    assert (repo / "README.md").read_text() == "# CallIntelligence\n"
 
 
 def test_build_info_matches_version_script(repo: Path) -> None:
@@ -161,4 +161,5 @@ def test_real_run_with_malformed_space_id_exit_2_without_network(repo: Path) -> 
     result = _run(repo, env={"HF_SPACE_ID": "not-a-space-id"})
     assert result.returncode == 2
     assert "not-a-space-id" not in result.stdout + result.stderr
-    assert "everycall-space" not in result.stdout  # export dir was cleaned up, nothing pushed
+    # export dir was cleaned up, nothing pushed
+    assert "callintelligence-space" not in result.stdout

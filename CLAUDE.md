@@ -1,4 +1,4 @@
-# EveryCall — Call Center Intelligence System (capstone)
+# CallIntelligence — AI quality review for call center calls (capstone)
 
 **What it does:** audio of a support call → speaker-labelled transcript → PII redaction + injection check → LLM summary + 5-dimension QA score → PDF/JSON report, SQLite history, observability dashboard.
 Built as a LangGraph pipeline with a Gradio UI.

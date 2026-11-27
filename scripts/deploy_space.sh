@@ -7,7 +7,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${EVERYCALL_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+ROOT="${CALLINTELLIGENCE_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 PY="${DEPLOY_PYTHON:-$ROOT/.venv/bin/python}"
 [[ -x "$PY" ]] || PY="$(command -v python3)"
 
@@ -25,7 +25,7 @@ cd "$ROOT"
 ref="${TAG:-HEAD}"
 git rev-parse --verify --quiet "${ref}^{commit}" >/dev/null || { echo "unknown ref: $ref" >&2; exit 2; }
 
-export_dir="$(mktemp -d "${TMPDIR:-/tmp}/everycall-space.XXXXXX")"
+export_dir="$(mktemp -d "${TMPDIR:-/tmp}/callintelligence-space.XXXXXX")"
 cleanup() { [[ "$dry_run" == "1" ]] || rm -rf "$export_dir"; }
 trap cleanup EXIT
 
@@ -46,7 +46,7 @@ fi
 
 # 2. Space front matter on the exported README
 if [[ -f "$export_dir/README.md" ]]; then
-  { printf -- '---\ntitle: EveryCall\nsdk: docker\napp_port: 7860\n---\n'; cat "$export_dir/README.md"; } \
+  { printf -- '---\ntitle: CallIntelligence\nsdk: docker\napp_port: 7860\n---\n'; cat "$export_dir/README.md"; } \
     > "$export_dir/README.md.new"
   mv "$export_dir/README.md.new" "$export_dir/README.md"
 fi

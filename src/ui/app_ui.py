@@ -10,12 +10,12 @@ from src.utils.build_info import BuildInfo
 
 
 def build_demo(info: BuildInfo, show_progress: bool) -> gr.Blocks:
-    with gr.Blocks(title="EveryCall") as demo:
+    with gr.Blocks(title="CallIntelligence") as demo:
         with gr.Tabs():
             build_analyze_tab()
             build_history_tab()
             build_observability_tab()
             if show_progress:
                 build_progress_tab()
-        gr.Markdown(f"EveryCall · {info.label}", elem_id="build-footer")
+        gr.Markdown(f"CallIntelligence · {info.label}", elem_id="build-footer")
     return demo

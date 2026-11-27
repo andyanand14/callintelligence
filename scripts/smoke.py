@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live smoke checks against a running EveryCall page (SPEC §15.1).
+"""Live smoke checks against a running CallIntelligence page (SPEC §15.1).
 
 Usage: scripts/smoke.py [--url URL] --milestone M0 [--ref REF] [--gate] [--no-wait]
 
@@ -42,7 +42,7 @@ ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
 MILESTONES = {"M0"}
 
 _SPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
-_FOOTER_RE = re.compile(r"EveryCall\s*(?:·|\\u00b7)\s*([^\s\"'<>\\+]+)\+([A-Za-z0-9]+)")
+_FOOTER_RE = re.compile(r"CallIntelligence\s*(?:·|\\u00b7)\s*([^\s\"'<>\\+]+)\+([A-Za-z0-9]+)")
 
 
 class SmokeError(Exception):
@@ -91,7 +91,7 @@ def read_space_id(env: Mapping[str, str], env_file: Path = ENV_FILE) -> str:
 
 
 def parse_footer(text: str) -> tuple[str, str] | None:
-    """Extract (version, sha) from 'EveryCall · <version>+<sha>' in page HTML or /config JSON."""
+    """Extract (version, sha) from the '<name> · <version>+<sha>' footer in HTML or /config."""
     match = _FOOTER_RE.search(html.unescape(text))
     return (match.group(1), match.group(2)) if match else None
 
@@ -254,7 +254,7 @@ def check_m0(
     if footer is None and config_text is not None:
         footer = parse_footer(config_text)
     if footer is None:
-        raise SmokeError("footer 'EveryCall · <version>+<sha>' not found", EXIT_ASSERT)
+        raise SmokeError("footer 'CallIntelligence · <version>+<sha>' not found", EXIT_ASSERT)
     if not compare(footer, expected, gate):
         raise SmokeError(
             f"version mismatch: footer {footer[0]}+{footer[1]}, "
