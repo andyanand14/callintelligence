@@ -163,6 +163,7 @@ def test_path_not_allowed(path: str) -> None:
         ".github/workflows/ci.yml",
         ".pre-commit-config.yaml",
         ".public-check-allow",
+        ".pip-audit-ignore",
         ".claude/commands/ec-resume.md",
     ],
 )

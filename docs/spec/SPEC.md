@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.24 · 2026-11-25 |
+| **Version** | 1.25 · 2026-11-26 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -710,6 +710,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.22 | 2026-11-24 | ADR-001 accepted (option A: HF Docker Space on a paid personal tier, since Docker/Gradio Spaces are no longer free to create). REQ-DEP-09 source corrected: [RD] §11 requires only the public repo; the live demo is this spec's own goal. No behaviour change | Learner, 2026-11-24 |
 | 1.23 | 2026-11-25 | ADR-004: ADRs (`docs/decisions/`) and `docs/progress/progress.json` become local-only (learner decision); the deploy copies `progress.json` into the build like `BUILD_INFO`. §13 Dockerfile line is `COPY app.py BUILD_INFO* /app/` (legacy builder) | Learner, 2026-11-25 |
 | 1.24 | 2026-11-25 | Q6 resolved: "review: lite" ON for M1, M2, M4 (ADR-005) | Learner, 2026-11-25 |
+| 1.25 | 2026-11-26 | ADR-006: CI `pip-audit` stays blocking with a committed `.pip-audit-ignore` for CVEs that cannot be fixed under the Gradio 5.x requirement (gradio, pillow, starlette) or the Intel-macOS wheel limit (cryptography); reviewed at every gate. Adds the file to §21.1/§21.3 | Learner, 2026-11-26 |
 
 ---
 
@@ -731,6 +732,7 @@ everycall/                                   M
 ├── Dockerfile · .dockerignore                                              M0 (S2a minimal; S5 production)
 ├── .env.example               every §11 variable, placeholders only        M0 header; all §11 variables by M1
 ├── .gitignore · .pre-commit-config.yaml · .gitleaks.toml · .public-check-allow   M0 (`.gitignore` S1; the other three S3a)
+├── .pip-audit-ignore          accepted CVEs for the CI audit (ADR-006)      M0 S3b
 ├── .github/
 │   ├── workflows/ci.yml       lint → tests+cov → audit → `make docker-build` → docker-smoke → gitleaks   M0 (S3b)
 │   ├── dependabot.yml                                                      M0
@@ -804,7 +806,7 @@ The code is shared publicly, so a file is checked in only if a grader, a user or
 | `docs/images/*.png` (M7) | README screenshots; synthetic sample data only, no personal details |
 | `data/samples/**` (synthetic audio + generator script) | Demo and tests |
 | `scripts/` (`version.sh`, `deploy_space.sh`, `smoke.py`, `public_check.py`, `make_samples.py`, `eval.py`) | Build, deploy, checks |
-| `.github/` (`workflows/ci.yml`, `dependabot.yml`, `pull_request_template.md`; arrive in S3b), `.gitignore`, `.pre-commit-config.yaml`, `.gitleaks.toml`, `.public-check-allow` | CI and hygiene |
+| `.github/` (`workflows/ci.yml`, `dependabot.yml`, `pull_request_template.md`; arrive in S3b), `.gitignore`, `.pre-commit-config.yaml`, `.gitleaks.toml`, `.public-check-allow`, `.pip-audit-ignore` | CI and hygiene |
 | `docs/spec/SPEC.md`, `docs/architecture.md`, `docs/eval.md` | Design, trade-offs and measured results for graders and readers |
 | `CLAUDE.md`, `docs/process/ORCHESTRATOR-PROMPT.md`, `.claude/commands/ec-resume.md` | Shows the AI-assisted build process; generic; course files are referred to only as `docs/source/requirements.md`, `rubric.md` and `milestones.md`. If moved local, CLAUDE.md's links to them become dead and the README must not point to them. The learner can move these to local before v1.0.0 (one ADR line) |
 

@@ -77,6 +77,7 @@ ALLOWED_PATHS = (
     ".pre-commit-config.yaml",
     ".gitleaks.toml",
     ".public-check-allow",
+    ".pip-audit-ignore",
     "docs/spec/SPEC.md",
     "docs/architecture.md",
     "docs/eval.md",

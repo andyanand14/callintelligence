@@ -1,0 +1,179 @@
+"""GitHub CI config contract tests (REQ-DEP-04, REQ-DEP-06)."""
+
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+GITHUB = ROOT / ".github"
+SHA_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+REQUIRED_HEADINGS = [
+    "Summary",
+    "Spec / rubric refs",
+    "P-rules touched",
+    "Tests",
+    "How to try",
+    "Checklist",
+]
+FORBIDDEN_WORDS = ["learn", "review notes", "course", "/Users/", "/home/"]
+
+
+def _ci() -> dict[str, Any]:
+    data = yaml.safe_load((GITHUB / "workflows" / "ci.yml").read_text())
+    assert isinstance(data, dict)
+    return data
+
+
+def _triggers(ci: dict[str, Any]) -> dict[str, Any]:
+    # PyYAML (YAML 1.1) parses the key `on` as boolean True.
+    return ci["on"] if "on" in ci else ci[True]
+
+
+def _steps(ci: dict[str, Any]) -> list[dict[str, Any]]:
+    return [s for job in ci["jobs"].values() for s in job["steps"]]
+
+
+def _run_text(ci: dict[str, Any]) -> str:
+    return "\n".join(s.get("run", "") for s in _steps(ci))
+
+
+def test_triggers_pr_and_push_main() -> None:
+    trig = _triggers(_ci())
+    assert "pull_request" in trig
+    assert trig["push"]["branches"] == ["main"]
+
+
+def test_every_action_pinned_to_sha() -> None:
+    uses = [s["uses"] for s in _steps(_ci()) if "uses" in s]
+    assert uses
+    for u in uses:
+        assert SHA_RE.match(u), f"not pinned to a 40-hex SHA: {u}"
+
+
+def test_top_level_permissions_read_only() -> None:
+    assert _ci()["permissions"] == {"contents": "read"}
+
+
+def test_no_job_has_write_permission() -> None:
+    for name, job in _ci()["jobs"].items():
+        perms = job.get("permissions", {})
+        assert isinstance(perms, dict), name
+        assert "write" not in perms.values() and "write-all" not in perms.values(), name
+
+
+def test_every_job_has_timeout() -> None:
+    for name, job in _ci()["jobs"].items():
+        assert isinstance(job.get("timeout-minutes"), int), name
+
+
+def test_concurrency_cancels_in_progress() -> None:
+    assert _ci()["concurrency"]["cancel-in-progress"] is True
+
+
+def test_checkout_does_not_persist_credentials() -> None:
+    checkouts = [s for s in _steps(_ci()) if s.get("uses", "").startswith("actions/checkout@")]
+    assert checkouts
+    for s in checkouts:
+        assert s["with"]["persist-credentials"] is False
+
+
+def test_no_event_context_in_run_scripts() -> None:
+    for s in _steps(_ci()):
+        assert "${{ github.event" not in s.get("run", "")
+
+
+def test_python_311_with_pip_cache() -> None:
+    setups = [s for s in _steps(_ci()) if s.get("uses", "").startswith("actions/setup-python@")]
+    assert setups
+    for s in setups:
+        assert s["with"]["python-version"] == "3.11"
+        assert s["with"]["cache"] == "pip"
+
+
+def test_runs_required_commands() -> None:
+    text = _run_text(_ci())
+    for cmd in ("make install", "make lint", "make test-all", "make docker-build", "pip-audit"):
+        assert cmd in text, cmd
+    assert "make public-check" in text
+
+
+def test_docker_smoke_uses_mock_provider() -> None:
+    text = _run_text(_ci())
+    assert "LLM_PROVIDER=mock" in text
+    assert "localhost:7860" in text
+
+
+def test_gitleaks_step_with_full_history() -> None:
+    job = _ci()["jobs"]["gitleaks"]
+    assert any(s.get("uses", "").startswith("gitleaks/gitleaks-action@") for s in job["steps"])
+    checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["fetch-depth"] == 0
+    assert "needs" not in job
+
+
+def test_job_ordering() -> None:
+    jobs = _ci()["jobs"]
+    assert jobs["test"]["needs"] == "lint"
+    assert jobs["docker"]["needs"] == "test"
+
+
+def test_dependabot_covers_ecosystems() -> None:
+    data = yaml.safe_load((GITHUB / "dependabot.yml").read_text())
+    assert data["version"] == 2
+    assert {u["package-ecosystem"] for u in data["updates"]} >= {"pip", "github-actions", "docker"}
+    for u in data["updates"]:
+        assert u["schedule"]["interval"] == "weekly"
+
+
+def test_pr_template_headings() -> None:
+    text = (GITHUB / "pull_request_template.md").read_text()
+    headings = re.findall(r"^#{1,3}\s+(.+?)\s*$", text, flags=re.M)
+    for h in REQUIRED_HEADINGS:
+        assert h in headings, h
+
+
+def test_github_files_have_no_forbidden_words() -> None:
+    for path in (
+        GITHUB / "pull_request_template.md",
+        GITHUB / "dependabot.yml",
+        GITHUB / "workflows" / "ci.yml",
+    ):
+        text = path.read_text().lower()
+        for word in FORBIDDEN_WORDS:
+            assert word.lower() not in text, f"{path.name}: {word}"
+
+
+# ADR-006: CVEs accepted only for packages pinned by the Gradio 5.x requirement or by
+# missing Intel-macOS wheels. Anything else must be fixed, not ignored.
+AUDIT_IGNORE = ROOT / ".pip-audit-ignore"
+ACCEPTED_PACKAGES = {"gradio", "pillow", "starlette", "cryptography"}
+VULN_ID_RE = re.compile(r"^(PYSEC|CVE|GHSA)-[0-9A-Za-z-]+$")
+
+
+def _ignore_entries() -> list[tuple[str, str]]:
+    entries = []
+    for line in AUDIT_IGNORE.read_text().splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        vuln_id, _, package = (part.strip() for part in line.partition("#"))
+        entries.append((vuln_id, package))
+    return entries
+
+
+def test_pip_audit_uses_ignore_file() -> None:
+    audit_runs = [
+        s["run"] for s in _ci()["jobs"]["audit"]["steps"] if "pip-audit" in s.get("run", "")
+    ]
+    assert audit_runs and all(".pip-audit-ignore" in r for r in audit_runs)
+
+
+def test_audit_ignore_entries_are_well_formed_and_accepted() -> None:
+    entries = _ignore_entries()
+    assert entries
+    ids = [vuln_id for vuln_id, _ in entries]
+    assert len(ids) == len(set(ids)), "duplicate vuln id"
+    for vuln_id, package in entries:
+        assert VULN_ID_RE.match(vuln_id), vuln_id
+        assert package in ACCEPTED_PACKAGES, f"{vuln_id}: {package} is not an accepted package"
