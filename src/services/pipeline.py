@@ -1,17 +1,32 @@
 """Pipeline service. M1: `analyze_audio` reports the format and properties of an audio file.
 M2: `analyze_intake` runs the intake step and shows its result (masked metadata only).
+M3: `analyze_call` runs intake, transcription, the injection check and PII redaction, and calls
+`error_step` inline on the first failure or injection match (SPEC §6; the graph takes over at M5).
 
 Never imports gradio (import rules). Errors are returned as safe messages, never raised (UI-05),
 and logs carry the exception class only: no path, filename, bytes or message (P11).
 """
 
 import logging
-from dataclasses import dataclass
+import re
+import time
+from collections import Counter
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from sqlalchemy import Engine
+
 from src.agents.intake import intake_step
-from src.agents.transcription import _get_whisper_model
-from src.graph.state import AudioInput, IntakeResult
+from src.agents.report import error_step
+from src.agents.transcription import (
+    _get_whisper_model,
+    injection_check_step,
+    pii_redact_step,
+    transcribe_step,
+)
+from src.database.connection import get_engine, init_db
+from src.graph.state import AudioInput, IntakeResult, PipelineState
+from src.security.audit import AuditLogger, list_actions
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
@@ -20,6 +35,7 @@ from src.utils.audio import (
     validate_audio_file,
 )
 from src.utils.config import Config
+from src.utils.formatters import format_transcript
 from src.utils.temp_files import cleanup_rolling, default_temp_dir
 
 logger = logging.getLogger(__name__)
@@ -146,6 +162,25 @@ def _sweep_temp_dir(max_files: int) -> None:
         logger.warning("temp sweep failed: %s", type(exc).__name__)
 
 
+def _precheck(audio_path: str | Path | None, max_bytes: int) -> tuple[bytes | None, str | None]:
+    """The upload's bytes, or a safe error: no file, unreadable, or over the size limit.
+
+    The size is checked with `stat` before reading, and the read is bounded to `max_bytes + 1`.
+    """
+    if not audio_path:
+        return None, NO_FILE_ERROR
+    try:
+        too_big = Path(audio_path).stat().st_size > max_bytes
+    except OSError:
+        return None, UNREADABLE_ERROR
+    if too_big:
+        return None, size_error(max_bytes)
+    data = _read_bytes(audio_path, max_bytes + 1)
+    if data is None:
+        return None, UNREADABLE_ERROR
+    return data, None
+
+
 def analyze_intake(
     audio_path: str | Path | None,
     caller_id: str | None = None,
@@ -160,18 +195,9 @@ def analyze_intake(
     then sweeps the app temp dir down to `config.temp_file_max` (P10), which clears audio
     temp files an earlier crash left behind.
     """
-    if not audio_path:
-        return IntakeView(error=NO_FILE_ERROR)
-    max_bytes = config.max_file_size_bytes
-    try:
-        too_big = Path(audio_path).stat().st_size > max_bytes
-    except OSError:
-        return IntakeView(error=UNREADABLE_ERROR)
-    if too_big:
-        return IntakeView(error=size_error(max_bytes))
-    data = _read_bytes(audio_path, max_bytes + 1)
+    data, problem = _precheck(audio_path, config.max_file_size_bytes)
     if data is None:
-        return IntakeView(error=UNREADABLE_ERROR)
+        return IntakeView(error=problem)
     temp_path: str | None = None
     try:
         audio = AudioInput(
@@ -191,6 +217,142 @@ def analyze_intake(
         if temp_path:
             Path(temp_path).unlink(missing_ok=True)
         _sweep_temp_dir(config.temp_file_max)
+
+
+TRANSCRIBED_STATUS = "transcribed (analysis arrives in M4)"
+_PLACEHOLDER_RE = re.compile(r"\[REDACTED_([A-Z_]+)\]")
+
+
+@dataclass(frozen=True)
+class CallView(IntakeView):
+    """What the Analyze tab shows after the M3 flow: the M2 intake fields plus the outcome.
+
+    Text fields are redacted only (P11). `error` is set when the flow could not run at all
+    (no file, unreadable, unexpected failure); `reason` is why a call ended `failed`.
+    """
+
+    status: str = "failed"
+    reason: str | None = None
+    transcript_text: str = ""
+    redaction_counts: dict[str, int] = field(default_factory=dict)
+    injection_patterns: list[str] = field(default_factory=list)
+    cached: bool = False
+    low_quality: bool = False
+    audit_actions: list[str] = field(default_factory=list)
+    stage_seconds: dict[str, float] = field(default_factory=dict)
+
+
+def _failed(state: PipelineState) -> bool:
+    return bool(state.get("error") or state.get("injection_matches"))
+
+
+def _build_call_view(state: PipelineState, engine: Engine, stages: dict[str, float]) -> CallView:
+    intake = state["intake"]
+    base = asdict(_build_intake_view(intake, state["audio_input"], None))
+    base.pop("error")
+    redacted = state.get("redacted")
+    transcription = state.get("transcription")
+    failed = state.get("status") == "failed"
+    return CallView(
+        **base,
+        status="failed" if failed else TRANSCRIBED_STATUS,
+        reason=state.get("error") if failed else None,
+        transcript_text=format_transcript(redacted.segments) if redacted else "",
+        redaction_counts=dict(Counter(_PLACEHOLDER_RE.findall(redacted.full_text)))
+        if redacted
+        else {},
+        injection_patterns=list(state.get("injection_matches", [])),
+        cached=bool(transcription and transcription.cached),
+        low_quality=bool(transcription and transcription.low_quality),
+        audit_actions=list_actions(engine, intake.call_id),
+        stage_seconds=dict(stages),
+    )
+
+
+def _run_flow(
+    state: PipelineState,
+    audio: AudioInput,
+    config: Config,
+    engine: Engine,
+    stages: dict[str, float],
+) -> None:
+    """Intake, then each M3 step in order; `error_step` runs once after the first failure.
+
+    `state` is updated in place after every step, so the caller still sees the temp file path
+    and the last good state if a later step raises.
+    """
+    state.update(intake_step({"audio_input": audio}, config=config, db_engine=engine))
+    if not _failed(state):
+        AuditLogger(engine).log(state["intake"].call_id, "pipeline_started")
+        steps = (
+            ("transcription", transcribe_step),
+            ("injection_check", injection_check_step),
+            ("pii_redaction", pii_redact_step),
+        )
+        for name, step in steps:
+            started = time.perf_counter()
+            state.update(step(state, config=config, db_engine=engine))
+            stages[name] = time.perf_counter() - started
+            if _failed(state):
+                break
+    if _failed(state):
+        state.update(error_step(state, config=config, db_engine=engine))
+
+
+def analyze_call(
+    audio_path: str | Path | None,
+    caller_id: str | None = None,
+    department: str | None = None,
+    *,
+    config: Config,
+    db_engine: Engine | None = None,
+) -> CallView:
+    """Run the M3 flow on the file at `audio_path`; never raises.
+
+    A failed step or an injection match goes to `error_step` inline (status `failed`, one
+    `pipeline_failed` row). The upload's temp file is deleted and the temp dir swept in
+    `finally` (REQ-SEC-04, P10). Without `db_engine`, the engine comes from `config.db_path`.
+    """
+    data, problem = _precheck(audio_path, config.max_file_size_bytes)
+    if data is None:
+        return CallView(error=problem, reason=problem)
+    state: PipelineState = {}
+    stages: dict[str, float] = {}
+    engine = db_engine
+    try:
+        if engine is None:
+            engine = get_engine(config.db_path, config.db_encryption_key)
+            init_db(engine)
+        audio = AudioInput(
+            audio_data=data,
+            filename=Path(str(audio_path)).name,
+            caller_id=_clean(caller_id),
+            department=_clean(department),
+        )
+        _run_flow(state, audio, config, engine, stages)
+        return _build_call_view(state, engine, stages)
+    except Exception as exc:  # noqa: BLE001 - last line of defence: class name only (P11)
+        logger.error("analyze_call failed: %s", type(exc).__name__)
+        return _failure_view(state, config, engine, stages)
+    finally:
+        intake = state.get("intake")
+        if intake is not None and intake.audio_path:
+            Path(intake.audio_path).unlink(missing_ok=True)
+        _sweep_temp_dir(config.temp_file_max)
+
+
+def _failure_view(
+    state: PipelineState, config: Config, engine: Engine | None, stages: dict[str, float]
+) -> CallView:
+    """After an unexpected error: `error_step` for the audit row, then a generic failed view."""
+    try:
+        if engine is None:
+            raise RuntimeError("no engine")
+        failed = error_step({**state, "error": GENERIC_ERROR}, config=config, db_engine=engine)
+        return _build_call_view(failed, engine, stages)
+    except Exception as exc:  # noqa: BLE001 - never raise from the failure path
+        logger.error("analyze_call failure path failed: %s", type(exc).__name__)
+        return CallView(error=GENERIC_ERROR, reason=GENERIC_ERROR)
 
 
 def warm_up(config: Config) -> None:
@@ -243,6 +405,37 @@ def format_intake_view(view: IntakeView) -> str:
         lines.append(f"- **Caller ID (masked):** {view.masked_caller_id}")
     if view.masked_department is not None:
         lines.append(f"- **Department (masked):** {view.masked_department}")
+    return "\n".join(lines)
+
+
+def format_call_view(view: CallView) -> str:
+    """Render a `CallView` as Markdown (redacted values only). The transcript is shown apart."""
+    if view.status == "failed":
+        lines = [f"❌ **Error:** {view.reason or view.error}"]
+        if view.call_id:
+            lines.append(f"- **Call ID:** {view.call_id}")
+        if view.injection_patterns:
+            lines.append(f"- **Injection patterns:** {', '.join(view.injection_patterns)}")
+    else:
+        lines = [
+            f"- **Call ID:** {view.call_id}",
+            f"- **Status:** {view.status}",
+            *_property_lines(view),
+            f"- **PII detected:** {', '.join(view.pii_fields) or 'none'}",
+        ]
+        if view.redaction_counts:
+            counts = ", ".join(f"{k}: {v}" for k, v in sorted(view.redaction_counts.items()))
+            lines.append(f"- **Redacted:** {counts}")
+        lines.append(f"- **Cached:** {'yes' if view.cached else 'no'}")
+        if view.low_quality:
+            lines.append("⚠️ **Low-quality transcript:** many segments have low confidence.")
+    if view.audit_actions:
+        lines.append(f"- **Audit:** {', '.join(view.audit_actions)}")
+    if view.stage_seconds:
+        timing = ", ".join(
+            f"{k.replace('_', ' ')} {v:.1f} s" for k, v in view.stage_seconds.items()
+        )
+        lines.append(f"- **Timing:** {timing}")
     return "\n".join(lines)
 
 

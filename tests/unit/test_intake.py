@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import Engine, func, select
 
 import src.agents.intake as intake_mod
 from src.agents.intake import (
@@ -19,6 +20,8 @@ from src.agents.intake import (
     run_intake,
     scan_metadata_pii,
 )
+from src.database.connection import session_scope
+from src.database.models import AuditLogEntry
 from src.graph.state import (
     AudioInput,
     IntakeResult,
@@ -409,3 +412,29 @@ def test_step_accepts_extra_kwargs() -> None:
     step: Callable[..., PipelineState] = intake_step
     out = step({"audio_input": _wav()}, config=load_config({}, dotenv=False), extra=1)
     assert out["intake"].validation_passed is True
+
+
+# ---- intake_step audit row (REQ-SEC-03, M3 S6) -------------------------------------
+
+
+def test_step_failure_writes_intake_failed_audit(db_engine: Engine) -> None:
+    from src.security.audit import list_actions
+
+    audio = AudioInput(audio_data=b"", filename="123-45-6789.wav", caller_id="123-45-6789")
+    out = intake_step(
+        {"audio_input": audio}, config=load_config({}, dotenv=False), db_engine=db_engine
+    )
+    assert list_actions(db_engine, out["intake"].call_id) == ["intake_failed"]
+    with session_scope(db_engine) as s:
+        dump = " ".join(str(d) for d in s.scalars(select(AuditLogEntry.details)))
+    assert "Empty file" in dump
+    assert "123-45-6789" not in dump
+
+
+def test_step_success_writes_no_audit_row(db_engine: Engine) -> None:
+    out = intake_step(
+        {"audio_input": _wav()}, config=load_config({}, dotenv=False), db_engine=db_engine
+    )
+    assert out["intake"].validation_passed is True
+    with session_scope(db_engine) as s:
+        assert s.scalar(select(func.count()).select_from(AuditLogEntry)) == 0

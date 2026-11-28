@@ -2,8 +2,9 @@
 
 A module-level Whisper singleton (loaded once, under a lock), device detection, the graded
 `transcribe` kwargs, artifact cleaning, per-segment confidence, heuristic Agent/Customer
-labels, the SHA-256 transcription cache and the low-quality flag. The graph steps arrive in
-M3 S6. The cache is read here but written only with a redacted result (P11, ADR-002 §4).
+labels, the SHA-256 transcription cache and the low-quality flag, plus the three M3 graph
+steps (`transcribe_step`, `injection_check_step`, `pii_redact_step`). The cache is read by
+`transcribe_step` and written only by `pii_redact_step`, with a redacted result (P11, ADR-002 §4).
 
 Logs carry counts, durations and model settings only, never transcript text or paths (P11).
 """
@@ -24,7 +25,15 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from src.database.connection import session_scope
 from src.database.models import TranscriptionCache
-from src.graph.state import IntakeResult, TranscriptionResult, TranscriptionSegment
+from src.graph.state import (
+    IntakeResult,
+    PipelineState,
+    TranscriptionResult,
+    TranscriptionSegment,
+)
+from src.security.audit import AuditLogger
+from src.security.injection_detector import detect_injection
+from src.security.pii_redactor import redact_pii, redact_transcript
 from src.utils.config import Config, load_config
 
 logger = logging.getLogger(__name__)
@@ -114,14 +123,23 @@ _FOOTER_RE = re.compile(
 )
 # A 1-4 word phrase repeated 3+ times in a row collapses to one; two repeats stay.
 _REPEAT_RE = re.compile(r"\b((?:[\w']+[ ,]+){0,3}[\w']+)(?:[ ,]+\1\b){2,}", re.IGNORECASE)
+# P1: cleaning runs before redaction, so numbers must reach the redactor intact.
+# "4111 1111 1111 1111" or "one one one one" must never collapse to a shorter run.
+_NUMERIC_RE = re.compile(r"\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b", re.I)
 _SPACE_RE = re.compile(r"\s+")
+
+
+def _collapse_repeat(match: re.Match[str]) -> str:
+    """Collapse a runaway repeat, unless the phrase is numeric (P1)."""
+    phrase = match.group(1)
+    return match.group(0) if _NUMERIC_RE.search(phrase) else phrase
 
 
 def _clean_transcript_text(text: str) -> str:
     """Remove Whisper artifacts, collapse runaway repeats, normalise whitespace."""
     for pattern in (_BLANK_RE, _DOTS_RE, _LABEL_RE, _NOTE_RE, _FOOTER_RE):
         text = pattern.sub(" ", text)
-    text = _REPEAT_RE.sub(r"\1", text)
+    text = _REPEAT_RE.sub(_collapse_repeat, text)
     return _SPACE_RE.sub(" ", text).strip()
 
 
@@ -324,3 +342,91 @@ def run_transcription(
         low_quality=low_quality,
         cached=False,
     )
+
+
+# --- graph steps (SPEC §4.2, §6; REQ-SEC-01/03, STT-05/07) ---
+
+NO_SPEECH_ERROR = "No speech detected in the audio."
+TRANSCRIPTION_FAILED_ERROR = "Transcription failed. Please try another file."
+
+
+def _audit(
+    engine: Engine | None, call_id: str, action: str, details: dict[str, Any] | None = None
+) -> None:
+    """Append an audit row when an engine is given. Details hold counts and names only (P11)."""
+    if engine is not None:
+        AuditLogger(engine).log(call_id, action, details=details)
+
+
+def transcribe_step(
+    state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
+) -> PipelineState:
+    """Transcribe (cache read first) and audit the outcome; an error leaves state unchanged."""
+    if state.get("error"):
+        return state
+    intake = state["intake"]
+    try:
+        result = run_transcription(intake, db_engine, config=config)
+    except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
+        logger.error("transcribe_step failed: %s", type(exc).__name__)
+        return {**state, "error": TRANSCRIPTION_FAILED_ERROR}
+    if not result.segments:
+        return {**state, "error": NO_SPEECH_ERROR}
+    segments = len(result.segments)
+    if result.cached:
+        _audit(db_engine, intake.call_id, "cache_hit", {"segments": segments})
+    else:
+        _audit(
+            db_engine,
+            intake.call_id,
+            "transcription_completed",
+            {
+                "segments": segments,
+                "duration_seconds": result.duration,
+                "avg_confidence": result.avg_confidence,
+            },
+        )
+    if result.low_quality:
+        weak = sum(s.low_confidence for s in result.segments)
+        _audit(
+            db_engine,
+            intake.call_id,
+            "low_quality_transcript",
+            {"segments": segments, "low_confidence_segments": weak},
+        )
+    return {**state, "transcription": result}
+
+
+def injection_check_step(
+    state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
+) -> PipelineState:
+    """Scan the full transcript for injection before any redaction or LLM call (P2).
+
+    Runs on cache hits too. Records pattern names only; `error_step` turns a match into a
+    failed call.
+    """
+    if state.get("error"):
+        return state
+    names = detect_injection(state["transcription"].full_text).matched_patterns
+    if names:
+        _audit(db_engine, state["intake"].call_id, "injection_detected", {"patterns": names})
+    return {**state, "injection_matches": names}
+
+
+def pii_redact_step(
+    state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
+) -> PipelineState:
+    """Redact `full_text` and every segment (P1), then cache the REDACTED result (REQ-STT-07).
+
+    The cache write happens only here and only when the result did not come from the cache.
+    """
+    if state.get("error"):
+        return state
+    raw = state["transcription"]
+    redacted = redact_transcript(raw)
+    counts = redact_pii(raw.full_text).counts
+    call_id = state["intake"].call_id
+    _audit(db_engine, call_id, "pii_redacted", {"counts": counts})
+    if db_engine is not None and not raw.cached:
+        _save_cache(db_engine, redacted)
+    return {**state, "transcription": redacted, "redacted": redacted}

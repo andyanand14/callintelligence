@@ -11,6 +11,8 @@ import logging
 import uuid
 from pathlib import Path
 
+from sqlalchemy import Engine
+
 from src.graph.state import (
     AudioInput,
     AudioProperties,
@@ -18,6 +20,7 @@ from src.graph.state import (
     PIIScanResult,
     PipelineState,
 )
+from src.security.audit import AuditLogger
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
@@ -117,8 +120,12 @@ def run_intake(audio: AudioInput, *, max_bytes: int = MAX_FILE_SIZE_BYTES) -> In
         return _make_failed_result(call_id, _SAFE_ERROR, pii_scan)
 
 
-def intake_step(state: PipelineState, *, config: Config, **_: object) -> PipelineState:
+def intake_step(
+    state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
+) -> PipelineState:
     """Graph node: run intake, then replace PII metadata in `audio_input` with placeholders.
+
+    With a `db_engine`, a failed intake appends an `intake_failed` audit row (reason only).
 
     `audio_data` (raw audio bytes, not text) stays in state for transcription. P11 covers
     text and PII; the bytes are never logged.
@@ -135,4 +142,8 @@ def intake_step(state: PipelineState, *, config: Config, **_: object) -> Pipelin
     update: PipelineState = {"intake": result, "audio_input": masked}
     if not result.validation_passed:
         update["error"] = result.validation_error
+        if db_engine is not None:
+            AuditLogger(db_engine).log(
+                result.call_id, "intake_failed", details={"reason": result.validation_error}
+            )
     return update
