@@ -68,7 +68,14 @@ def test_whisper_tiny_baked_after_user_switch() -> None:
     user = _index("USER", r"^(user|1000)")
     assert dl > user
     assert "revision" not in _instructions()[dl][1]
-    assert not any("HF_HUB_OFFLINE" in a for n, a in _instructions() if n == "ENV")
+
+
+def test_hf_hub_offline_set_only_after_the_bake_step() -> None:
+    """The bake needs the network; once baked, runtime must never reach the Hub (ADR-013)."""
+    dl = _index("RUN", r"download_model\('tiny'\)")
+    offline = _index("ENV", r"HF_HUB_OFFLINE=1")
+    assert offline > dl
+    assert not any("HF_HUB_OFFLINE" in a for n, a in _instructions()[: dl + 1] if n == "ENV")
 
 
 def test_whisper_baked_before_app_source_copy() -> None:

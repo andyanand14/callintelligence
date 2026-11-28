@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src.agents.intake import intake_step
+from src.agents.transcription import _get_whisper_model
 from src.graph.state import AudioInput, IntakeResult
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
@@ -190,6 +191,15 @@ def analyze_intake(
         if temp_path:
             Path(temp_path).unlink(missing_ok=True)
         _sweep_temp_dir(config.temp_file_max)
+
+
+def warm_up(config: Config) -> None:
+    """Load the Whisper singleton at startup so the first request does not pay for it (REQ-STT-01).
+
+    Called once from `app.py` before launch. A load failure propagates: a server without its
+    model should not start (the Dockerfile bakes the model, so this is a real misconfiguration).
+    """
+    _get_whisper_model(config)
 
 
 def _channels_label(channels: int) -> str:

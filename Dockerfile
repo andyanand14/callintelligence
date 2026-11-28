@@ -21,6 +21,9 @@ USER user
 # source edits do not re-download it. No revision pin: "tiny" must still resolve via refs/main at runtime.
 RUN python -c "from faster_whisper import download_model; print(download_model('tiny'))"
 
+# Baked: from here on the Hub is never contacted at runtime (works with --network none).
+ENV HF_HUB_OFFLINE=1
+
 COPY --chown=user pyproject.toml ./
 COPY --chown=user src/ ./src/
 RUN pip install --no-cache-dir --no-deps --user . && rm -rf build *.egg-info
