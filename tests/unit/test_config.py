@@ -83,8 +83,8 @@ def test_defaults_with_empty_env() -> None:
     c = _load()
     assert c.llm_provider == "groq"
     assert c.openai_model == "gpt-4o"
-    assert c.gemini_model == GEMINI_MODEL_DEFAULT == "gemini-2.5-flash"
-    assert c.groq_model == "llama-3.3-70b-versatile"
+    assert c.gemini_model == GEMINI_MODEL_DEFAULT == "gemini-3.6-flash"
+    assert c.groq_model == "openai/gpt-oss-120b"
     assert (c.llm_timeout_seconds, c.max_retries_per_node) == (60, 3)
     assert (c.llm_temperature, c.llm_max_tokens, c.llm_max_transcript_chars) == (0.0, 2048, 60000)
     assert (c.whisper_model_size, c.whisper_device, c.whisper_beam_size) == ("tiny", "auto", 1)

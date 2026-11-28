@@ -23,8 +23,10 @@ DEFAULT_PROGRESS_FILE = _ROOT / "docs" / "progress" / "progress.json"
 DEFAULT_DB_PATH = "data/calls.db"
 SPACE_DB_PATH = "/tmp/calls.db"  # ephemeral Space disk (SPEC §11)
 
-# 2026-11: Gemini 2.0 Flash is retired; 2.5 Flash is the interim default. The M4 ADR finalises it.
-GEMINI_MODEL_DEFAULT = "gemini-2.5-flash"
+# 2026-11-28 ADR-018: gemini-2.5-flash retires 2026-12-01; llama-3.3-70b-versatile retired on Groq
+# 2026-08-16. New defaults below; confirm with `make check-models`.
+GEMINI_MODEL_DEFAULT = "gemini-3.6-flash"
+GROQ_MODEL_DEFAULT = "openai/gpt-oss-120b"
 
 _BYTES_PER_MB = 1_048_576
 _MAX_FILE_SIZE_MB_LIMIT = 50
@@ -194,7 +196,7 @@ def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) ->
         groq_api_key=_optional(e, "GROQ_API_KEY"),
         openai_model=_text(e, "OPENAI_MODEL", "gpt-4o"),
         gemini_model=_text(e, "GEMINI_MODEL", GEMINI_MODEL_DEFAULT),
-        groq_model=_text(e, "GROQ_MODEL", "llama-3.3-70b-versatile"),
+        groq_model=_text(e, "GROQ_MODEL", GROQ_MODEL_DEFAULT),
         llm_timeout_seconds=_int(e, "LLM_TIMEOUT_SECONDS", 60),
         max_retries_per_node=_int(e, "MAX_RETRIES_PER_NODE", 3, minimum=0),
         llm_temperature=_float(e, "LLM_TEMPERATURE", 0.0, low=0.0, high=2.0),
