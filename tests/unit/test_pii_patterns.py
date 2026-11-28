@@ -8,7 +8,8 @@ import re
 
 import pytest
 
-from src.utils.pii_patterns import PII_PATTERNS, placeholder
+from src.utils import pii_patterns
+from src.utils.pii_patterns import PII_PATTERNS, find_pii_spans, placeholder, replace_pii_spans
 
 # (type, text, the exact PII substring the pattern must return)
 FORMAT_CASES: list[tuple[str, str, str]] = [
@@ -122,3 +123,64 @@ def test_placeholder_format() -> None:
         "[REDACTED_EMAIL]",
         "[REDACTED_PHONE]",
     }
+
+
+# ---- P1 collect-then-replace helpers (shared with the M3 redactor) ----
+
+
+def test_replace_masks_all_types_in_one_pass_and_keeps_surroundings() -> None:
+    text = "Hi, SSN 123-45-6789; card 4111 1111 1111 1111; mail jane@co.com; call (555) 123-4567 ok"
+    out = replace_pii_spans(text, find_pii_spans(text))
+    assert out == (
+        "Hi, SSN [REDACTED_SSN]; card [REDACTED_CREDIT_CARD]; "
+        "mail [REDACTED_EMAIL]; call [REDACTED_PHONE] ok"
+    )
+
+
+def test_clean_string_is_returned_unchanged() -> None:
+    text = "Hello, order 42 shipped on 2024-01-05."
+    assert find_pii_spans(text) == []
+    assert replace_pii_spans(text, []) == text
+
+
+def test_find_spans_are_sorted_with_exact_offsets() -> None:
+    text = "jane@co.com then 123-45-6789"
+    assert find_pii_spans(text) == [(0, 11, "EMAIL"), (17, 28, "SSN")]
+
+
+def test_replace_goes_right_to_left_so_offsets_stay_valid() -> None:
+    # Placeholders are longer than the matches, so left-to-right with original offsets corrupts.
+    text = "x jane@co.com y joe@co.com z"
+    spans = find_pii_spans(text)
+    assert replace_pii_spans(text, spans) == "x [REDACTED_EMAIL] y [REDACTED_EMAIL] z"
+
+
+def test_replace_does_not_depend_on_input_order_of_spans_being_sorted() -> None:
+    text = "x jane@co.com y joe@co.com z"
+    spans = list(reversed(find_pii_spans(text)))
+    assert replace_pii_spans(text, spans) == "x [REDACTED_EMAIL] y [REDACTED_EMAIL] z"
+
+
+def test_overlapping_candidates_keep_the_earlier_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    patterns = {
+        "LATE": re.compile(r"cd-ef"),
+        "EARLY": re.compile(r"ab-cd"),
+    }
+    monkeypatch.setattr(pii_patterns, "PII_PATTERNS", patterns)
+    text = "ab-cd-ef"
+    assert find_pii_spans(text) == [(0, 5, "EARLY")]
+    assert replace_pii_spans(text, find_pii_spans(text)) == "[REDACTED_EARLY]-ef"
+
+
+def test_overlapping_candidates_with_same_start_keep_the_longer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    patterns = {"SHORT": re.compile(r"ab"), "LONG": re.compile(r"ab-cd")}
+    monkeypatch.setattr(pii_patterns, "PII_PATTERNS", patterns)
+    assert find_pii_spans("ab-cd") == [(0, 5, "LONG")]
+
+
+def test_adjacent_spans_are_both_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    patterns = {"A": re.compile(r"ab"), "B": re.compile(r"cd")}
+    monkeypatch.setattr(pii_patterns, "PII_PATTERNS", patterns)
+    assert find_pii_spans("abcd") == [(0, 2, "A"), (2, 4, "B")]

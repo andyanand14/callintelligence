@@ -1,13 +1,29 @@
 """analyze_audio / format_audio_view / list_samples (M1 S4; P4, P11, REQ-UI-05)."""
 
 import logging
+import os
+import re
+import uuid
 from pathlib import Path
 
 import pytest
 
+from src.agents import intake as intake_module
 from src.services import pipeline
-from src.services.pipeline import AudioView, analyze_audio, format_audio_view, list_samples
+from src.services.pipeline import (
+    GENERIC_ERROR,
+    NO_FILE_ERROR,
+    UNREADABLE_ERROR,
+    AudioView,
+    IntakeView,
+    analyze_audio,
+    analyze_intake,
+    format_audio_view,
+    format_intake_view,
+    list_samples,
+)
 from src.utils.audio import PROPERTIES_ERROR, size_error
+from src.utils.config import Config, load_config
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "data" / "samples"
@@ -277,19 +293,6 @@ def test_read_is_bounded_when_file_grows_after_stat(
 
 # ---- M2 S4: analyze_intake / format_intake_view (REQ-SEC-04, P11) ----
 
-import re  # noqa: E402
-import uuid  # noqa: E402
-
-from src.agents import intake as intake_module  # noqa: E402
-from src.services.pipeline import (  # noqa: E402
-    GENERIC_ERROR,
-    NO_FILE_ERROR,
-    UNREADABLE_ERROR,
-    IntakeView,
-    analyze_intake,
-    format_intake_view,
-)
-from src.utils.config import Config, load_config  # noqa: E402
 
 RAW_SSN = "123-45-6789"
 RAW_EMAIL = "jane.doe@example.com"
@@ -473,3 +476,91 @@ def test_intake_blank_metadata_is_none(
 
 def test_format_intake_view_error_without_call_id() -> None:
     assert format_intake_view(IntakeView(error="nope")) == "❌ **Error:** nope"
+
+
+# ---- M2 gate fixes: P10 rolling sweep, P11 canary ----
+
+
+@pytest.fixture
+def sweep_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """An app temp dir the service sweeps; intake writes its own temp file elsewhere."""
+    target = tmp_path / "sweep"
+    target.mkdir()
+    monkeypatch.setattr(pipeline, "default_temp_dir", lambda: target)
+    return target
+
+
+def _prefill(target: Path, count: int) -> list[Path]:
+    files = []
+    for i in range(count):
+        f = target / f"old_{i}.mp3"
+        f.write_bytes(b"x")
+        os.utime(f, (1_000_000 + i, 1_000_000 + i))  # old_0 is the oldest
+        files.append(f)
+    return files
+
+
+def test_p10_sweep_trims_temp_dir_to_cap(sweep_dir: Path, temp_paths: list[Path]) -> None:
+    cap = 2
+    files = _prefill(sweep_dir, cap + 3)
+    view = analyze_intake(MP3, config=_config(TEMP_FILE_MAX=str(cap)))
+    assert view.validation_passed
+    left = [p for p in sweep_dir.iterdir() if p.is_file()]
+    assert len(left) <= cap
+    assert not files[0].exists()
+    assert files[-1].exists()
+
+
+def test_p10_sweep_runs_even_when_view_building_raises(
+    monkeypatch: pytest.MonkeyPatch, sweep_dir: Path, temp_paths: list[Path]
+) -> None:
+    def boom(*_a: object, **_k: object) -> IntakeView:
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(pipeline, "_build_intake_view", boom)
+    _prefill(sweep_dir, 5)
+    view = analyze_intake(MP3, config=_config(TEMP_FILE_MAX="1"))
+    assert view.error == GENERIC_ERROR
+    assert len([p for p in sweep_dir.iterdir() if p.is_file()]) <= 1
+
+
+@pytest.mark.parametrize("exc_type", [PermissionError, ValueError])
+def test_p10_sweep_failure_never_raises_and_logs_class_only(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_paths: list[Path],
+    caplog: pytest.LogCaptureFixture,
+    exc_type: type[Exception],
+) -> None:
+    def boom(*_a: object, **_k: object) -> int:
+        raise exc_type("secret-dir-name")
+
+    monkeypatch.setattr(pipeline, "cleanup_rolling", boom)
+    caplog.set_level(logging.DEBUG)
+    view = analyze_intake(MP3, config=_config())
+    assert view.validation_passed
+    assert exc_type.__name__ in caplog.text
+    assert "secret-dir-name" not in caplog.text
+
+
+def test_p11_canary_no_raw_pii_in_logs_view_or_repr(
+    tmp_path: Path, temp_paths: list[Path], caplog: pytest.LogCaptureFixture
+) -> None:
+    raw_card = "4111 1111 1111 1111"
+    raw_phone = "(555) 123-4567"
+    path = tmp_path / f"{RAW_EMAIL}.mp3"
+    path.write_bytes(MP3.read_bytes())
+    caplog.set_level(logging.DEBUG)
+    view = analyze_intake(
+        path,
+        RAW_SSN,
+        f"Billing {raw_card} {RAW_EMAIL} {raw_phone}",
+        config=_config(),
+    )
+    assert view.validation_passed
+    assert set(view.pii_fields) == {"caller_id", "department", "filename"}
+    blobs = (caplog.text, format_intake_view(view), repr(view))
+    for raw in (RAW_SSN, raw_card, RAW_EMAIL, raw_phone, "jane.doe", "4111", "555) 123"):
+        for blob in blobs:
+            assert raw not in blob
+    assert "[REDACTED_CREDIT_CARD]" in blobs[1]
+    assert "[REDACTED_PHONE]" in blobs[1]

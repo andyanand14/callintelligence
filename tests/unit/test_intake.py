@@ -255,6 +255,24 @@ def test_mask_pii_examples() -> None:
     assert mask_pii("clean") == "clean"
 
 
+def test_mask_pii_uses_the_shared_span_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    real_find, real_replace = intake_mod.find_pii_spans, intake_mod.replace_pii_spans
+
+    def find(text: str) -> list[tuple[int, int, str]]:
+        calls.append("find")
+        return real_find(text)
+
+    def replace(text: str, spans: list[tuple[int, int, str]]) -> str:
+        calls.append("replace")
+        return real_replace(text, spans)
+
+    monkeypatch.setattr(intake_mod, "find_pii_spans", find)
+    monkeypatch.setattr(intake_mod, "replace_pii_spans", replace)
+    assert mask_pii("jane@co.com") == "[REDACTED_EMAIL]"
+    assert calls == ["find", "replace"]
+
+
 # ---- never raises ---------------------------------------------------------------
 
 

@@ -19,6 +19,7 @@ from src.utils.audio import (
     validate_audio_file,
 )
 from src.utils.config import Config
+from src.utils.temp_files import cleanup_rolling, default_temp_dir
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,20 @@ def _build_intake_view(intake: IntakeResult, masked: AudioInput, error: str | No
     )
 
 
+def _sweep_temp_dir(max_files: int) -> None:
+    """Rolling cleanup (P10); never raises, logs the exception class only (P11).
+
+    The sweep is global to the app temp dir and deletes the oldest files beyond the cap. A file
+    still in use by a concurrent request could only be removed if more than `max_files` newer
+    files appeared while it was being processed; with the default cap (50) and the M5 pipeline
+    holding the audio file for one call, that is accepted as negligible (revisit at M5/M6).
+    """
+    try:
+        cleanup_rolling(default_temp_dir(), max_files)
+    except Exception as exc:  # noqa: BLE001 - the service contract is "never raises" (UI-05)
+        logger.warning("temp sweep failed: %s", type(exc).__name__)
+
+
 def analyze_intake(
     audio_path: str | Path | None,
     caller_id: str | None = None,
@@ -140,7 +155,9 @@ def analyze_intake(
     """Run the intake agent on the file at `audio_path`; never raises.
 
     Keeps the M1 guards (stat pre-check, bounded read). The temp file intake writes is
-    deleted in `finally` (REQ-SEC-04), even if building the view fails.
+    deleted in `finally` (REQ-SEC-04), even if building the view fails. The same `finally`
+    then sweeps the app temp dir down to `config.temp_file_max` (P10), which clears audio
+    temp files an earlier crash left behind.
     """
     if not audio_path:
         return IntakeView(error=NO_FILE_ERROR)
@@ -172,6 +189,7 @@ def analyze_intake(
     finally:
         if temp_path:
             Path(temp_path).unlink(missing_ok=True)
+        _sweep_temp_dir(config.temp_file_max)
 
 
 def _channels_label(channels: int) -> str:

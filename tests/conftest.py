@@ -4,10 +4,15 @@
 - `time.sleep` is patched for every test; the recorded calls come from `sleep_calls`.
 - Gradio analytics are off for every test, as in app.py (P11).
 - `tmp_db_url` gives each test its own SQLite file under `tmp_path`.
+
+Mock policy: value objects are real Pydantic models, never mocks. Any stubbed collaborator
+uses `create_autospec` / `spec=`. Simple failure-injection monkeypatches replace a single
+function.
 """
 
 import io
 import os
+import tempfile
 import time
 import wave
 from collections.abc import Iterator
@@ -25,6 +30,15 @@ def sleep_calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[float]]:
     calls: list[float] = []
     monkeypatch.setattr(time, "sleep", calls.append)
     yield calls
+
+
+@pytest.fixture(autouse=True)
+def isolated_tempdir(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory):
+    """Point `tempfile.gettempdir()` at a per-test dir, so intake temp files and the P10 sweep
+    never touch the real system temp dir."""
+    path = tmp_path_factory.mktemp("systmp")
+    monkeypatch.setattr(tempfile, "tempdir", str(path))
+    return path
 
 
 @pytest.fixture

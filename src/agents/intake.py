@@ -25,7 +25,7 @@ from src.utils.audio import (
     validate_audio_file,
 )
 from src.utils.config import Config
-from src.utils.pii_patterns import PII_PATTERNS, placeholder
+from src.utils.pii_patterns import PII_PATTERNS, find_pii_spans, replace_pii_spans
 from src.utils.temp_files import write_temp
 
 logger = logging.getLogger(__name__)
@@ -64,10 +64,12 @@ def scan_metadata_pii(audio: AudioInput) -> PIIScanResult:
 
 
 def mask_pii(text: str) -> str:
-    """Replace every PII match with its `[REDACTED_<TYPE>]` placeholder."""
-    for key, pattern in PII_PATTERNS.items():
-        text = pattern.sub(placeholder(key), text)
-    return text
+    """Replace every PII match with its `[REDACTED_<TYPE>]` placeholder (P1).
+
+    Collects all matches from the original text first, then replaces right to left, via the
+    shared helpers the M3 redactor also uses.
+    """
+    return replace_pii_spans(text, find_pii_spans(text))
 
 
 def run_intake(audio: AudioInput, *, max_bytes: int = MAX_FILE_SIZE_BYTES) -> IntakeResult:
@@ -116,7 +118,11 @@ def run_intake(audio: AudioInput, *, max_bytes: int = MAX_FILE_SIZE_BYTES) -> In
 
 
 def intake_step(state: PipelineState, *, config: Config, **_: object) -> PipelineState:
-    """Graph node: run intake, then replace PII metadata in `audio_input` with placeholders."""
+    """Graph node: run intake, then replace PII metadata in `audio_input` with placeholders.
+
+    `audio_data` (raw audio bytes, not text) stays in state for transcription. P11 covers
+    text and PII; the bytes are never logged.
+    """
     audio = state["audio_input"]
     result = run_intake(audio, max_bytes=config.max_file_size_bytes)
     masked = audio.model_copy(

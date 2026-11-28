@@ -2,7 +2,8 @@
 
 The M2 intake agent scans filenames and metadata with these patterns, and the M3 redactor
 replaces matches in transcripts with them. Keeping a single table means the two can never
-drift apart. This module holds patterns only; there is no redaction logic here.
+drift apart. This module holds the patterns plus the two collect-then-replace helpers
+(`find_pii_spans`, `replace_pii_spans`) that implement P1; the M3 redactor reuses them.
 
 Design notes:
 - Every pattern is bounded by digit lookarounds (`(?<!\\d)`, `(?!\\d)`), so a phone can never
@@ -62,3 +63,33 @@ PII_PATTERNS: dict[str, re.Pattern[str]] = {
 def placeholder(key: str) -> str:
     """The replacement token for a PII type, e.g. `[REDACTED_SSN]`."""
     return f"[REDACTED_{key}]"
+
+
+def find_pii_spans(text: str) -> list[tuple[int, int, str]]:
+    """Collect every PII match from the ORIGINAL `text` as `(start, end, key)` (P1).
+
+    All patterns scan the untouched text, so an earlier replacement can never change what a
+    later pattern sees. Results are sorted by start; of two overlapping matches the one that
+    starts earlier wins, and on a tie the longer one. The M3 redactor reuses this helper.
+    """
+    found = [
+        (m.start(), m.end(), key)
+        for key, pattern in PII_PATTERNS.items()
+        for m in pattern.finditer(text)
+    ]
+    found.sort(key=lambda span: (span[0], -span[1]))
+    kept: list[tuple[int, int, str]] = []
+    for span in found:
+        if not kept or span[0] >= kept[-1][1]:
+            kept.append(span)
+    return kept
+
+
+def replace_pii_spans(text: str, spans: list[tuple[int, int, str]]) -> str:
+    """Replace each span with `[REDACTED_<KEY>]`, right to left so earlier offsets stay valid.
+
+    `spans` must not overlap (as returned by `find_pii_spans`). The M3 redactor reuses this.
+    """
+    for start, end, key in sorted(spans, reverse=True):
+        text = text[:start] + placeholder(key) + text[end:]
+    return text
