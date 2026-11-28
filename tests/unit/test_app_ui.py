@@ -88,7 +88,9 @@ def test_analyze_tab_components() -> None:
     assert list(audios[0].sources) == ["upload", "microphone"]
     buttons = [b for b in demo.blocks.values() if type(b).__name__ == "Button"]
     assert [(b.value, b.variant) for b in buttons] == [("Analyze Call", "primary")]
-    assert _analyze_dep(demo)["inputs"] == [audios[0]._id]
+    boxes = [b for b in demo.blocks.values() if type(b).__name__ == "Textbox"]
+    assert [b.label for b in boxes] == ["Caller ID (optional)", "Department (optional)"]
+    assert _analyze_dep(demo)["inputs"] == [audios[0]._id, *(b._id for b in boxes)]
 
 
 def test_sample_dropdown_visible_with_samples() -> None:
@@ -112,7 +114,7 @@ def test_analyze_fn_reports_four_formats_for_bad_ogg() -> None:
     demo = _analyze_demo()
     dep = _analyze_dep(demo)
     fn = demo.fns[dep["id"]].fn
-    text = fn(str(Path(__file__).resolve().parents[2] / "data" / "samples" / "bad.ogg"))
+    text = fn(str(Path(__file__).resolve().parents[2] / "data" / "samples" / "bad.ogg"), None, None)
     for name in ("WAV", "MP3", "FLAC", "M4A"):
         assert name in text
     assert "Traceback" not in text
@@ -124,4 +126,14 @@ def test_analyze_fn_honours_config_limit(tmp_path: Path) -> None:
     wav = tmp_path / "big.wav"
     wav.write_bytes(make_wav_bytes(seconds=40.0))  # ~1.2 MB
     demo = _analyze_demo(MAX_FILE_SIZE_MB="1")
-    assert "exceeds maximum of 1 MB" in demo.fns[_analyze_dep(demo)["id"]].fn(str(wav))
+    assert "exceeds maximum of 1 MB" in demo.fns[_analyze_dep(demo)["id"]].fn(str(wav), "", "")
+
+
+def test_analyze_fn_shows_intake_result_and_masks_pii() -> None:
+    demo = _analyze_demo()
+    fn = demo.fns[_analyze_dep(demo)["id"]].fn
+    mp3 = Path(__file__).resolve().parents[2] / "data" / "samples" / "01_normal.mp3"
+    text = fn(str(mp3), "123-45-6789", "")
+    assert "**Call ID:**" in text
+    assert "[REDACTED_SSN]" in text
+    assert "123-45-6789" not in text

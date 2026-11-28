@@ -1,4 +1,5 @@
 """Pipeline service. M1: `analyze_audio` reports the format and properties of an audio file.
+M2: `analyze_intake` runs the intake step and shows its result (masked metadata only).
 
 Never imports gradio (import rules). Errors are returned as safe messages, never raised (UI-05),
 and logs carry the exception class only: no path, filename, bytes or message (P11).
@@ -8,6 +9,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.agents.intake import intake_step
+from src.graph.state import AudioInput, IntakeResult
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
@@ -15,6 +18,7 @@ from src.utils.audio import (
     size_error,
     validate_audio_file,
 )
+from src.utils.config import Config
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +91,89 @@ def analyze_audio(
     )
 
 
+@dataclass(frozen=True)
+class IntakeView:
+    """What the Analyze tab shows after intake. Metadata is masked; never raw (P11)."""
+
+    call_id: str | None = None
+    validation_passed: bool = False
+    error: str | None = None
+    format: str | None = None
+    duration_seconds: float | None = None
+    sample_rate: int | None = None
+    channels: int | None = None
+    audio_hash: str | None = None
+    pii_fields: tuple[str, ...] = ()
+    masked_caller_id: str | None = None
+    masked_department: str | None = None
+
+
+def _clean(value: str | None) -> str | None:
+    """Blank or whitespace-only metadata counts as not given."""
+    return value if value and value.strip() else None
+
+
+def _build_intake_view(intake: IntakeResult, masked: AudioInput, error: str | None) -> IntakeView:
+    props = intake.properties
+    return IntakeView(
+        call_id=intake.call_id,
+        validation_passed=intake.validation_passed and error is None,
+        error=error,
+        format=props.format if props else None,
+        duration_seconds=props.duration_seconds if props else None,
+        sample_rate=props.sample_rate if props else None,
+        channels=props.channels if props else None,
+        audio_hash=intake.audio_hash,
+        pii_fields=tuple(intake.pii_scan.fields),
+        masked_caller_id=masked.caller_id,
+        masked_department=masked.department,
+    )
+
+
+def analyze_intake(
+    audio_path: str | Path | None,
+    caller_id: str | None = None,
+    department: str | None = None,
+    *,
+    config: Config,
+) -> IntakeView:
+    """Run the intake agent on the file at `audio_path`; never raises.
+
+    Keeps the M1 guards (stat pre-check, bounded read). The temp file intake writes is
+    deleted in `finally` (REQ-SEC-04), even if building the view fails.
+    """
+    if not audio_path:
+        return IntakeView(error=NO_FILE_ERROR)
+    max_bytes = config.max_file_size_bytes
+    try:
+        too_big = Path(audio_path).stat().st_size > max_bytes
+    except OSError:
+        return IntakeView(error=UNREADABLE_ERROR)
+    if too_big:
+        return IntakeView(error=size_error(max_bytes))
+    data = _read_bytes(audio_path, max_bytes + 1)
+    if data is None:
+        return IntakeView(error=UNREADABLE_ERROR)
+    temp_path: str | None = None
+    try:
+        audio = AudioInput(
+            audio_data=data,
+            filename=Path(audio_path).name,
+            caller_id=_clean(caller_id),
+            department=_clean(department),
+        )
+        update = intake_step({"audio_input": audio}, config=config)
+        intake = update["intake"]
+        temp_path = intake.audio_path
+        return _build_intake_view(intake, update["audio_input"], update.get("error"))
+    except Exception as exc:  # noqa: BLE001 - last line of defence: class name only (P11)
+        logger.error("analyze_intake failed: %s", type(exc).__name__)
+        return IntakeView(error=GENERIC_ERROR)
+    finally:
+        if temp_path:
+            Path(temp_path).unlink(missing_ok=True)
+
+
 def _channels_label(channels: int) -> str:
     names = {1: "1 (mono)", 2: "2 (stereo)"}
     return names.get(channels, str(channels))
@@ -96,16 +183,39 @@ def format_audio_view(view: AudioView) -> str:
     """Render an `AudioView` as Markdown."""
     if view.error:
         return f"❌ **Error:** {view.error}"
+    return "\n".join(_property_lines(view))
+
+
+def _property_lines(view: AudioView | IntakeView) -> list[str]:
     seconds = view.duration_seconds or 0.0
     minutes, secs = divmod(int(seconds), 60)
-    return "\n".join(
-        [
-            f"- **Format:** {(view.format or '').upper()}",
-            f"- **Duration:** {minutes:02d}:{secs:02d} ({seconds:.1f} s)",
-            f"- **Sample rate:** {view.sample_rate or 0:,} Hz",
-            f"- **Channels:** {_channels_label(view.channels or 0)}",
-        ]
-    )
+    return [
+        f"- **Format:** {(view.format or '').upper()}",
+        f"- **Duration:** {minutes:02d}:{secs:02d} ({seconds:.1f} s)",
+        f"- **Sample rate:** {view.sample_rate or 0:,} Hz",
+        f"- **Channels:** {_channels_label(view.channels or 0)}",
+    ]
+
+
+def format_intake_view(view: IntakeView) -> str:
+    """Render an `IntakeView` as Markdown (masked values only)."""
+    if view.error:
+        text = f"❌ **Error:** {view.error}"
+        return f"{text}\n- **Call ID:** {view.call_id}" if view.call_id else text
+    lines = [
+        f"- **Call ID:** {view.call_id}",
+        "- **Validation:** passed",
+        *_property_lines(view),
+    ]
+    if view.pii_fields:
+        lines.append(f"- **PII detected:** {', '.join(view.pii_fields)}")
+    else:
+        lines.append("- **PII detected:** none")
+    if view.masked_caller_id is not None:
+        lines.append(f"- **Caller ID (masked):** {view.masked_caller_id}")
+    if view.masked_department is not None:
+        lines.append(f"- **Department (masked):** {view.masked_department}")
+    return "\n".join(lines)
 
 
 def list_samples(samples_dir: Path) -> list[tuple[str, str]]:
