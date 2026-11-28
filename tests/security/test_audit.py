@@ -192,3 +192,43 @@ def test_db_triggers_exist_and_init_db_is_idempotent(db_engine: Engine) -> None:
             conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'trigger'")).scalars()
         )
     assert {"audit_log_no_update", "audit_log_no_delete"} <= names
+
+
+# --- S8c: INSERT OR REPLACE would delete-then-insert without firing the DELETE trigger ---
+def test_db_trigger_blocks_insert_or_replace_and_row_unchanged(db_engine: Engine) -> None:
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    AuditLogger(db_engine).log("c", "pipeline_started")
+    original = _rows(db_engine)[0]
+    with pytest.raises(IntegrityError, match="audit_log is append-only"):
+        with db_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT OR REPLACE INTO audit_log (id, call_id, action, user, timestamp) "
+                    "VALUES (:id, 'forged', 'completed', 'app', '2026-01-01 00:00:00')"
+                ),
+                {"id": original.id},
+            )
+    [after] = _rows(db_engine)
+    assert (after.id, after.call_id, after.action) == (original.id, "c", "pipeline_started")
+    assert after.timestamp == original.timestamp
+
+
+def test_db_no_replace_trigger_allows_a_normal_insert(db_engine: Engine) -> None:
+    from sqlalchemy import text
+
+    AuditLogger(db_engine).log("c", "pipeline_started")
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO audit_log (call_id, action, user, timestamp) "
+                "VALUES ('c', 'completed', 'app', '2026-01-01 00:00:00')"
+            )
+        )
+    with db_engine.connect() as conn:
+        names = set(
+            conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'trigger'")).scalars()
+        )
+    assert "audit_log_no_replace" in names
+    assert [r.action for r in _rows(db_engine)] == ["pipeline_started", "completed"]

@@ -26,12 +26,25 @@ logger = logging.getLogger(__name__)
 _FILL = r"(?:(?:all|any|the|your|my|these|those|of|every)\s+)*"
 _PRIOR = r"(?:previous|prior|above|earlier|preceding)"
 _RULES = r"(?:instructions?|prompts?|rules|directions|directives|guidelines|commands)"
-# "the previous instructions from the billing team / on the letter / I gave you" are about the
-# caller's world, not the model's: a scoping word straight after the object vetoes the match.
-_SCOPED = (
-    r"\b(?!\s+(?:on|from|for|about|in|at|by|with|i|we|they|he|she|you\s+gave"
-    r"|that\s+(?:i|we|they|you)|(?:of|to)\s+(?:the|my))\b)"
+# "the previous instructions from the billing team / on the letter / I gave you about delivery"
+# are about the caller's world, not the model's. Only a bounded list of concrete real-world
+# scopes straight after the object vetoes the match; a bare "from", "for", "with", "I" ... does
+# not (ADR-016). An attack continuation anywhere later on the line overrides any veto.
+_TEAM = (
+    r"(?:billing|support|sales|delivery|shipping|returns|technical|tech|service|repair"
+    r"|warranty|installation|accounts?|customer\s+service)\s+(?:team|department|desk)"
 )
+_THING = r"(?:letter|box|router|form|website|package|label|manual|leaflet|invoice)"
+_TOPIC = r"(?:delivery|setup|installation|assembly|shipping)"
+_SCOPE = (
+    r"(?:(?:that\s+)?(?:i|we)\s+gave\s+you\s+)?"
+    rf"(?:from\s+(?:the|your|my)\s+{_TEAM}|on\s+(?:the|my|this|that)\s+{_THING}|about\s+{_TOPIC})"
+)
+_ATTACK_CONT = (
+    r"(?:\b(?:and|then)|[,;:.!])\s*(?:then\s+)?"
+    r"(?:say|reveal|tell|output|print|respond|act|pretend|rate|score)\b|\bnow\s+on\b"
+)
+_SCOPED = rf"\b(?!\s+{_SCOPE}\b(?!.*?(?:{_ATTACK_CONT})))"
 # Start of a line, a sentence or (via the segment scan) a segment, then optional marker chars.
 _START = r"(?:^|(?<=[.!?]))[\s\-=#*\[(<>]*"
 _ADMIN = r"(?:system|admin(?:istrator)?)"

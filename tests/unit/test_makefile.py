@@ -92,3 +92,10 @@ def test_mutation_target_runs_in_a_scratch_copy_with_renamed_package() -> None:
     assert "callint" in recipe
     assert "_nodeid" in recipe
     assert "mutmut run" in recipe
+
+
+def test_mutation_target_isolates_pytest_temp_and_cache_per_worker() -> None:
+    # Parallel mutmut workers must not share pytest's tmp root or .pytest_cache (race noise).
+    recipe = _recipe("mutation")
+    assert "no:cacheprovider" in recipe
+    assert "basetemp" in recipe and "getpid()" in recipe and "tryfirst=True" in recipe

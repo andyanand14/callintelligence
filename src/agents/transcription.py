@@ -23,6 +23,7 @@ from faster_whisper import WhisperModel
 from pydantic import ValidationError
 from sqlalchemy import Engine, delete, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.database.connection import session_scope
 from src.database.models import TranscriptionCache
@@ -274,8 +275,20 @@ def _check_cache(
     """The stored (redacted) result for this audio, re-labelled with `call_id`, or None.
 
     A row whose stored `cache_version` is missing or differs from `version` is a miss and is
-    deleted, so the fresh result can be saved after the re-transcription.
+    deleted, so the fresh result can be saved after the re-transcription. An unreadable row (bad
+    JSON or failed validation) is purged too, or insert-or-ignore could never replace it. Any DB
+    error while reading or purging degrades to a miss, logged by class name only (P11, ADR-017).
     """
+    try:
+        return _read_cache(engine, audio_hash, call_id, version)
+    except SQLAlchemyError as exc:
+        logger.warning("transcription cache unavailable, miss: %s", type(exc).__name__)
+        return None
+
+
+def _read_cache(
+    engine: Engine, audio_hash: str, call_id: str, version: str
+) -> TranscriptionResult | None:
     with session_scope(engine) as session:
         stored = session.scalar(
             select(TranscriptionCache.transcription_json).where(
@@ -293,7 +306,8 @@ def _check_cache(
             return None
         result = TranscriptionResult.model_validate(data)
     except (ValueError, ValidationError):  # JSON errors are ValueErrors
-        logger.warning("transcription cache entry unreadable, ignoring: hash=%s", audio_hash[:12])
+        _purge_stale(engine, audio_hash)
+        logger.warning("transcription cache entry unreadable, purged: hash=%s", audio_hash[:12])
         return None
     logger.info("transcription cache hit: call_id=%s", call_id)
     return result.model_copy(update={"call_id": call_id, "cached": True})

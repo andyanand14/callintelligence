@@ -61,6 +61,11 @@ _AUDIT_TRIGGERS = tuple(
     f"CREATE TRIGGER IF NOT EXISTS audit_log_no_{op.lower()} BEFORE {op} ON audit_log "
     "BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END"
     for op in ("UPDATE", "DELETE")
+) + (
+    # INSERT OR REPLACE deletes the old row without firing the DELETE trigger: block it too.
+    "CREATE TRIGGER IF NOT EXISTS audit_log_no_replace BEFORE INSERT ON audit_log "
+    "WHEN EXISTS (SELECT 1 FROM audit_log WHERE id = NEW.id) "
+    "BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END",
 )
 
 

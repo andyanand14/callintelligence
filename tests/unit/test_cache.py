@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import Engine, func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 
 import src.agents.transcription as tr
 from src.database.connection import session_scope
@@ -282,3 +283,64 @@ def test_version_key_is_not_part_of_the_returned_model(db_engine: Engine) -> Non
     hit = tr._check_cache(db_engine, "ab" * 32, CALL_ID, VER)
     assert hit is not None
     assert "cache_version" not in hit.model_dump()
+
+
+# --- S8c: unreadable rows are purged; DB errors degrade to a miss ---
+@pytest.mark.parametrize(
+    "payload",
+    ["{not json", f'{{"cache_version": "{VER}", "call_id": 5}}'],
+    ids=["bad_json", "failed_validation"],
+)
+def test_unreadable_row_is_purged_so_a_fresh_save_lands(db_engine: Engine, payload: str) -> None:
+    _put_raw(db_engine, payload)
+    assert tr._check_cache(db_engine, "ab" * 32, CALL_ID, VER) is None
+    assert rows(db_engine) == 0
+    tr._save_cache(db_engine, TranscriptionResult.model_validate_json(_result_json(None)), VER)
+    hit = tr._check_cache(db_engine, "ab" * 32, CALL_ID, VER)
+    assert hit is not None
+    assert hit.full_text == "hello there"
+
+
+class _BoomError(SQLAlchemyError):
+    """A DB failure whose message must never reach the log (P11)."""
+
+
+def _raise_boom(*_args: object, **_kwargs: object) -> None:
+    raise _BoomError("secret-detail 123-45-6789")
+
+
+def test_db_error_on_cache_read_is_a_miss_and_logs_class_only(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(tr, "session_scope", _raise_boom)
+    with caplog.at_level(logging.DEBUG):
+        assert tr._check_cache(db_engine, "ab" * 32, CALL_ID, VER) is None
+    assert "_BoomError" in caplog.text
+    assert "secret-detail" not in caplog.text and "123-45-6789" not in caplog.text
+
+
+@pytest.mark.parametrize("payload", ["{not json", "STALE"], ids=["unreadable", "stale"])
+def test_db_error_on_purge_is_a_miss_and_logs_class_only(
+    monkeypatch: pytest.MonkeyPatch,
+    db_engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+    payload: str,
+) -> None:
+    _put_raw(db_engine, _result_json("r1-tiny-b1") if payload == "STALE" else payload)
+    monkeypatch.setattr(tr, "_purge_stale", _raise_boom)
+    with caplog.at_level(logging.DEBUG):
+        assert tr._check_cache(db_engine, "ab" * 32, CALL_ID, VER) is None
+    assert "_BoomError" in caplog.text
+    assert "secret-detail" not in caplog.text
+
+
+def test_db_error_in_cache_does_not_fail_transcription(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine
+) -> None:
+    model = fake_model([seg("hello there")])
+    patch_model(monkeypatch, model)
+    monkeypatch.setattr(tr, "session_scope", _raise_boom)
+    result = tr.run_transcription(intake(), db_engine, config=cfg())
+    assert result.cached is False
+    assert result.full_text == "hello there"
+    assert model.transcribe.call_count == 1
