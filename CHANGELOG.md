@@ -6,6 +6,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-28
+
+Milestone M3: transcription and security.
+
+### Added
+- `src/database/`: three tables (`call_records`, `audit_log`, `transcription_cache`), a cached engine and
+  session, and `session_scope`.
+- `src/security/audit.py`: an append-only audit logger whose details are PII-redacted.
+- `src/security/injection_detector.py`: 22 named prompt-injection patterns. Detection runs on a normalised copy
+  (NFKC, zero-width characters removed, look-alike letters folded, punctuation between words ignored) and
+  checks every segment start.
+- `src/security/pii_redactor.py`: SSN, card, email and phone redaction in the full text and every segment,
+  including spoken and spaced digits, long digit runs, spoken email, and PII split across segments.
+- `src/agents/transcription.py`: a Whisper singleton loaded at startup with the graded P5 settings and CUDA/CPU
+  device detection; transcript cleaning and per-segment confidence; heuristic Agent/Customer speaker labels; a
+  SHA-256 transcript cache that stores redacted text only, is versioned, and drops stale rows; a low-quality
+  flag; and the transcribe, injection-check and PII-redaction steps.
+- `src/agents/report.py`: `error_step`, which never returns an unredacted transcript.
+- `src/services/pipeline.py`: `analyze_call`. The Analyze tab shows the redacted `[MM:SS] Speaker: text`
+  transcript and a status panel (cached, low-quality warning, audit actions, timing).
+- `scripts/smoke.py --milestone M3`; `make mutation` (mutmut on `src/security`).
+- `GRADIO_CACHE_CLEAN_SECONDS`: Gradio's upload cache is cleaned on a timer.
+
+### Security
+- PII is redacted before anything is cached, logged or shown.
+- The audit log is append-only at the database level: SQLite triggers block UPDATE, DELETE and INSERT OR REPLACE.
+- Pipeline steps isolate their own errors; audit and cache writes are best-effort and never fail a redacted call.
+- An injection match stops the call before redaction and caching.
+- Logs carry class names, counts and pattern names only.
+
+### Changed
+- The Docker image runs Whisper offline (`HF_HUB_OFFLINE=1`). The healthcheck timeout is now 10 s.
+
 ## [0.3.0] - 2026-11-28
 
 Milestone M2: data models and the intake agent.
