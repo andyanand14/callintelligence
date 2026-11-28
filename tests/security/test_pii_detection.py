@@ -1,6 +1,7 @@
 """PII redactor (REQ-SEC-02, REQ-TST-03, P1, SPEC §8)."""
 
 import logging
+import re
 
 import pytest
 
@@ -200,3 +201,107 @@ def test_redact_logs_counts_only(caplog: pytest.LogCaptureFixture) -> None:
         redact_pii("my SSN is 123-45-6789")
     assert "SSN" in caplog.text
     assert "123-45-6789" not in caplog.text
+
+
+# --- S5b: real Whisper tiny output on data/samples/02_pii_card.mp3 (ADR-014 addendum) ---
+REAL_CARD = "give me the new card number. It is 411111111111111111111 and it expires"
+REAL_SSN = "can you also give me your social security number? It is 1 2 3 4 5 6 7 8 9. Thank you"
+REAL_EMAIL = "Sure, it is Jane.do.at.example.com"
+REAL_PARAGRAPH = f"Okay, {REAL_CARD} next month. And {REAL_SSN}. {REAL_EMAIL}. Goodbye."
+
+
+def test_real_tiny_long_card_run() -> None:
+    result = redact_pii(REAL_CARD)
+    assert result.redacted_text == (
+        "give me the new card number. It is [REDACTED_CREDIT_CARD] and it expires"
+    )
+    assert result.counts == {"CREDIT_CARD": 1}
+
+
+def test_real_tiny_spaced_digit_ssn() -> None:
+    result = redact_pii(REAL_SSN)
+    assert result.redacted_text == (
+        "can you also give me your social security number? It is [REDACTED_SSN]. Thank you"
+    )
+    assert result.counts == {"SSN": 1}
+
+
+def test_real_tiny_dotted_email() -> None:
+    result = redact_pii(REAL_EMAIL)
+    assert result.redacted_text == "Sure, it is [REDACTED_EMAIL]"
+    assert result.counts == {"EMAIL": 1}
+
+
+def test_real_tiny_full_paragraph() -> None:
+    out = redact_pii(REAL_PARAGRAPH).redacted_text
+    assert re.search(r"\d{13,}", out) is None
+    assert "1 2 3 4" not in out
+    assert "example.com" not in out
+    assert out.count("[REDACTED_CREDIT_CARD]") == 1
+    assert out.count("[REDACTED_SSN]") == 1
+    assert out.count("[REDACTED_EMAIL]") == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my ssn is 1 2 3 4 5 6 7 8 9",
+        "my social: 1-2-3-4-5-6-7-8-9",
+        "social security number is one 2 3 4 5 6 7 8 9",
+        "my social security no. 123456789",
+    ],
+)
+def test_ssn_context_window_and_spaced_digits(text: str) -> None:
+    result = redact_pii(text)
+    assert result.counts == {"SSN": 1}
+    assert not re.search(r"\d", result.redacted_text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I have 2 kids and 3 dogs",
+        "order 1 2 3 shipped",
+        "my social is fine. The order is 123456789",
+        "order 123456789 shipped",
+        "my order number is 12345",
+        "social media team, reference this very long filler text here 123456789",
+    ],
+)
+def test_spaced_digits_and_context_false_positives(text: str) -> None:
+    assert redact_pii(text) == RedactionResult(text, False, {})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "it is jane dot doe at example dot com please",
+        "write to JANE AT EXAMPLE DOT COM",
+        "it is jane.doe.at.example.org",
+        "mail bob at mail dot example dot co dot uk",
+    ],
+)
+def test_spoken_email(text: str) -> None:
+    result = redact_pii(text)
+    assert result.counts == {"EMAIL": 1}
+    assert "[REDACTED_EMAIL]" in result.redacted_text
+    assert not re.search(r"example|jane|bob", result.redacted_text, re.IGNORECASE)
+
+
+def test_spoken_email_replaces_whole_span_only() -> None:
+    result = redact_pii("it is jane dot doe at example dot com please")
+    assert result.redacted_text == "it is [REDACTED_EMAIL] please"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["I'll be at home", "look at that dot", "we met at noon", "meet at the station dot"],
+)
+def test_spoken_email_false_positive_guard(text: str) -> None:
+    assert redact_pii(text).pii_found is False
+
+
+def test_phone_still_phone_not_card() -> None:
+    result = redact_pii("555-123-4567")
+    assert result.counts == {"PHONE": 1}
+    assert result.redacted_text == "[REDACTED_PHONE]"

@@ -184,3 +184,24 @@ def test_adjacent_spans_are_both_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     patterns = {"A": re.compile(r"ab"), "B": re.compile(r"cd")}
     monkeypatch.setattr(pii_patterns, "PII_PATTERNS", patterns)
     assert find_pii_spans("abcd") == [(0, 2, "A"), (2, 4, "B")]
+
+
+# S5b: real Whisper tiny merged spoken digits into one 21-digit run.
+@pytest.mark.parametrize(
+    "text",
+    ["4111111111111", "41111111111111111111", "411111111111111111111"],
+)
+def test_long_digit_run_is_a_card(text: str) -> None:
+    assert _spans("CREDIT_CARD", text) == [text]
+    assert _spans("PHONE", text) == []
+    assert _spans("SSN", text) == []
+
+
+def test_long_run_inside_a_sentence_keeps_surroundings() -> None:
+    text = "give me the new card number. It is 411111111111111111111 and it expires"
+    assert _spans("CREDIT_CARD", text) == ["411111111111111111111"]
+
+
+@pytest.mark.parametrize("text", ["12345", "123456789", "5551234567", "123456789012"])
+def test_short_runs_are_not_a_card(text: str) -> None:
+    assert _spans("CREDIT_CARD", text) == []

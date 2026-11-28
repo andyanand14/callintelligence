@@ -12,7 +12,9 @@ Design notes:
   "social security" (optionally followed by "number", "no.", "is", ":" or "#"), so order
   numbers and other bare 9-digit values are left alone. The match is the digits only.
 - CREDIT_CARD covers 16-digit cards (4x4) and 15-digit Amex (4-6-5), with one consistent
-  separator (none, "-" or space).
+  separator (none, "-" or space). It also matches any unbroken run of 13 or more digits:
+  real Whisper tiny merged a spoken card into one 21-digit run (ADR-014 addendum). The digit
+  lookarounds keep 10-digit phones and 9-digit SSNs out of it.
 - PHONE returns the whole number, including "(" ")" and a leading "+1".
 - EMAIL stops before a trailing audio extension, so `jane@co.com.wav` yields `jane@co.com`.
 """
@@ -48,7 +50,7 @@ PII_PATTERNS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "CREDIT_CARD": re.compile(
-        r"(?<!\d)(?:\d{4}([- ]?)\d{4}\1\d{4}\1\d{4}|3[47]\d{2}([- ]?)\d{6}\2\d{5})(?!\d)"
+        r"(?<!\d)(?:\d{4}([- ]?)\d{4}\1\d{4}\1\d{4}|3[47]\d{2}([- ]?)\d{6}\2\d{5}|\d{13,})(?!\d)"
     ),
     "EMAIL": re.compile(
         rf"[A-Z0-9._%+-]+@(?:[A-Z0-9-]+\.)+(?!(?:{_AUDIO_EXTENSIONS})\b)[A-Z]{{2,}}",
