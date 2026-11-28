@@ -1,0 +1,53 @@
+{
+  "SummaryLLMOutput": {
+    "call_purpose": "The customer asked about an unfamiliar charge on their latest bill.",
+    "key_discussion_points": [
+      "The agent verified the account holder before discussing the bill.",
+      "The charge was a support add-on activated after a plan upgrade.",
+      "The agent offered to remove the add-on and refund the charge.",
+      "The customer accepted the refund."
+    ],
+    "action_items": [
+      {
+        "description": "Refund the add-on charge to the original payment method",
+        "owner": "Agent",
+        "deadline": "Within three to five business days"
+      }
+    ],
+    "resolution_status": "resolved",
+    "sentiment_trajectory": "Mildly confused at the start, satisfied at the end.",
+    "entities": [
+      {
+        "name": "Premium support add-on",
+        "type": "product"
+      },
+      {
+        "name": "Northwind Support",
+        "type": "organization"
+      }
+    ]
+  },
+  "QALLMOutput": {
+    "professionalism": {
+      "score": 4,
+      "justification": "Clear greeting with the recording notice at 00:05 and a polite close at 01:20."
+    },
+    "empathy": {
+      "score": 4,
+      "justification": "Acknowledged that the fee is easy to miss at 00:55."
+    },
+    "problem_resolution": {
+      "score": 4,
+      "justification": "Removed the add-on and arranged the refund at 01:05."
+    },
+    "compliance": {
+      "score": 4,
+      "justification": "Identity was verified at 00:25 before the account was discussed."
+    },
+    "communication_clarity": {
+      "score": 3,
+      "justification": "Explanations were understandable, with one long sentence at 00:40."
+    },
+    "compliance_flags": []
+  }
+}

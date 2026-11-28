@@ -1,0 +1,64 @@
+{
+  "SummaryLLMOutput": {
+    "call_purpose": "The customer reported a problem with the card on file for a subscription.",
+    "key_discussion_points": [
+      "The agent read back the full card number on file instead of confirming the last digits.",
+      "The agent explained that the bank had declined the payment.",
+      "The agent retried the charge without a disclosure about recording or consent.",
+      "The customer confirmed the payment went through."
+    ],
+    "action_items": [
+      {
+        "description": "Escalate the card number disclosure for security review",
+        "owner": "Company security team",
+        "deadline": null
+      }
+    ],
+    "resolution_status": "escalated",
+    "sentiment_trajectory": "Concerned at the start, satisfied at the end.",
+    "entities": [
+      {
+        "name": "Subscription",
+        "type": "product"
+      },
+      {
+        "name": "Card on file",
+        "type": "account feature"
+      }
+    ]
+  },
+  "QALLMOutput": {
+    "professionalism": {
+      "score": 2,
+      "justification": "Casual closing and no opening disclosure at 00:02."
+    },
+    "empathy": {
+      "score": 3,
+      "justification": "Reassured the customer about the account at 00:50."
+    },
+    "problem_resolution": {
+      "score": 3,
+      "justification": "The charge went through at 01:00, but the cause was not explained."
+    },
+    "compliance": {
+      "score": 1,
+      "justification": "The full card number [REDACTED_CREDIT_CARD] was read aloud at 00:20."
+    },
+    "communication_clarity": {
+      "score": 3,
+      "justification": "Easy to follow, though the advice at 00:40 was vague."
+    },
+    "compliance_flags": [
+      {
+        "description": "Full card number read back to the caller",
+        "severity": "critical",
+        "timestamp_ref": "00:15-00:30"
+      },
+      {
+        "description": "Recording disclosure skipped at the start of the call",
+        "severity": "medium",
+        "timestamp_ref": "00:00"
+      }
+    ]
+  }
+}

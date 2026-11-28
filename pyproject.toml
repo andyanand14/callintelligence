@@ -44,6 +44,9 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["src*"]
 
+[tool.setuptools.package-data]
+"src.utils" = ["mock_fixtures/*.json"]  # mock LLM fixtures ship with the package (M4)
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --disable-socket --allow-unix-socket"

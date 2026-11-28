@@ -22,3 +22,11 @@ tests/unit/test_pii_patterns.py EMAIL @co.com.
 
 # Synthetic intake-agent test values (SPEC §8 domain co.com)
 tests/unit/test_intake.py EMAIL @co.com
+
+# Synthetic MM:SS-MM:SS call-timestamp ranges in mock fixtures (not clock times)
+src/utils/mock_fixtures/03_compliance_no_id_check.json WINDOW_TIME "timestamp_ref"
+src/utils/mock_fixtures/05_critical_violation.json WINDOW_TIME "timestamp_ref"
+
+# P3 weights table in the mock tests (graded technical constants the spec shares with the course text)
+tests/unit/test_llm_mock.py COURSE_TEXT "professionalism": 0.15
+tests/unit/test_llm_mock.py COURSE_TEXT "empathy": 0.20

@@ -1,0 +1,53 @@
+{
+  "SummaryLLMOutput": {
+    "call_purpose": "The customer wanted to replace the payment method after a failed payment.",
+    "key_discussion_points": [
+      "The agent confirmed the account email, which appears as [REDACTED_EMAIL].",
+      "The new card number was given as [REDACTED_CREDIT_CARD].",
+      "A government identifier was requested and given as [REDACTED_SSN].",
+      "The best contact number was recorded as [REDACTED_PHONE]."
+    ],
+    "action_items": [
+      {
+        "description": "Confirm the updated payment method is active",
+        "owner": "Agent",
+        "deadline": null
+      }
+    ],
+    "resolution_status": "resolved",
+    "sentiment_trajectory": "Neutral and cooperative throughout.",
+    "entities": [
+      {
+        "name": "Payment method",
+        "type": "account feature"
+      },
+      {
+        "name": "Northwind Support",
+        "type": "organization"
+      }
+    ]
+  },
+  "QALLMOutput": {
+    "professionalism": {
+      "score": 4,
+      "justification": "Polite and efficient throughout, with the recording notice at 00:05."
+    },
+    "empathy": {
+      "score": 3,
+      "justification": "Friendly but did not acknowledge the failed payment at 00:20."
+    },
+    "problem_resolution": {
+      "score": 4,
+      "justification": "The payment method was updated by 01:10."
+    },
+    "compliance": {
+      "score": 3,
+      "justification": "Sensitive details were collected over the call at 00:50, which needs review."
+    },
+    "communication_clarity": {
+      "score": 4,
+      "justification": "Short, clear requests at each step, for example 00:30."
+    },
+    "compliance_flags": []
+  }
+}

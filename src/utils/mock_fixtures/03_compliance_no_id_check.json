@@ -1,0 +1,59 @@
+{
+  "SummaryLLMOutput": {
+    "call_purpose": "The customer asked for a balance, recent payments and an email change.",
+    "key_discussion_points": [
+      "The agent asked only for a name before opening the account.",
+      "Balance and payment details were shared right away.",
+      "The mailing address on file was read out loud.",
+      "The account email was changed on the caller's word alone."
+    ],
+    "action_items": [
+      {
+        "description": "Review the account change made without verification",
+        "owner": "Company compliance team",
+        "deadline": null
+      }
+    ],
+    "resolution_status": "resolved",
+    "sentiment_trajectory": "Relaxed and positive; the customer was happy with the quick service.",
+    "entities": [
+      {
+        "name": "Account balance",
+        "type": "account feature"
+      },
+      {
+        "name": "Account email",
+        "type": "account feature"
+      }
+    ]
+  },
+  "QALLMOutput": {
+    "professionalism": {
+      "score": 3,
+      "justification": "Friendly tone, but no recording notice was given at 00:03."
+    },
+    "empathy": {
+      "score": 3,
+      "justification": "Attentive to requests, with no personal acknowledgement at 00:40."
+    },
+    "problem_resolution": {
+      "score": 4,
+      "justification": "Every request was handled in the call, for example 01:10."
+    },
+    "compliance": {
+      "score": 2,
+      "justification": "Account details were disclosed at 00:30 before any identity check."
+    },
+    "communication_clarity": {
+      "score": 4,
+      "justification": "Plain wording and short answers at 00:30."
+    },
+    "compliance_flags": [
+      {
+        "description": "Account details disclosed before identity verification",
+        "severity": "high",
+        "timestamp_ref": "00:25-00:55"
+      }
+    ]
+  }
+}

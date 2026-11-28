@@ -1,7 +1,7 @@
 """LLM provider factory and the one shared structured-output retry loop (SPEC §6, REQ-LLM-05/06).
 
-- ``get_llm`` builds a chat client for openai, gemini or groq. Every client gets
-  ``max_retries=0`` so ``invoke_structured`` is the only retry layer (P7).
+- ``get_llm`` builds a chat client for openai, gemini or groq, or the deterministic mock.
+  Every client gets ``max_retries=0`` so ``invoke_structured`` is the only retry layer (P7).
 - ``_is_retryable`` / ``_is_rate_limit`` classify provider errors.
 - ``invoke_structured`` retries with ``min(2**attempt, 10)`` s backoff on retryable errors only.
 
@@ -10,9 +10,12 @@ P11: errors raised to callers use fixed messages. Provider exception text can ec
 names only. Keys are never logged and error messages name the env var only.
 """
 
+import functools
+import json
 import logging
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 from langchain_core.exceptions import (
@@ -23,8 +26,10 @@ from langchain_core.exceptions import (
     OutputParserException,
 )
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage
-from pydantic import BaseModel, ValidationError
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import BaseModel, Field, ValidationError
 
 from src.utils.config import Config, load_config
 
@@ -70,6 +75,63 @@ class _EmptyStructuredOutput(Exception):
     """The model returned no parsed object."""
 
 
+_FIXTURE_DIR = Path(__file__).parent / "mock_fixtures"
+_DEFAULT_FIXTURE = "01_normal"
+_MOCK_USAGE = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+
+
+@functools.cache
+def _load_fixture_file(name: str) -> dict[str, Any]:
+    return json.loads((_FIXTURE_DIR / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def _fixture_for(key: str | None) -> dict[str, Any]:
+    """Fixture for an audio SHA-256, or the ``01`` fixture when the key is unknown or None."""
+    index = _load_fixture_file("index")
+    return _load_fixture_file(index.get(key or "", _DEFAULT_FIXTURE))
+
+
+class MockChatModel(BaseChatModel):
+    """Deterministic chat model for CI and Docker smoke runs (P7: never a real provider).
+
+    Structured output comes from hand-written fixtures, selected by ``fixture_key`` (the audio
+    SHA-256) and by the schema's class name, then validated through the schema it is handed.
+    """
+
+    fixture_key: str | None = None
+    last_messages: list[BaseMessage] = Field(default_factory=list)
+
+    @property
+    def _llm_type(self) -> str:
+        return "mock"
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        self.last_messages = list(messages)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="mock response"))])
+
+    def with_structured_output(  # type: ignore[override]
+        self, schema: type[BaseModel], *, include_raw: bool = False, **kwargs: Any
+    ) -> Runnable[Any, Any]:
+        def respond(messages: Any) -> Any:
+            self.last_messages = list(messages)
+            fixture = _fixture_for(self.fixture_key)
+            if schema.__name__ not in fixture:
+                raise KeyError(f"No mock fixture for schema {schema.__name__!r}")
+            parsed = schema.model_validate(fixture[schema.__name__])
+            if not include_raw:
+                return parsed
+            raw = AIMessage(content="", usage_metadata=dict(_MOCK_USAGE))  # type: ignore[arg-type]
+            return {"raw": raw, "parsed": parsed, "parsing_error": None}
+
+        return RunnableLambda(respond)
+
+
 def get_llm(
     provider: str | None = None,
     model: str | None = None,
@@ -82,7 +144,7 @@ def get_llm(
     cfg = config or load_config()
     name = provider or cfg.llm_provider
     if name == "mock":
-        raise NotImplementedError("The mock provider is added in M4 S2")
+        return MockChatModel(fixture_key=fixture_key)  # no key, no network
     if name not in _PROVIDERS:
         raise ValueError(f"Unknown LLM provider: {name!r}. Use openai, gemini, groq or mock")
     key_attr, key_var, model_attr = _PROVIDERS[name]

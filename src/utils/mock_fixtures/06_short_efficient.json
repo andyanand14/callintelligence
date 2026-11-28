@@ -1,0 +1,42 @@
+{
+  "SummaryLLMOutput": {
+    "call_purpose": "The customer could not log in and needed a password reset.",
+    "key_discussion_points": [
+      "The agent confirmed the caller's name and account email.",
+      "A reset link was sent that stays valid for one hour.",
+      "The customer confirmed the reset worked."
+    ],
+    "action_items": [],
+    "resolution_status": "resolved",
+    "sentiment_trajectory": "Frustrated at the start, relieved at the end.",
+    "entities": [
+      {
+        "name": "Password reset link",
+        "type": "product"
+      }
+    ]
+  },
+  "QALLMOutput": {
+    "professionalism": {
+      "score": 4,
+      "justification": "Recording notice at 00:04 and a friendly sign-off at 00:50."
+    },
+    "empathy": {
+      "score": 4,
+      "justification": "Used the customer's name and was welcoming at 00:30."
+    },
+    "problem_resolution": {
+      "score": 4,
+      "justification": "Reset link sent and confirmed working at 00:40."
+    },
+    "compliance": {
+      "score": 4,
+      "justification": "Identity confirmed at 00:15 before the reset."
+    },
+    "communication_clarity": {
+      "score": 4,
+      "justification": "Short, clear steps at 00:30."
+    },
+    "compliance_flags": []
+  }
+}

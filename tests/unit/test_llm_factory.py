@@ -55,9 +55,8 @@ def test_unknown_provider_value_error() -> None:
         get_llm("anthropic-ish", config=_cfg())
 
 
-def test_mock_provider_arrives_in_s2() -> None:
-    with pytest.raises(NotImplementedError):
-        get_llm("mock", config=_cfg())
+def test_mock_provider_returns_mock_model() -> None:
+    assert type(get_llm("mock", config=_cfg())).__name__ == "MockChatModel"
 
 
 @pytest.mark.parametrize("provider", sorted(PROVIDERS))
