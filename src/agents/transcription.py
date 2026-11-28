@@ -1,12 +1,14 @@
-"""Transcription agent, part 1 (REQ-STT-01…05, P5, P10, P11).
+"""Transcription agent (REQ-STT-01…07, P5, P10, P11).
 
 A module-level Whisper singleton (loaded once, under a lock), device detection, the graded
-`transcribe` kwargs, artifact cleaning and per-segment confidence. Diarization, the cache and
-the graph steps arrive in M3 S5/S6; until then every segment is labelled "Agent".
+`transcribe` kwargs, artifact cleaning, per-segment confidence, heuristic Agent/Customer
+labels, the SHA-256 transcription cache and the low-quality flag. The graph steps arrive in
+M3 S6. The cache is read here but written only with a redacted result (P11, ADR-002 §4).
 
 Logs carry counts, durations and model settings only, never transcript text or paths (P11).
 """
 
+import hashlib
 import logging
 import re
 import threading
@@ -16,8 +18,12 @@ from types import MappingProxyType
 from typing import Any
 
 from faster_whisper import WhisperModel
-from sqlalchemy import Engine
+from pydantic import ValidationError
+from sqlalchemy import Engine, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from src.database.connection import session_scope
+from src.database.models import TranscriptionCache
 from src.graph.state import IntakeResult, TranscriptionResult, TranscriptionSegment
 from src.utils.config import Config, load_config
 
@@ -131,16 +137,150 @@ def _segment_confidence(avg_logprob: float, no_speech_prob: float) -> float:
     return round(0.7 * _clamp(1 + avg_logprob) + 0.3 * _clamp(1 - no_speech_prob), 4)
 
 
+# --- diarization (REQ-STT-05) ---
+
+GAP_SWITCH_SECONDS = 1.2
+DEFAULT_LONG_SEGMENT_SECONDS = 4.0
+_SHORT_REPLY_MAX_WORDS = 3
+
+_AGENT_PATTERNS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"\bthank(?:s| you) for calling\b",
+        r"\bhow can i (?:help|assist)\b",
+        r"\bis there anything else\b",
+        r"\bmy name is\b.*\bhow may i\b",
+        r"\bhow may i (?:help|assist)\b",
+        r"\blet me (?:look|check|pull)\b",
+    )
+)
+_CUSTOMER_PATTERNS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"\bi'?m calling (?:about|because|to)\b",
+        r"\bi am calling (?:about|because|to)\b",
+        r"\bmy account\b",
+        r"\bi (?:was|got) charged\b",
+        r"\bi (?:have|got) a (?:problem|question|issue)\b",
+    )
+)
+
+
+def _other(speaker: str) -> str:
+    return "Customer" if speaker == "Agent" else "Agent"
+
+
+class SpeakerDiarizer:
+    """Heuristic Agent/Customer labels. Priority per segment: content pattern, gap, question,
+    short affirmation after a long segment, else the same speaker. The first is Agent unless
+    it matches a customer pattern."""
+
+    def __init__(self, long_segment_seconds: float = DEFAULT_LONG_SEGMENT_SECONDS) -> None:
+        self.long_segment_seconds = long_segment_seconds
+
+    @staticmethod
+    def _content_speaker(text: str) -> str | None:
+        if any(p.search(text) for p in _AGENT_PATTERNS):
+            return "Agent"
+        if any(p.search(text) for p in _CUSTOMER_PATTERNS):
+            return "Customer"
+        return None
+
+    def _next_speaker(
+        self, prev: TranscriptionSegment, prev_speaker: str, cur: TranscriptionSegment
+    ) -> str:
+        content = self._content_speaker(cur.text)
+        if content is not None:
+            return content
+        if round(cur.start - prev.end, 6) > GAP_SWITCH_SECONDS:
+            return _other(prev_speaker)
+        if prev.text.rstrip().endswith("?"):
+            return _other(prev_speaker)
+        if (
+            len(cur.text.split()) <= _SHORT_REPLY_MAX_WORDS
+            and prev.end - prev.start >= self.long_segment_seconds
+        ):
+            return _other(prev_speaker)
+        return prev_speaker
+
+    def assign(self, segments: list[TranscriptionSegment]) -> list[TranscriptionSegment]:
+        """New segments with `speaker` set; the input list is not modified."""
+        out: list[TranscriptionSegment] = []
+        for i, cur in enumerate(segments):
+            if i == 0:
+                speaker = self._content_speaker(cur.text) or "Agent"
+            else:
+                speaker = self._next_speaker(segments[i - 1], out[-1].speaker, cur)
+            out.append(cur.model_copy(update={"speaker": speaker}))
+        return out
+
+
+# --- cache (REQ-STT-07, ADR-002 §4) ---
+
+_HASH_CHUNK = 8192
+
+
+def _compute_audio_hash(path: str) -> str:
+    """SHA-256 of the file, read in 8 KB chunks (equals `intake`'s hash of the same bytes)."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(_HASH_CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _check_cache(engine: Engine, audio_hash: str, call_id: str) -> TranscriptionResult | None:
+    """The stored (redacted) result for this audio, re-labelled with `call_id`, or None."""
+    with session_scope(engine) as session:
+        stored = session.scalar(
+            select(TranscriptionCache.transcription_json).where(
+                TranscriptionCache.audio_hash == audio_hash
+            )
+        )
+    if stored is None:
+        return None
+    try:
+        result = TranscriptionResult.model_validate_json(stored)
+    except ValidationError:
+        logger.warning("transcription cache entry unreadable, ignoring: hash=%s", audio_hash[:12])
+        return None
+    logger.info("transcription cache hit: call_id=%s", call_id)
+    return result.model_copy(update={"call_id": call_id, "cached": True})
+
+
+def _save_cache(engine: Engine, result: TranscriptionResult) -> None:
+    """Insert-or-ignore on `audio_hash`. Callers must pass a REDACTED result only (P11)."""
+    payload = result.model_copy(update={"cached": False}).model_dump_json()
+    with session_scope(engine) as session:
+        session.execute(
+            sqlite_insert(TranscriptionCache)
+            .values(audio_hash=result.audio_hash, transcription_json=payload)
+            .on_conflict_do_nothing(index_elements=["audio_hash"])
+        )
+    logger.info("transcription cache saved: call_id=%s", result.call_id)
+
+
+def _is_low_quality(segments: list[TranscriptionSegment], halt_ratio: float) -> bool:
+    """True when the share of low-confidence segments is above `halt_ratio`."""
+    if not segments:
+        return False
+    return sum(s.low_confidence for s in segments) / len(segments) > halt_ratio
+
+
 def run_transcription(
     intake: IntakeResult, db_engine: Engine | None, *, config: Config | None = None
 ) -> TranscriptionResult:
-    """Transcribe the validated audio. No cache and no diarization yet (M3 S5).
+    """Transcribe the validated audio: cache lookup first, then Whisper, labels, quality flag.
 
-    `db_engine` keeps the SPEC §6 positional contract for the S5 cache; it is unused here.
+    A cache hit (needs `db_engine` and an `audio_hash`) never calls `transcribe`.
     """
     cfg = config or load_config()
     if not intake.audio_path:
         raise ValueError("intake has no audio_path to transcribe")
+    if db_engine is not None and intake.audio_hash:
+        cached = _check_cache(db_engine, intake.audio_hash, intake.call_id)
+        if cached is not None:
+            return cached
     model = _get_whisper_model(cfg)
     kwargs = {**TRANSCRIBE_KWARGS, "beam_size": cfg.whisper_beam_size}
     started = time.perf_counter()
@@ -155,17 +295,21 @@ def run_transcription(
             TranscriptionSegment(
                 start=raw.start,
                 end=raw.end,
-                speaker="Agent",  # placeholder until diarization (S5)
+                speaker="Agent",  # relabelled by SpeakerDiarizer below
                 text=text,
                 confidence=confidence,
                 low_confidence=confidence < cfg.confidence_threshold,
             )
         )
+    segments = SpeakerDiarizer(cfg.long_segment_seconds).assign(segments)
+    low_quality = _is_low_quality(segments, cfg.low_confidence_halt_ratio)
     avg = round(sum(s.confidence for s in segments) / len(segments), 4) if segments else 0.0
     logger.info(
-        "transcription done: segments=%d low_confidence=%d audio_seconds=%.1f seconds=%.1f",
+        "transcription done: segments=%d low_confidence=%d low_quality=%s "
+        "audio_seconds=%.1f seconds=%.1f",
         len(segments),
         sum(s.low_confidence for s in segments),
+        low_quality,
         info.duration,
         time.perf_counter() - started,
     )
@@ -177,6 +321,6 @@ def run_transcription(
         language=info.language,
         duration=info.duration,
         avg_confidence=avg,
-        low_quality=False,
+        low_quality=low_quality,
         cached=False,
     )

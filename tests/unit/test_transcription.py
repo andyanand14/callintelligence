@@ -346,3 +346,12 @@ def test_app_warms_up_before_launch() -> None:
     src = (Path(__file__).resolve().parents[2] / "app.py").read_text()
     assert "warm_up(config)" in src
     assert src.index("warm_up(config)") < src.index(".launch(")
+
+
+def test_run_labels_speakers_with_configured_long_segment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = fake_model([seg("Let me explain it", 0.0, 2.0), seg("Yes, right", 2.0, 3.0)])
+    monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
+    result = tr.run_transcription(intake(), None, config=cfg(LONG_SEGMENT_SECONDS="2"))
+    assert [s.speaker for s in result.segments] == ["Agent", "Customer"]
