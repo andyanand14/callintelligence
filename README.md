@@ -5,8 +5,8 @@ Built as a LangGraph pipeline with a Gradio UI.
 
 ## Status
 
-M0: foundation and a live hello world. The app starts with its four tabs and a build footer; the
-call-analysis pipeline arrives in later milestones.
+M3: the app transcribes a call into a speaker-labelled, PII-redacted transcript and blocks prompt
+injection. Summary, QA scoring and reports arrive in later milestones.
 
 ## What you can try
 
@@ -45,6 +45,43 @@ before.
 ```
 .venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M2
 ```
+
+### M3: transcript, redaction and injection block
+
+The Analyze tab now runs the call through Whisper and shows two things: a **Transcript** box
+(15 lines, with a copy button) and a status area under it.
+
+- Each transcript line looks like `[MM:SS] Agent: ...` or `[MM:SS] Customer: ...`. Segments the model
+  is unsure about carry `[LOW CONF]`.
+- Everything shown is redacted: card numbers, SSNs, emails and phone numbers (also when spoken as
+  digit words) become labels such as `[REDACTED_CARD]`. The raw values never reach the screen, the
+  logs, the audit log or the cache.
+- A call that contains a prompt-injection phrase ends as `failed` and lists the matched pattern
+  names (never the text).
+- The status area shows `Cached: yes|no`, a low-quality warning when many segments have low
+  confidence, this call's audit actions (for example `cache_hit`) and the per-stage timing.
+- Uploading the same file again is served from the cache (`Cached: yes`), and the audit line shows
+  `cache_hit`.
+- Whisper `tiny` is baked into the Docker image. The sample dropdown works in local Docker only
+  (the samples are not exported to the Space until M5).
+- The M3 live check does the M0, M1 and M2 checks, then uploads `01_normal.mp3` (Agent and
+  Customer lines), `02_pii_card.mp3` (a redaction label and no raw 13-16 digit run),
+  `04_injection.mp3` (`failed` with a pattern name) and `01_normal.mp3` again (cached). It prints the
+  time-to-ready and transcription seconds, warns above 60 s and fails above 120 s:
+
+```
+.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M3
+```
+
+- Mutation testing on the security package (manual, slow): `.venv/bin/mutmut run`, then
+  `.venv/bin/mutmut results`.
+
+### Database encryption (optional)
+
+If `DB_ENCRYPTION_KEY` is set, the app sends `PRAGMA key` on each SQLite connection. That only
+encrypts the file with an SQLCipher build of SQLite. The standard `sqlite3` in the Docker image is
+not SQLCipher, so there the key is **ignored with a warning** and the database stays unencrypted.
+The database holds redacted text only (P11).
 
 ## Requirements
 

@@ -702,3 +702,206 @@ def test_m2_uuid_must_parse() -> None:
     with pytest.raises(smoke.SmokeError) as exc:
         smoke.check_m2(FakeApi(m2=bad), ROOT / "data" / "samples")
     assert exc.value.code == 4
+
+
+# --- M3 live acceptance (S7) ---------------------------------------------------------------------
+
+M3_TRANSCRIPT = (
+    "[00:01] Agent: Thanks for calling.\n[00:04] Customer: Hi, I have a billing question."
+)
+M3_STATUS = (
+    "- **Cached:** {cached}\n- **Audit:** pipeline_started, {audit}\n"
+    "- **Timing:** transcription {s} s"
+)
+M3_FIRST = "\n".join(
+    [M3_TRANSCRIPT, M3_STATUS.format(cached="no", audit="transcription_completed", s="12.3")]
+)
+M3_CARD = "[00:02] Customer: my card is [REDACTED_CARD] ok\n- **Redacted:** CARD: 1"
+M3_INJECTION = (
+    "❌ **Error:** injection detected\n- **Injection patterns:** ignore_previous, role_override"
+)
+M3_AGAIN = "\n".join([M3_TRANSCRIPT, M3_STATUS.format(cached="yes", audit="cache_hit", s="0.1")])
+RAW_CARD = "4111 1111 1111 1111"
+
+
+class FakeM3Api(FakeApi):
+    """Canned M3 outputs by sample name; a repeated 01_normal gets the cached output.
+
+    Like the real endpoint, predict returns a (transcript, status) tuple for M3 runs.
+    """
+
+    def __init__(self, **overrides: str) -> None:
+        super().__init__()
+        self.m3 = {
+            "first": M3_FIRST,
+            "card": M3_CARD,
+            "injection": M3_INJECTION,
+            "again": M3_AGAIN,
+            **overrides,
+        }
+        self.seen_normal = 0
+
+    def predict(self, file, *args, api_name: str):
+        name = Path(file["path"] if isinstance(file, dict) else str(file)).name
+        if name == "bad.ogg" or args:
+            return super().predict(file, *args, api_name=api_name)
+        self.calls.append(name)
+        if name == "02_pii_card.mp3":
+            return self.m3["card"]
+        if name == "04_injection.mp3":
+            return self.m3["injection"]
+        self.seen_normal += 1
+        # the first 01 run is M1's (properties); the M3 check's first run is the second
+        if self.seen_normal == 1:
+            return GOOD_MP3
+        return tuple(self.m3["first" if self.seen_normal == 2 else "again"].split("\n", 1))
+
+
+def _m3(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) -> int:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M3"]
+    return smoke.main(argv, client=client)
+
+
+def test_m3_passes_and_runs_m0_to_m2_first(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    api = FakeM3Api()
+    assert _m3(monkeypatch, api) == 0
+    assert "PASS M3" in capsys.readouterr().out
+    assert api.calls == [
+        "01_normal.mp3",  # M1
+        "bad.ogg",
+        "01_normal.mp3",  # M2 (caller id)
+        "01_normal.mp3",  # M3 first
+        "02_pii_card.mp3",
+        "04_injection.mp3",
+        "01_normal.mp3",  # M3 re-upload
+    ]
+
+
+def test_m3_runs_m0_first_and_skips_api_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeM3Api()
+    assert _m3(monkeypatch, api, body="<html>no footer</html>") == 4
+    assert api.calls == []
+
+
+def test_m3_runs_m2_before_m3(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeM3Api()
+    api.m2 = GOOD_M2.replace("[REDACTED_SSN]", "[REDACTED]")
+    assert _m3(monkeypatch, api) == 4
+    assert api.calls == ["01_normal.mp3", "bad.ogg", "01_normal.mp3"]
+
+
+def test_m3_registered() -> None:
+    assert "M3" in smoke.MILESTONES
+    assert smoke.CHECKS["M3"] is smoke.check_m3_live
+
+
+def test_analyze_joins_tuple_output() -> None:
+    api = MagicMock()
+    api.predict.return_value = ("transcript text", "status text")
+    out = smoke.analyze(api, ROOT / "data" / "samples" / "01_normal.mp3")
+    assert out == "transcript text\nstatus text"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "problem"),
+    [
+        ({"first": M3_FIRST.replace("Agent:", "Speaker 1:")}, "Agent"),
+        ({"first": M3_FIRST.replace("Customer:", "Caller:")}, "Customer"),
+        ({"first": M3_FIRST.replace("[00:01]", "00:01")}, "Agent"),
+        ({"first": M3_FIRST.replace("Timing:** transcription 12.3 s", "Timing:** none")}, "Timing"),
+        ({"card": M3_CARD.replace("[REDACTED_CARD]", "card")}, "[REDACTED_"),
+        ({"injection": M3_INJECTION.replace("ignore_previous, role_override", "none")}, "pattern"),
+        (
+            {"injection": "- **Status:** transcribed\n- **Injection patterns:** ignore_previous"},
+            "failed",
+        ),
+        ({"again": M3_AGAIN.replace("Cached:** yes", "Cached:** no")}, "Cached"),
+        ({"again": M3_AGAIN.replace("cache_hit", "pipeline_started")}, "cache_hit"),
+        ({"first": M3_FIRST.replace("12.3", "121.0")}, "above 2x"),
+    ],
+)
+def test_m3_bad_output_exit_4(
+    monkeypatch: pytest.MonkeyPatch, capsys, overrides: dict, problem: str
+) -> None:
+    assert _m3(monkeypatch, FakeM3Api(**overrides)) == 4
+    out = capsys.readouterr().out
+    assert "FAIL M3 (exit 4)" in out
+    assert problem in out
+
+
+@pytest.mark.parametrize(
+    "leak", [RAW_CARD, "4111111111111111", "4111-1111-1111-1111", "4111 1111 1111 111"]
+)
+def test_m3_raw_digit_run_exit_4_and_never_echoed(
+    monkeypatch: pytest.MonkeyPatch, capsys, leak: str
+) -> None:
+    card = M3_CARD + f"\n[00:05] Customer: it is {leak}"
+    assert _m3(monkeypatch, FakeM3Api(card=card)) == 4
+    out = capsys.readouterr().out
+    assert "FAIL M3 (exit 4)" in out
+    assert "digit run" in out
+    assert leak not in out
+    assert "Customer" not in out  # no response excerpt at all
+
+
+def test_m3_short_digit_runs_and_uuid_are_not_a_leak(monkeypatch: pytest.MonkeyPatch) -> None:
+    card = M3_CARD + f"\n- **Call ID:** {CALL_ID}\n[00:05] Customer: order 1234 5678 ok 12 s"
+    assert _m3(monkeypatch, FakeM3Api(card=card)) == 0
+
+
+def test_m3_uuid_made_only_of_digits_is_not_a_leak() -> None:
+    card = M3_CARD + "\n- **Call ID:** 20241231-1234-5678-9012-123456789012"
+    api = FakeM3Api(card=card)
+    smoke.check_m3(_AfterM2(api), ROOT / "data" / "samples")
+
+
+class _AfterM2:
+    """Skips M1/M2 so `check_m3` sees the M3 sequence only."""
+
+    def __init__(self, api: FakeM3Api) -> None:
+        api.seen_normal = 1
+        self.api = api
+
+    def predict(self, *args, **kwargs):
+        return self.api.predict(*args, **kwargs)
+
+
+def test_m3_timing_warns_above_target_without_failing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    api = FakeM3Api(first=M3_FIRST.replace("12.3", "75.0"))
+    assert _m3(monkeypatch, api) == 0
+    text = caplog.text
+    assert "transcription 75.0 s is above 60" in text
+    assert "time-to-ready" in text
+
+
+def test_m3_timing_exactly_at_limit_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _m3(monkeypatch, FakeM3Api(first=M3_FIRST.replace("12.3", "120.0"))) == 0
+
+
+def test_m3_cache_hit_over_one_second_warns(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    assert _m3(monkeypatch, FakeM3Api(again=M3_AGAIN.replace("0.1", "2.5"))) == 0
+    assert "cache-hit transcription 2.5 s" in caplog.text
+
+
+def test_m3_already_cached_first_run_skips_the_uncached_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cached = M3_FIRST.replace("Cached:** no", "Cached:** yes").replace("12.3", "300.0")
+    assert _m3(monkeypatch, FakeM3Api(first=cached)) == 0
+
+
+def test_m3_missing_sample_exit_4(tmp_path: Path) -> None:
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.check_m3(FakeM3Api(), tmp_path)
+    assert exc.value.code == 4

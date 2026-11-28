@@ -53,6 +53,15 @@ filterwarnings = [
     "ignore:Setting 'api_name=False' in event listeners will be removed in Gradio 6.0:DeprecationWarning",
 ]
 
+[tool.mutmut]
+# Mutation testing (SPEC §16.1): `mutmut run` then `mutmut results`. Not part of make test.
+# Known limits (mutmut 3.7): it rejects module names starting with "src." and reads pytest's
+# removed Item._nodeid, so a run needs a scratch copy with the package renamed (see M3-selfcheck).
+source_paths = ["src/security/"]
+pytest_add_cli_args_test_selection = ["tests/security", "tests/unit/test_connection.py"]
+also_copy = ["src/", "data/samples/", "scripts/"]
+pytest_add_cli_args = ["-p", "no:randomly", "--no-cov"]
+
 [tool.ruff]
 target-version = "py311"
 line-length = 100

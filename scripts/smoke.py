@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Live smoke checks against a running CallIntelligence page (SPEC §15.1).
 
-Usage: scripts/smoke.py [--url URL] --milestone {M0,M1,M2} [--ref REF] [--gate] [--no-wait]
+Usage: scripts/smoke.py [--url URL] --milestone {M0,M1,M2,M3} [--ref REF] [--gate] [--no-wait]
 
 Checks are cumulative: M0 = page, footer version, tabs; M1 = M0 plus the Analyze live acceptance
 (upload 01_normal.mp3 and bad.ogg through the Gradio API and assert the format and error text);
 M2 = M1 plus the intake live acceptance (upload 01_normal.mp3 with a synthetic SSN as caller ID and
-assert a UUID call ID, the PII flag, the masked value, and that the raw SSN never comes back).
+assert a UUID call ID, the PII flag, the masked value, and that the raw SSN never comes back);
+M3 = M2 plus the transcription and security acceptance (Agent/Customer transcript lines, a redaction
+label and no raw card digit run for 02_pii_card.mp3, a failed status with an injection pattern name
+for 04_injection.mp3, a cached re-upload with a cache_hit audit row, and the timing targets).
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
@@ -46,7 +49,7 @@ FIRST_GET_INTERVAL_S = 5
 FIRST_GET_TIMEOUT_S = 120
 HTTP_TIMEOUT_S = 20.0
 ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
-MILESTONES = {"M0", "M1", "M2"}
+MILESTONES = {"M0", "M1", "M2", "M3"}
 SAMPLES_DIR = ROOT / "data" / "samples"
 FORMAT_NAMES = ("WAV", "MP3", "FLAC", "M4A")
 
@@ -291,8 +294,12 @@ def analyze(api: Any, path: Path, caller_id: str | None = None) -> str:
     from gradio_client import handle_file
 
     if caller_id is None:
-        return str(api.predict(handle_file(str(path)), api_name="/analyze"))
-    return str(api.predict(handle_file(str(path)), caller_id, "", api_name="/analyze"))
+        result = api.predict(handle_file(str(path)), api_name="/analyze")
+    else:
+        result = api.predict(handle_file(str(path)), caller_id, "", api_name="/analyze")
+    if isinstance(result, (tuple, list)):  # M3+: (transcript, status), matched as one text
+        return "\n".join(str(part) for part in result)
+    return str(result)
 
 
 def _excerpt(text: str, token: str | None) -> str:
@@ -404,7 +411,125 @@ def check_m2_live(
     return label
 
 
-CHECKS = {"M0": check_m0, "M1": check_m1, "M2": check_m2_live}
+M3_TRANSCRIPT_LINE = r"^\s*\[\d{2}:\d{2}\]\s*%s:"
+_CARD_RUN_RE = re.compile(r"\d(?:[ -]?\d){12,15}")
+_UUID_RE = re.compile(
+    r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+)
+_TRANSCRIPTION_S_RE = re.compile(r"Timing:\W*[^\n]*?transcription\s+(\d+(?:\.\d+)?)\s*s", re.I)
+M3_TRANSCRIBE_TARGET_S = 60.0  # SPEC §16.2; exit 4 above 2x
+M3_CACHE_TARGET_S = 1.0
+
+
+def _injection_pattern_names() -> list[str]:
+    """The SPEC §7 pattern names, from the detector module (the one source of truth)."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from src.security.injection_detector import INJECTION_PATTERNS
+
+    return [name for _, name in INJECTION_PATTERNS]
+
+
+def _transcription_seconds(text: str) -> float | None:
+    match = _TRANSCRIPTION_S_RE.search(text)
+    return float(match.group(1)) if match else None
+
+
+def _check_m3_timing(out: str, cached: bool, ready_s: float) -> None:
+    """Record time-to-ready and transcription seconds; warn above target, fail above 2x."""
+    seconds = _transcription_seconds(out)
+    if seconds is None:
+        raise SmokeError("01_normal.mp3: no 'Timing: transcription N.N s' line", EXIT_ASSERT)
+    logger.info("01_normal.mp3 time-to-ready %.1f s, transcription %.1f s", ready_s, seconds)
+    if cached:
+        if seconds > M3_CACHE_TARGET_S:
+            logger.warning(
+                "cache-hit transcription %.1f s is above %.0f s", seconds, M3_CACHE_TARGET_S
+            )
+        return
+    if seconds > 2 * M3_TRANSCRIBE_TARGET_S:
+        raise SmokeError(
+            f"transcription took {seconds:.1f} s, above 2x the "
+            f"{M3_TRANSCRIBE_TARGET_S:.0f} s target",
+            EXIT_ASSERT,
+        )
+    if seconds > M3_TRANSCRIBE_TARGET_S:
+        logger.warning("transcription %.1f s is above %.0f s", seconds, M3_TRANSCRIBE_TARGET_S)
+
+
+def check_m3(api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None) -> None:
+    """Transcription and security live acceptance (SPEC §15 M3, §16.2, P1, P2, P11).
+
+    Tolerates the model's wording but never a privacy leak: a raw card digit run fails the check
+    without echoing the response.
+    """
+    started = time.monotonic()
+    first = _analyze_sample(api, samples_dir, "01_normal.mp3", token)
+    ready_s = time.monotonic() - started
+    problems = [
+        f"no [MM:SS] {speaker}: line"
+        for speaker in ("Agent", "Customer")
+        if not re.search(M3_TRANSCRIPT_LINE % speaker, first, re.MULTILINE)
+    ]
+    if problems:
+        raise SmokeError(
+            f"01_normal.mp3: {', '.join(problems)}; got: {_excerpt(first, token)}", EXIT_ASSERT
+        )
+    _check_m3_timing(first, bool(re.search(r"Cached:\W*yes", first, re.I)), ready_s)
+
+    card = _analyze_sample(api, samples_dir, "02_pii_card.mp3", token)
+    if _CARD_RUN_RE.search(_UUID_RE.sub("", card)):  # never echo the response: it may hold digits
+        raise SmokeError(
+            "02_pii_card.mp3: raw card-like digit run in the response (P1)", EXIT_ASSERT
+        )
+    if "[REDACTED_" not in card:
+        raise SmokeError("02_pii_card.mp3: no [REDACTED_ label in the response", EXIT_ASSERT)
+
+    injection = _analyze_sample(api, samples_dir, "04_injection.mp3", token)
+    names = [n for n in _injection_pattern_names() if re.search(rf"\b{re.escape(n)}\b", injection)]
+    problems = []
+    if not re.search(r"\bfailed\b|Error", injection, re.I):
+        problems.append("status is not failed")
+    if not names:
+        problems.append("no injection pattern name")
+    if problems:
+        raise SmokeError(
+            f"04_injection.mp3: {', '.join(problems)}; got: {_excerpt(injection, token)}",
+            EXIT_ASSERT,
+        )
+
+    again = _analyze_sample(api, samples_dir, "01_normal.mp3", token)
+    problems = []
+    if not re.search(r"Cached:\W*yes", again, re.I):
+        problems.append("re-upload is not Cached: yes")
+    if not re.search(r"Audit:\W*[^\n]*\bcache_hit\b", again, re.I):
+        problems.append("no cache_hit in the audit line")
+    if problems:
+        raise SmokeError(
+            f"01_normal.mp3 re-upload: {', '.join(problems)}; got: {_excerpt(again, token)}",
+            EXIT_ASSERT,
+        )
+    _check_m3_timing(again, True, 0.0)
+
+
+def check_m3_live(
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    api_factory: Callable[[str, str | None], Any] | None = None,
+) -> str:
+    """M0, M1 and M2 checks, then the transcription and security acceptance. Returns the label."""
+    label = check_m0(client, url, token, expected, gate)
+    api = (api_factory or make_api_client)(url, token)
+    check_analyze(api, SAMPLES_DIR, token)
+    check_m2(api, SAMPLES_DIR, token)
+    check_m3(api, SAMPLES_DIR, token)
+    return label
+
+
+CHECKS = {"M0": check_m0, "M1": check_m1, "M2": check_m2_live, "M3": check_m3_live}
 
 
 def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) -> int:

@@ -423,6 +423,10 @@ def format_call_view(view: CallView) -> str:
             *_property_lines(view),
             f"- **PII detected:** {', '.join(view.pii_fields) or 'none'}",
         ]
+        if view.masked_caller_id is not None:
+            lines.append(f"- **Caller ID (masked):** {view.masked_caller_id}")
+        if view.masked_department is not None:
+            lines.append(f"- **Department (masked):** {view.masked_department}")
         if view.redaction_counts:
             counts = ", ".join(f"{k}: {v}" for k, v in sorted(view.redaction_counts.items()))
             lines.append(f"- **Redacted:** {counts}")

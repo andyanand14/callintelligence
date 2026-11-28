@@ -1,6 +1,7 @@
 """build_demo wiring: four tabs, Build Progress only when enabled, one footer (SPEC §12)."""
 
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -9,6 +10,7 @@ from src.utils import config as config_module
 from src.utils.build_info import BuildInfo
 from src.utils.config import Config, load_config
 
+SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
 INFO = BuildInfo(version="v9.9.9", sha="abc1234")
 
 
@@ -89,8 +91,24 @@ def test_analyze_tab_components() -> None:
     buttons = [b for b in demo.blocks.values() if type(b).__name__ == "Button"]
     assert [(b.value, b.variant) for b in buttons] == [("Analyze Call", "primary")]
     boxes = [b for b in demo.blocks.values() if type(b).__name__ == "Textbox"]
-    assert [b.label for b in boxes] == ["Caller ID (optional)", "Department (optional)"]
-    assert _analyze_dep(demo)["inputs"] == [audios[0]._id, *(b._id for b in boxes)]
+    assert [b.label for b in boxes] == [
+        "Caller ID (optional)",
+        "Department (optional)",
+        "Transcript (PII redacted)",
+    ]
+    transcript = boxes[2]
+    assert transcript.lines == 15
+    assert transcript.show_copy_button is True
+    assert _analyze_dep(demo)["inputs"] == [audios[0]._id, boxes[0]._id, boxes[1]._id]
+    outputs = _analyze_dep(demo)["outputs"]
+    assert outputs[0] == transcript._id
+    assert len(outputs) == 2
+    assert type(demo.blocks[outputs[1]]).__name__ == "Markdown"
+
+
+def test_analyze_endpoint_is_single_and_named() -> None:
+    demo = _analyze_demo()
+    assert [d["api_name"] for d in demo.config["dependencies"] if d.get("api_name")] == ["analyze"]
 
 
 def test_sample_dropdown_visible_with_samples() -> None:
@@ -110,14 +128,16 @@ def test_sample_dropdown_hidden_without_samples(
     assert dds[0].visible is False
 
 
+def _fn(demo):
+    return demo.fns[_analyze_dep(demo)["id"]].fn
+
+
 def test_analyze_fn_reports_four_formats_for_bad_ogg() -> None:
-    demo = _analyze_demo()
-    dep = _analyze_dep(demo)
-    fn = demo.fns[dep["id"]].fn
-    text = fn(str(Path(__file__).resolve().parents[2] / "data" / "samples" / "bad.ogg"), None, None)
+    transcript, status = _fn(_analyze_demo())(str(SAMPLES / "bad.ogg"), None, None)
+    assert transcript == ""
     for name in ("WAV", "MP3", "FLAC", "M4A"):
-        assert name in text
-    assert "Traceback" not in text
+        assert name in status
+    assert "Traceback" not in status
 
 
 def test_analyze_fn_honours_config_limit(tmp_path: Path) -> None:
@@ -126,14 +146,39 @@ def test_analyze_fn_honours_config_limit(tmp_path: Path) -> None:
     wav = tmp_path / "big.wav"
     wav.write_bytes(make_wav_bytes(seconds=40.0))  # ~1.2 MB
     demo = _analyze_demo(MAX_FILE_SIZE_MB="1")
-    assert "exceeds maximum of 1 MB" in demo.fns[_analyze_dep(demo)["id"]].fn(str(wav), "", "")
+    assert "exceeds maximum of 1 MB" in _fn(demo)(str(wav), "", "")[1]
 
 
-def test_analyze_fn_shows_intake_result_and_masks_pii() -> None:
+def test_analyze_fn_returns_transcript_and_status_from_analyze_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.services import pipeline
+
+    view = pipeline.CallView(
+        call_id="0b6f3c9e-5a4d-4e0f-9a7b-2f1d8c3e4a56",
+        status="transcribed (analysis arrives in M4)",
+        transcript_text="[00:01] Agent: hello [REDACTED_SSN]\n[00:03] Customer: [LOW CONF] hi",
+        redaction_counts={"SSN": 1},
+        cached=True,
+        audit_actions=["pipeline_started", "cache_hit"],
+        stage_seconds={"transcription": 0.2},
+    )
+    fake = create_autospec(pipeline.analyze_call, return_value=view)
+    monkeypatch.setattr(pipeline, "analyze_call", fake)
     demo = _analyze_demo()
-    fn = demo.fns[_analyze_dep(demo)["id"]].fn
-    mp3 = Path(__file__).resolve().parents[2] / "data" / "samples" / "01_normal.mp3"
-    text = fn(str(mp3), "123-45-6789", "")
-    assert "**Call ID:**" in text
-    assert "[REDACTED_SSN]" in text
-    assert "123-45-6789" not in text
+    transcript, status = _fn(demo)("a.mp3", "123-45-6789", "Billing")
+    assert transcript == view.transcript_text
+    assert "[LOW CONF]" in transcript
+    assert "Cached:** yes" in status
+    assert "cache_hit" in status
+    assert fake.call_args.args == ("a.mp3", "123-45-6789", "Billing")
+    assert fake.call_args.kwargs["config"] is not None
+
+
+def test_analyze_fn_optional_arguments_default_to_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.services import pipeline
+
+    fake = create_autospec(pipeline.analyze_call, return_value=pipeline.CallView(error="x"))
+    monkeypatch.setattr(pipeline, "analyze_call", fake)
+    _fn(_analyze_demo())("a.mp3")  # the one-argument M1 call shape
+    assert fake.call_args.args == ("a.mp3", None, None)

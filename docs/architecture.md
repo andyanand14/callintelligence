@@ -55,3 +55,30 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
   `finally`, even on error (REQ-SEC-04). `format_intake_view` renders it as Markdown.
 - `scripts/smoke.py --milestone M2` checks this live: UUID `call_id`, `caller_id` flagged, the
   `[REDACTED_SSN]` mask present and the raw SSN absent.
+
+## Transcription and security stages (M3)
+
+`services/pipeline.analyze_call` runs the M3 flow and never raises: intake, then three steps from
+`agents/transcription.py` in order, with `agents/report.error_step` run inline once after the first
+failure (the LangGraph graph takes over this wiring at M5). The Analyze tab calls it and renders
+`format_call_view`; the transcript box and the status Markdown are two outputs of one `/analyze`
+endpoint (`api_name="analyze"`).
+
+1. `transcribe_step`: looks the SHA-256 of the audio up in `transcription_cache` first. A hit skips
+   Whisper, is marked `cached=True` and writes a `cache_hit` audit row. A miss runs the module-level
+   faster-whisper singleton (P5), cleans the text, labels speakers (Agent and Customer) and flags
+   low-confidence segments and low-quality calls. No speech is an error.
+2. `injection_check_step`: `security/injection_detector.detect_injection` (22+ named patterns, P2)
+   runs on the transcript before anything else. A match records pattern names only and routes to
+   `error_step`, so the call ends `failed`.
+3. `pii_redact_step`: `security/pii_redactor.redact_transcript` redacts `full_text` and every
+   segment (P1), collects all matches first and replaces right to left. Spoken digit runs are
+   detected and mapped back to the original words.
+
+**Cache read/write split.** Reading the cache happens in `transcribe_step` (raw text never leaves
+the step); writing happens only in `pii_redact_step`, and only when the result did not come from the
+cache. So the cache holds redacted text only (P11, ADR-002): a cache hit still goes through the
+injection check and the redactor, and PII never reaches disk in raw form.
+
+`security/audit.AuditLogger` is append-only (P8) and redacts details; the status line shows this
+call's audit actions. `scripts/smoke.py --milestone M3` checks the path live (see the README).

@@ -874,3 +874,17 @@ def test_call_engine_failure_gives_generic_view_and_still_cleans_up(
     assert view.status == "failed"
     assert view.error == GENERIC_ERROR
     assert temp_paths == []
+
+
+def test_format_call_view_keeps_m2_masked_metadata_lines() -> None:
+    """M3 view is cumulative: the M2 masked caller ID / department lines stay (smoke check_m2)."""
+    view = CallView(
+        call_id="c",
+        status=TRANSCRIBED_STATUS,
+        pii_fields=["caller_id"],
+        masked_caller_id="[REDACTED_SSN]",
+        masked_department="billing",
+    )
+    text = format_call_view(view)
+    assert "- **Caller ID (masked):** [REDACTED_SSN]" in text
+    assert "- **Department (masked):** billing" in text
