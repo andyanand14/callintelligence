@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.30 · 2026-11-27 |
+| **Version** | 1.31 · 2026-11-28 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -398,7 +398,7 @@ The summarization prompt (`prompts/summarization.md`) has the same grounding rul
 |---|---|---|
 | `call_records` | id PK, call_id, session_id (nullable; salted hash of the Gradio `session_hash`, Space only), status, audio_filename (masked if it contains PII), transcript_text (redacted), summary_json, qa_scores_json, report_json, processed_at, trace_id | `call_id` unique |
 | `audit_log` | id PK, call_id, session_id (nullable, as above), action, user, timestamp, details (JSON, no PII) | `call_id`, `timestamp` |
-| `transcription_cache` | id PK, audio_hash, transcription_json (**redacted text only**; written by `pii_redact_step`), created_at | `audio_hash` unique |
+| `transcription_cache` | id PK, audio_hash, transcription_json (**redacted text only**; written by `pii_redact_step`; carries a `cache_version` — redactor version + model size + beam — and a row with another version is a miss and is deleted, ADR-017), created_at | `audio_hash` unique |
 
 **Audit actions:**
 - `pipeline_started`, `llm_call_made`, `intake_failed`, `transcription_completed`, `cache_hit`, `low_quality_transcript`, `summary_completed`, `qa_completed`;
@@ -433,6 +433,7 @@ The summarization prompt (`prompts/summarization.md`) has the same grounding rul
 | `DB_PATH` | `data/calls.db` | SQLite file (`/tmp/calls.db` on the Space) |
 | `DB_ENCRYPTION_KEY` | — | Optional (SQLCipher only) |
 | `TEMP_FILE_MAX` | `50` | Rolling temp cleanup cap |
+| `GRADIO_CACHE_CLEAN_SECONDS` | `3600` | Gradio's own upload cache: cleanup frequency and maximum file age, in seconds (`gr.Blocks(delete_cache=…)`; P10/P11) |
 | `DAILY_CALL_CAP` | `100` | Real-LLM analyses per day on the Space; at the cap the UI says "Demo quota reached, try tomorrow". Sized under the provider's RPD in ADR-001. Counts `llm_call_made` rows (one per analysis, i.e. 2 LLM calls) with `session_id IS NOT NULL` (never mock or seeded runs); best effort, since a Space restart resets storage, and the provider's RPD stays the hard limit and resets at 00:00 UTC |
 | `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` | `false` / — / `callintelligence` | LangSmith tracing; off by default (P11) |
 | `SHOW_PROGRESS_TAB` | `true` (until M7), then `false` | Build Progress tab |
@@ -716,6 +717,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.28 | 2026-11-26 | ADR-009: the Space export drops `data/samples` (HF rejects binaries without Xet); revisit at M5 | Learner, 2026-11-26 |
 | 1.29 | 2026-11-27 | §6 `utils/audio.py`: documents the built gate order (WAV duration before size; oversize unknown type → size error per [MF]), the stat pre-check and bounded read; MP3 sync kept literally as in [MF] with the ADTS limit documented (ADR-011, M1 gate) | learner (via delegated proxy, standing instruction 2026-11-26) |
 | 1.30 | 2026-11-27 | §5 `CallReport.transcription` is optional (`\| None`): a call that fails intake has no transcript (ADR-012, M2 S1) | Learner, 2026-11-27 ("A") |
+| 1.31 | 2026-11-28 | §11 adds `GRADIO_CACHE_CLEAN_SECONDS` (Gradio upload cache cleanup, M3 gate finding); §10 cache rows carry a `cache_version` inside the stored JSON (redactor version + model size + beam), a stale row is a miss and is deleted (ADR-017). Approved by the learner 2026-11-28 ("approve m3") | ADR-017 |
 
 ---
 

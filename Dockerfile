@@ -42,7 +42,7 @@ ENV GRADIO_SERVER_NAME=0.0.0.0 \
 
 EXPOSE 7860
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:7860/', timeout=4).status==200 else 1)"
+HEALTHCHECK --interval=30s --timeout=12s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:7860/', timeout=10).status==200 else 1)"
 
 CMD ["python", "app.py"]

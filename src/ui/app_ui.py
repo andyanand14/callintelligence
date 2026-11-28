@@ -29,7 +29,10 @@ def build_demo(info: BuildInfo | None = None, config: Config | None = None) -> g
     info = info or get_build_info(
         env={"APP_VERSION": config.app_version or "", "GIT_SHA": config.git_sha or ""}
     )
-    with gr.Blocks(title="CallIntelligence") as demo:
+    # Gradio copies every upload into its cache; this deletes files older than the age, checked
+    # at the same interval (P10, P11). One env setting drives both numbers.
+    clean = config.gradio_cache_clean_seconds
+    with gr.Blocks(title="CallIntelligence", delete_cache=(clean, clean)) as demo:
         with gr.Tabs():
             build_analyze_tab(config)
             build_history_tab()

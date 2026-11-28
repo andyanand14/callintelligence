@@ -83,3 +83,12 @@ def test_every_lock_pin_has_a_hash() -> None:
     assert pins
     for ln in pins:
         assert "--hash=sha256:" in ln, ln.split()[0]
+
+
+def test_mutation_target_runs_in_a_scratch_copy_with_renamed_package() -> None:
+    assert "mutation" in _targets()
+    recipe = _recipe("mutation")
+    assert "mktemp -d" in recipe
+    assert "callint" in recipe
+    assert "_nodeid" in recipe
+    assert "mutmut run" in recipe

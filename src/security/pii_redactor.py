@@ -22,9 +22,13 @@ from dataclasses import dataclass, field
 from src.graph.state import TranscriptionResult
 from src.utils.pii_patterns import find_pii_spans, replace_pii_spans
 
-__all__ = ["RedactionResult", "redact_pii", "redact_transcript"]
+__all__ = ["REDACTOR_VERSION", "RedactionResult", "redact_pii", "redact_transcript"]
 
 logger = logging.getLogger(__name__)
+
+# Part of the transcription cache version (ADR-017). Bump it whenever the patterns or the
+# redaction logic change, so cached results made by the old redactor are re-made.
+REDACTOR_VERSION = "2"
 
 Span = tuple[int, int, str]
 

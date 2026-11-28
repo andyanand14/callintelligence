@@ -2,8 +2,10 @@ PY := $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo 
 UNIT_SUITES := $(wildcard tests/unit tests/security)
 ALL_SUITES := $(wildcard tests/unit tests/security tests/integration)
 
+PYABS := $(if $(filter /% python,$(PY)),$(PY),$(CURDIR)/$(PY))
+
 .DEFAULT_GOAL := help
-.PHONY: help install test test-integration test-all lint format run clean smoke eval check-models docker-build docker-run deploy-space public-check lock
+.PHONY: help install test test-integration test-all lint format run clean smoke eval check-models docker-build docker-run deploy-space public-check lock mutation
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -66,3 +68,18 @@ lock: ## Regenerate requirements.lock with hashes (needs network; no upgrades)
 
 public-check: ## Scan for secrets, personal details, course text
 	$(PY) scripts/public_check.py
+
+# mutmut 3.7 rejects a package named `src` and reads pytest's removed Item._nodeid, so the run
+# happens in a temp copy: `src` becomes `callint`, the config is repointed, a _nodeid shim is added.
+# The repo is untouched. (Inline here: SPEC §21.3 lists no extra script for it.)
+mutation: ## Mutation tests on src/security in a scratch copy (slow, manual)
+	@set -e; W=$$(mktemp -d); trap 'rm -rf "$$W"' EXIT; \
+	PYA="$(PYABS)"; \
+	cp -R src "$$W/callint"; cp -R tests "$$W/tests"; cp -R data "$$W/data"; cp -R scripts "$$W/scripts"; \
+	cp pyproject.toml "$$W/"; \
+	find "$$W/callint" "$$W/tests" -name __pycache__ -prune -exec rm -rf {} +; \
+	find "$$W/callint" "$$W/tests" -name '*.py' -exec perl -pi -e 's/\bsrc\./callint./g; s/\bfrom src import/from callint import/g; s/"src"/"callint"/g' {} +; \
+	perl -pi -e 's|source_paths = \["src/security/"\]|source_paths = ["callint/security/"]|; s|also_copy = \[.*\]|also_copy = ["callint/", "data/samples/", "scripts/"]|; s|^omit = .*||; s|^source = \["src"\]|source = ["callint"]|' "$$W/pyproject.toml"; \
+	printf '\n\ndef pytest_configure(config):\n    from _pytest.nodes import Item\n\n    if not hasattr(Item, "_nodeid"):\n        Item._nodeid = property(lambda self: self.nodeid)\n' >> "$$W/tests/conftest.py"; \
+	cd "$$W" && "$$PYA" -m mutmut run; "$$PYA" -m mutmut results | tee "$$W/results.txt" | tail -40; \
+	echo "survived: $$(grep -c 'survived' "$$W/results.txt" || true)"

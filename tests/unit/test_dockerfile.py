@@ -99,6 +99,12 @@ def test_healthcheck_targets_port_7860_root() -> None:
     assert "--start-period" in args
 
 
+def test_healthcheck_timeouts_leave_room_for_a_slow_first_response() -> None:
+    args = _instructions()[_index("HEALTHCHECK", r"CMD")][1]
+    assert "--timeout=12s" in args
+    assert "timeout=10)" in args
+
+
 def test_build_info_wildcard_copy_kept() -> None:
     _index("COPY", r"app\.py BUILD_INFO\* /app/")
 

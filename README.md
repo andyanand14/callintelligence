@@ -62,7 +62,12 @@ The Analyze tab now runs the call through Whisper and shows two things: a **Tran
   confidence, this call's audit actions (for example `cache_hit`) and the per-stage timing.
 - Uploading the same file again is served from the cache (`Cached: yes`), and the audit line shows
   `cache_hit`.
-- Whisper `tiny` is baked into the Docker image. The sample dropdown works in local Docker only
+- Whisper `tiny` is baked into the Docker image, which sets `HF_HUB_OFFLINE=1`. Another
+  `WHISPER_MODEL_SIZE` needs an image rebuilt with that model baked in, or `HF_HUB_OFFLINE=0` so
+  it can download at start-up.
+- Known limitation: on the Space (`APP_ENV=space`) the database lives in `/tmp`, so history and
+  the transcription cache are lost on a restart or sleep.
+- The sample dropdown works in local Docker only
   (the samples are not exported to the Space until M5).
 - The M3 live check does the M0, M1 and M2 checks, then uploads `01_normal.mp3` (Agent and
   Customer lines), `02_pii_card.mp3` (a redaction label and no raw 13-16 digit run),
@@ -112,6 +117,7 @@ make run      # http://localhost:7860
 | `make docker-build` | Build the image |
 | `make docker-run` | Run the image on :7860 |
 | `make smoke` | Live smoke checks (manual) |
+| `make mutation` | Mutation tests on `src/security` in a temp copy of the repo (slow, manual) |
 | `make public-check` | Scan for secrets, personal details, course text |
 | `make lock` | Regenerate `requirements.lock` with hashes (needs network) |
 

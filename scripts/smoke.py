@@ -48,6 +48,7 @@ POLL_TIMEOUT_S = 15 * 60
 FIRST_GET_INTERVAL_S = 5
 FIRST_GET_TIMEOUT_S = 120
 HTTP_TIMEOUT_S = 20.0
+PER_CALL_TIMEOUT_S = 300  # one Analyze call; a timeout is exit 4 (EXIT_ASSERT) with no text
 ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
 MILESTONES = {"M0", "M1", "M2", "M3"}
 SAMPLES_DIR = ROOT / "data" / "samples"
@@ -293,10 +294,15 @@ def analyze(api: Any, path: Path, caller_id: str | None = None) -> str:
     """Upload one audio file to the Analyze endpoint; return the Markdown result."""
     from gradio_client import handle_file
 
-    if caller_id is None:
-        result = api.predict(handle_file(str(path)), api_name="/analyze")
-    else:
-        result = api.predict(handle_file(str(path)), caller_id, "", api_name="/analyze")
+    args = (
+        (handle_file(str(path)),) if caller_id is None else (handle_file(str(path)), caller_id, "")
+    )
+    job = api.submit(*args, api_name="/analyze")
+    try:
+        result = job.result(timeout=PER_CALL_TIMEOUT_S)  # predict() has no timeout argument
+    except BaseException:
+        job.cancel()
+        raise
     if isinstance(result, (tuple, list)):  # M3+: (transcript, status), matched as one text
         return "\n".join(str(part) for part in result)
     return str(result)

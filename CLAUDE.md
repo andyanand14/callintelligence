@@ -56,6 +56,7 @@ make lint / make format
 make run               # python app.py → http://localhost:7860
 make clean
 make smoke             # manual: 7 live checks (UJ1–UJ6 + UJ3b); URL=<url> M=M<n> runs them on a deployed URL
+make mutation          # manual: mutmut on src/security in a temp copy (slow)
 make eval              # manual: eval harness → docs/eval.md
 make check-models      # manual: one tiny call per provider
 make docker-build      # build the image (Whisper tiny baked in)

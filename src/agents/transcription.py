@@ -10,6 +10,7 @@ Logs carry counts, durations and model settings only, never transcript text or p
 """
 
 import hashlib
+import json
 import logging
 import re
 import threading
@@ -20,7 +21,7 @@ from typing import Any
 
 from faster_whisper import WhisperModel
 from pydantic import ValidationError
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, delete, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from src.database.connection import session_scope
@@ -33,7 +34,7 @@ from src.graph.state import (
 )
 from src.security.audit import AuditLogger
 from src.security.injection_detector import detect_injection
-from src.security.pii_redactor import redact_pii, redact_transcript
+from src.security.pii_redactor import REDACTOR_VERSION, redact_pii, redact_transcript
 from src.utils.config import Config, load_config
 
 logger = logging.getLogger(__name__)
@@ -247,8 +248,34 @@ def _compute_audio_hash(path: str) -> str:
     return digest.hexdigest()
 
 
-def _check_cache(engine: Engine, audio_hash: str, call_id: str) -> TranscriptionResult | None:
-    """The stored (redacted) result for this audio, re-labelled with `call_id`, or None."""
+_VERSION_KEY = "cache_version"
+
+
+def cache_version(config: Config) -> str:
+    """Version tag stored inside each cached result (ADR-017); any change makes old rows stale.
+
+    Built from the redactor version, the Whisper model size and the beam size, so a row made by
+    an older redactor or a different model is never served.
+    """
+    return f"r{REDACTOR_VERSION}-{config.whisper_model_size}-b{config.whisper_beam_size}"
+
+
+def _purge_stale(engine: Engine, audio_hash: str) -> None:
+    """Delete one stale cache row. The cache table is not the audit log (P8 does not apply)."""
+    with session_scope(engine) as session:
+        session.execute(
+            delete(TranscriptionCache).where(TranscriptionCache.audio_hash == audio_hash)
+        )
+
+
+def _check_cache(
+    engine: Engine, audio_hash: str, call_id: str, version: str
+) -> TranscriptionResult | None:
+    """The stored (redacted) result for this audio, re-labelled with `call_id`, or None.
+
+    A row whose stored `cache_version` is missing or differs from `version` is a miss and is
+    deleted, so the fresh result can be saved after the re-transcription.
+    """
     with session_scope(engine) as session:
         stored = session.scalar(
             select(TranscriptionCache.transcription_json).where(
@@ -258,21 +285,34 @@ def _check_cache(engine: Engine, audio_hash: str, call_id: str) -> Transcription
     if stored is None:
         return None
     try:
-        result = TranscriptionResult.model_validate_json(stored)
-    except ValidationError:
+        data = json.loads(stored)
+        stored_version = data.pop(_VERSION_KEY, None) if isinstance(data, dict) else None
+        if stored_version != version:
+            _purge_stale(engine, audio_hash)
+            logger.info("transcription cache entry stale, purged: hash=%s", audio_hash[:12])
+            return None
+        result = TranscriptionResult.model_validate(data)
+    except (ValueError, ValidationError):  # JSON errors are ValueErrors
         logger.warning("transcription cache entry unreadable, ignoring: hash=%s", audio_hash[:12])
         return None
     logger.info("transcription cache hit: call_id=%s", call_id)
     return result.model_copy(update={"call_id": call_id, "cached": True})
 
 
-def _save_cache(engine: Engine, result: TranscriptionResult) -> None:
-    """Insert-or-ignore on `audio_hash`. Callers must pass a REDACTED result only (P11)."""
-    payload = result.model_copy(update={"cached": False}).model_dump_json()
+def _save_cache(engine: Engine, result: TranscriptionResult, version: str) -> None:
+    """Insert-or-ignore on `audio_hash`. Callers must pass a REDACTED result only (P11).
+
+    The version lives inside the JSON, so the table columns stay as SPEC §10 fixes them.
+    """
+    data = json.loads(result.model_copy(update={"cached": False}).model_dump_json())
+    data[_VERSION_KEY] = version
     with session_scope(engine) as session:
         session.execute(
             sqlite_insert(TranscriptionCache)
-            .values(audio_hash=result.audio_hash, transcription_json=payload)
+            .values(
+                audio_hash=result.audio_hash,
+                transcription_json=json.dumps(data, separators=(",", ":")),
+            )
             .on_conflict_do_nothing(index_elements=["audio_hash"])
         )
     logger.info("transcription cache saved: call_id=%s", result.call_id)
@@ -296,7 +336,7 @@ def run_transcription(
     if not intake.audio_path:
         raise ValueError("intake has no audio_path to transcribe")
     if db_engine is not None and intake.audio_hash:
-        cached = _check_cache(db_engine, intake.audio_hash, intake.call_id)
+        cached = _check_cache(db_engine, intake.audio_hash, intake.call_id, cache_version(cfg))
         if cached is not None:
             return cached
     model = _get_whisper_model(cfg)
@@ -353,9 +393,18 @@ TRANSCRIPTION_FAILED_ERROR = "Transcription failed. Please try another file."
 def _audit(
     engine: Engine | None, call_id: str, action: str, details: dict[str, Any] | None = None
 ) -> None:
-    """Append an audit row when an engine is given. Details hold counts and names only (P11)."""
-    if engine is not None:
+    """Append an audit row when an engine is given. Details hold counts and names only (P11).
+
+    Best-effort (ADR-017): a failed write is logged with the exception class name only and never
+    fails the step. The work it records already happened, and REQ-SEC-03 asks for a row per
+    outcome, not that a lost row aborts the call. `error_step` still writes the terminal row.
+    """
+    if engine is None:
+        return
+    try:
         AuditLogger(engine).log(call_id, action, details=details)
+    except Exception as exc:  # noqa: BLE001 - best-effort audit; class name only (P11)
+        logger.warning("audit write failed: action=%s error=%s", action, type(exc).__name__)
 
 
 def transcribe_step(
@@ -397,19 +446,27 @@ def transcribe_step(
     return {**state, "transcription": result}
 
 
+INJECTION_CHECK_FAILED_ERROR = "Security check failed. Please try again."
+PII_REDACTION_FAILED_ERROR = "Transcript redaction failed. Please try again."
+
+
 def injection_check_step(
     state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
 ) -> PipelineState:
     """Scan the full transcript for injection before any redaction or LLM call (P2).
 
     Runs on cache hits too. Records pattern names only; `error_step` turns a match into a
-    failed call.
+    failed call. An unexpected failure sets a fixed error (P6, P11): no exception text.
     """
     if state.get("error"):
         return state
-    transcript = state["transcription"]
-    segments = [segment.text for segment in transcript.segments]
-    names = detect_injection(transcript.full_text, segments).matched_patterns
+    try:
+        transcript = state["transcription"]
+        segments = [segment.text for segment in transcript.segments]
+        names = detect_injection(transcript.full_text, segments).matched_patterns
+    except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
+        logger.error("injection_check_step failed: %s", type(exc).__name__)
+        return {**state, "error": INJECTION_CHECK_FAILED_ERROR}
     if names:
         _audit(db_engine, state["intake"].call_id, "injection_detected", {"patterns": names})
     return {**state, "injection_matches": names}
@@ -420,15 +477,25 @@ def pii_redact_step(
 ) -> PipelineState:
     """Redact `full_text` and every segment (P1), then cache the REDACTED result (REQ-STT-07).
 
-    The cache write happens only here and only when the result did not come from the cache.
+    The cache write happens only here and only when the result did not come from the cache,
+    and it is best-effort (a failure is logged by class name; redaction already succeeded).
+    The `pii_redacted` counts come from one pass over the RAW text; a cache hit holds text that
+    is already redacted, so its counts are `{}`. A redaction failure sets a fixed error (P6, P11).
     """
     if state.get("error"):
         return state
     raw = state["transcription"]
-    redacted = redact_transcript(raw)
-    counts = redact_pii(raw.full_text).counts
     call_id = state["intake"].call_id
+    try:
+        redacted = redact_transcript(raw)
+        counts = {} if raw.cached else redact_pii(raw.full_text).counts
+    except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
+        logger.error("pii_redact_step failed: %s", type(exc).__name__)
+        return {**state, "error": PII_REDACTION_FAILED_ERROR}
     _audit(db_engine, call_id, "pii_redacted", {"counts": counts})
     if db_engine is not None and not raw.cached:
-        _save_cache(db_engine, redacted)
+        try:
+            _save_cache(db_engine, redacted, cache_version(config))
+        except Exception as exc:  # noqa: BLE001 - best-effort cache write (P6); class name only
+            logger.warning("transcription cache save failed: %s", type(exc).__name__)
     return {**state, "transcription": redacted, "redacted": redacted}

@@ -164,6 +164,7 @@ class Config:
     app_env: str
     max_file_size_mb: int
     rate_limit_per_min: int
+    gradio_cache_clean_seconds: int
     app_version: str | None
     git_sha: str | None
     progress_file: Path
@@ -220,6 +221,7 @@ def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) ->
         app_env=app_env,
         max_file_size_mb=_file_size_mb(e),
         rate_limit_per_min=_int(e, "RATE_LIMIT_PER_MIN", 10),
+        gradio_cache_clean_seconds=_int(e, "GRADIO_CACHE_CLEAN_SECONDS", 3600),
         app_version=_optional(e, "APP_VERSION"),
         git_sha=_optional(e, "GIT_SHA"),
         progress_file=Path(_text(e, "PROGRESS_FILE", str(DEFAULT_PROGRESS_FILE))),

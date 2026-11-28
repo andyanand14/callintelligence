@@ -26,6 +26,12 @@ def _footers(demo) -> list[object]:
     return [b for b in demo.blocks.values() if getattr(b, "elem_id", None) == "build-footer"]
 
 
+def test_delete_cache_is_set_from_config() -> None:
+    assert build_demo(INFO, _cfg(True)).delete_cache == (3600, 3600)
+    demo = build_demo(INFO, _cfg(True, GRADIO_CACHE_CLEAN_SECONDS="120"))
+    assert demo.delete_cache == (120, 120)
+
+
 def test_all_four_tabs_when_progress_shown() -> None:
     demo = build_demo(INFO, _cfg(True))
     assert _tab_labels(demo) == ["Analyze", "All MP3 History", "Observability", "Build Progress"]

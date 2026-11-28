@@ -54,9 +54,9 @@ filterwarnings = [
 ]
 
 [tool.mutmut]
-# Mutation testing (SPEC §16.1): `mutmut run` then `mutmut results`. Not part of make test.
+# Mutation testing (SPEC §16.1): run `make mutation`. Not part of make test.
 # Known limits (mutmut 3.7): it rejects module names starting with "src." and reads pytest's
-# removed Item._nodeid, so a run needs a scratch copy with the package renamed (see M3-selfcheck).
+# removed Item._nodeid, so `make mutation` runs in a temp copy with the package renamed.
 source_paths = ["src/security/"]
 pytest_add_cli_args_test_selection = ["tests/security", "tests/unit/test_connection.py"]
 also_copy = ["src/", "data/samples/", "scripts/"]

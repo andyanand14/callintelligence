@@ -481,6 +481,19 @@ class FakeApi:
         self.calls: list[str] = []
         self.args: list[tuple] = []
 
+    def submit(self, file, *args, api_name: str):
+        outer = self
+
+        class Job:
+            def result(self, timeout: float | None = None) -> str:
+                assert timeout == smoke.PER_CALL_TIMEOUT_S
+                return outer.predict(file, *args, api_name=api_name)
+
+            def cancel(self) -> bool:
+                return True
+
+        return Job()
+
     def predict(self, file, *args, api_name: str) -> str:
         assert api_name == "/analyze"
         name = Path(file["path"] if isinstance(file, dict) else str(file)).name
@@ -554,7 +567,7 @@ def test_m1_predict_exception_exit_4_no_token(tmp_path: Path) -> None:
     (tmp_path / "01_normal.mp3").write_bytes(b"x")
 
     class Boom:
-        def predict(self, *a, **k):
+        def submit(self, *a, **k):
             raise RuntimeError(f"leak {FAKE_TOKEN}")
 
     with pytest.raises(smoke.SmokeError) as exc:
@@ -625,9 +638,23 @@ def test_analyze_uploads_file_and_returns_text(tmp_path: Path) -> None:
     f = tmp_path / "a.mp3"
     f.write_bytes(b"x")
     api = MagicMock()
-    api.predict.return_value = "md"
+    api.submit.return_value.result.return_value = "md"
     assert smoke.analyze(api, f) == "md"
-    assert api.predict.call_args.kwargs["api_name"] == "/analyze"
+    assert api.submit.call_args.kwargs["api_name"] == "/analyze"
+    api.submit.return_value.result.assert_called_once_with(timeout=smoke.PER_CALL_TIMEOUT_S)
+
+
+def test_analyze_timeout_exits_4_without_echo_and_cancels(tmp_path: Path) -> None:
+    (tmp_path / "01_normal.mp3").write_bytes(b"x")
+    api = MagicMock()
+    api.submit.return_value.result.side_effect = TimeoutError(f"leak {FAKE_TOKEN} body text")
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.check_analyze(api, tmp_path, FAKE_TOKEN)
+    assert exc.value.code == 4
+    assert FAKE_TOKEN not in str(exc.value)
+    assert "body text" not in str(exc.value)
+    assert "TimeoutError" in str(exc.value)
+    api.submit.return_value.cancel.assert_called_once()
 
 
 # --- M2 live acceptance (S5) ---------------------------------------------------------------------
@@ -802,7 +829,7 @@ def test_m3_registered() -> None:
 
 def test_analyze_joins_tuple_output() -> None:
     api = MagicMock()
-    api.predict.return_value = ("transcript text", "status text")
+    api.submit.return_value.result.return_value = ("transcript text", "status text")
     out = smoke.analyze(api, ROOT / "data" / "samples" / "01_normal.mp3")
     assert out == "transcript text\nstatus text"
 
@@ -867,8 +894,8 @@ class _AfterM2:
         api.seen_normal = 1
         self.api = api
 
-    def predict(self, *args, **kwargs):
-        return self.api.predict(*args, **kwargs)
+    def submit(self, *args, **kwargs):
+        return self.api.submit(*args, **kwargs)
 
 
 def test_m3_timing_warns_above_target_without_failing(

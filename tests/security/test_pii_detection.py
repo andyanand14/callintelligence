@@ -400,3 +400,40 @@ def test_cross_segment_empty_segment_stays_empty() -> None:
         "",
         "[REDACTED_CREDIT_CARD]",
     ]
+
+
+# --- Gate round 2: mutation-killing tests for the cross-segment span code (P1) ---
+def test_union_spans_same_start_longer_span_and_its_label_win() -> None:
+    assert pii_redactor._union_spans([(0, 8, "PHONE"), (0, 12, "CREDIT_CARD")]) == [
+        (0, 12, "CREDIT_CARD")
+    ]
+
+
+def test_union_spans_sorts_by_start_not_by_end() -> None:
+    # A wide span that starts first must absorb the narrow one inside it, keeping its label.
+    assert pii_redactor._union_spans([(5, 8, "SSN"), (0, 20, "CREDIT_CARD")]) == [
+        (0, 20, "CREDIT_CARD")
+    ]
+
+
+def test_union_spans_adjacent_spans_stay_separate() -> None:
+    assert pii_redactor._union_spans([(5, 9, "SSN"), (0, 5, "PHONE")]) == [
+        (0, 5, "PHONE"),
+        (5, 9, "SSN"),
+    ]
+
+
+def test_cross_segment_adjacent_spans_keep_both_labels() -> None:
+    # Segment 1 is a phone ending at its edge; segment 2 starts with an email straight after.
+    out = redact_transcript(_transcript(["call 555-123-4567", "a@x.io bye"]))
+    assert [s.text for s in out.segments] == ["call [REDACTED_PHONE]", "[REDACTED_EMAIL] bye"]
+    assert out.full_text == "call [REDACTED_PHONE] [REDACTED_EMAIL] bye"
+
+
+def test_redact_transcript_segment_count_mismatch_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The zip over segments and redacted texts is strict: a dropped segment must never go silent.
+    monkeypatch.setattr(pii_redactor, "_segment_texts_redacted", lambda texts: texts[:-1])
+    with pytest.raises(ValueError, match="zip"):
+        redact_transcript(_transcript(["one", "two"]))
