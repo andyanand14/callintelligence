@@ -220,6 +220,17 @@ def test_space_id_selects_space_env() -> None:
     assert _load({"SPACE_ID": "owner/space"}).app_env == "space"
 
 
+def test_space_db_path_default() -> None:
+    assert _load({"SPACE_ID": "owner/space"}).db_path == Path("/tmp/calls.db")
+    assert _load({"APP_ENV": "space"}).db_path == Path("/tmp/calls.db")
+    assert _load({"APP_ENV": "local"}).db_path == Path("data/calls.db")
+    assert _load({"APP_ENV": "docker"}).db_path == Path("data/calls.db")
+
+
+def test_explicit_db_path_beats_space_default() -> None:
+    assert _load({"APP_ENV": "space", "DB_PATH": "x/y.db"}).db_path == Path("x/y.db")
+
+
 def test_explicit_app_env_beats_space_id() -> None:
     assert _load({"SPACE_ID": "owner/space", "APP_ENV": "docker"}).app_env == "docker"
 

@@ -20,6 +20,9 @@ _ROOT = Path(__file__).resolve().parents[2]
 DOTENV_PATH = _ROOT / ".env"
 DEFAULT_PROGRESS_FILE = _ROOT / "docs" / "progress" / "progress.json"
 
+DEFAULT_DB_PATH = "data/calls.db"
+SPACE_DB_PATH = "/tmp/calls.db"  # ephemeral Space disk (SPEC §11)
+
 # 2026-11: Gemini 2.0 Flash is retired; 2.5 Flash is the interim default. The M4 ADR finalises it.
 GEMINI_MODEL_DEFAULT = "gemini-2.5-flash"
 
@@ -182,6 +185,7 @@ def _merged_env(env: Mapping[str, str] | None, use_dotenv: bool) -> Mapping[str,
 def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) -> Config:
     """Build a validated ``Config``. Raises ``ConfigError`` on the first invalid value."""
     e = _merged_env(env, dotenv)
+    app_env = _app_env(e)
     config = Config(
         llm_provider=_choice(e, "LLM_PROVIDER", _PROVIDERS, "groq"),
         openai_api_key=_optional(e, "OPENAI_API_KEY"),
@@ -203,7 +207,7 @@ def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) ->
         ),
         confidence_threshold=_float(e, "CONFIDENCE_THRESHOLD", 0.6, low=0.0, high=1.0),
         low_confidence_halt_ratio=_float(e, "LOW_CONFIDENCE_HALT_RATIO", 0.5, low=0.0, high=1.0),
-        db_path=Path(_text(e, "DB_PATH", "data/calls.db")),
+        db_path=Path(_text(e, "DB_PATH", SPACE_DB_PATH if app_env == "space" else DEFAULT_DB_PATH)),
         db_encryption_key=_optional(e, "DB_ENCRYPTION_KEY"),
         temp_file_max=_int(e, "TEMP_FILE_MAX", 50),
         daily_call_cap=_int(e, "DAILY_CALL_CAP", 100),
@@ -213,7 +217,7 @@ def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) ->
         show_progress_tab=_bool(e, "SHOW_PROGRESS_TAB", True),
         hf_space_id=_optional(e, "HF_SPACE_ID"),
         session_id_salt=_optional(e, "SESSION_ID_SALT"),
-        app_env=_app_env(e),
+        app_env=app_env,
         max_file_size_mb=_file_size_mb(e),
         rate_limit_per_min=_int(e, "RATE_LIMIT_PER_MIN", 10),
         app_version=_optional(e, "APP_VERSION"),

@@ -4,6 +4,8 @@
 - ui talks only to services and utils (never agents, graph, database, security directly).
 - services and utils never import ui or gradio; utils is a leaf layer.
 - agents never import ui, gradio, services or graph.workflow (they may use utils and state).
+- database imports nothing from agents, graph.workflow, services, ui or security; security may
+  import database, utils and graph.state (never agents, services, ui or graph.workflow).
 - `src.graph.state` (the SPEC §5 contracts) is a leaf module that every layer may import;
   any other `src.graph.*` module stays forbidden where it was.
 """
@@ -63,6 +65,12 @@ def violations(layer: str, source: str) -> set[str]:
         return bad
     if layer == "agents":
         return bad | _under(mods, "src.ui", "gradio", "src.services", "src.graph.workflow")
+    if layer in {"database", "security"}:
+        bad |= _under(mods, "src.ui", "gradio", "src.services", "src.agents")
+        bad |= _forbidden(mods, "src.graph")
+        if layer == "database":
+            bad |= _under(mods, "src.security")
+        return bad
     return bad
 
 
@@ -144,3 +152,31 @@ def test_agents_never_import_ui_services_or_workflow() -> None:
     assert files
     for path in files:
         assert not violations("agents", path.read_text()), path
+
+
+def test_database_and_security_rules_detect_planted_violations() -> None:
+    for layer in ("database", "security"):
+        assert violations(layer, "import gradio") == {"gradio"}
+        assert violations(layer, "from src.ui import app_ui")
+        assert violations(layer, "from src.services.pipeline import x")
+        assert violations(layer, "from src.agents.intake import x")
+        assert violations(layer, "from src.graph.workflow import build")
+        assert violations(layer, "from ..utils import x") == {"<relative import>"}
+        assert violations(layer, "from src.graph.state import AudioInput") == set()
+        assert violations(layer, "from src.utils.config import Config") == set()
+    assert violations("database", "from src.security.audit import AuditLogger")
+    assert violations("security", "from src.database.connection import session_scope") == set()
+
+
+def test_database_layer_imports_stay_inside_the_rules() -> None:
+    files = _files("database")
+    assert files
+    for path in files:
+        assert not violations("database", path.read_text()), path
+
+
+def test_security_layer_imports_stay_inside_the_rules() -> None:
+    files = _files("security")
+    assert files
+    for path in files:
+        assert not violations("security", path.read_text()), path

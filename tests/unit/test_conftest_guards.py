@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from pytest_socket import SocketBlockedError
+from sqlalchemy import Engine, inspect
 
 
 def test_socket_connect_is_blocked() -> None:
@@ -25,7 +26,8 @@ def test_sleep_is_patched_and_recorded(sleep_calls: list[float]) -> None:
 
 def test_tmp_db_url_points_into_tmp_path(tmp_db_url: str, tmp_path: Path) -> None:
     assert tmp_db_url == f"sqlite:///{tmp_path / 'test.db'}"
-    assert os.environ["DATABASE_URL"] == tmp_db_url
+    assert os.environ["DB_PATH"] == str(tmp_path / "test.db")
+    assert "DATABASE_URL" not in os.environ
 
 
 def test_tmp_db_url_creates_a_real_sqlite_file_in_tmp_path(tmp_db_url: str, tmp_path: Path) -> None:
@@ -35,3 +37,15 @@ def test_tmp_db_url_creates_a_real_sqlite_file_in_tmp_path(tmp_db_url: str, tmp_
     with sqlite3.connect(db_file) as conn:
         conn.execute("create table t (x int)")
     assert db_file.parent == tmp_path and db_file.exists()
+
+
+def test_db_engine_is_a_real_sqlite_engine_with_the_three_tables(
+    db_engine: Engine, tmp_path: Path
+) -> None:
+    assert db_engine.dialect.name == "sqlite"
+    assert db_engine.url.database == str(tmp_path / "test.db")
+    assert set(inspect(db_engine).get_table_names()) == {
+        "call_records",
+        "audit_log",
+        "transcription_cache",
+    }

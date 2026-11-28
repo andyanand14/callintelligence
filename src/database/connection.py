@@ -1,0 +1,87 @@
+"""Cached engine and sessionmaker factories plus ``session_scope`` (REQ-RPT-05, P8).
+
+One engine per resolved DB path and one sessionmaker per engine, so no connection or factory
+is built per request. ``session_scope`` is the unit of work: commit on success, roll back on
+error, always close.
+"""
+
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
+
+from src.database.models import Base
+
+logger = logging.getLogger(__name__)
+
+
+def _sqlcipher_available() -> bool:
+    """True when a SQLCipher-enabled DBAPI module is importable."""
+    try:
+        import sqlcipher3  # type: ignore[import-not-found,unused-ignore]  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _set_sqlcipher_key(dbapi_connection: Any, key: str) -> None:
+    """Issue ``PRAGMA key`` on a new connection. The key is never logged."""
+    quoted = key.replace("'", "''")
+    cursor = dbapi_connection.cursor()
+    cursor.execute(f"PRAGMA key = '{quoted}'")
+    cursor.close()
+
+
+@cache
+def _engine_for(resolved_path: str, encryption_key: str | None) -> Engine:
+    Path(resolved_path).parent.mkdir(parents=True, exist_ok=True)
+    engine = create_engine(f"sqlite:///{resolved_path}", connect_args={"check_same_thread": False})
+    if encryption_key:
+        if _sqlcipher_available():
+            event.listen(
+                engine, "connect", lambda conn, _rec: _set_sqlcipher_key(conn, encryption_key)
+            )
+        else:
+            logger.warning("DB_ENCRYPTION_KEY is set but SQLCipher is not available; key ignored")
+    return engine
+
+
+def get_engine(db_path: Path | str, encryption_key: str | None = None) -> Engine:
+    """The engine for ``db_path`` (cached by resolved path); creates the parent directory."""
+    return _engine_for(str(Path(db_path).resolve()), encryption_key or None)
+
+
+def init_db(engine: Engine) -> None:
+    """Create the three tables if they are missing (idempotent)."""
+    Base.metadata.create_all(engine)
+
+
+@cache
+def get_session(engine: Engine) -> sessionmaker[Session]:
+    """The sessionmaker for ``engine``; the same factory object on every call."""
+    return sessionmaker(bind=engine, expire_on_commit=False)
+
+
+@contextmanager
+def session_scope(engine: Engine) -> Iterator[Session]:
+    """Commit on success, roll back and re-raise on error, always close."""
+    session = get_session(engine)()
+    try:
+        yield session
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def clear_caches() -> None:
+    """Forget cached engines and sessionmakers (tests only)."""
+    _engine_for.cache_clear()
+    get_session.cache_clear()
