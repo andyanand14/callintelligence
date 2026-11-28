@@ -36,3 +36,22 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
 - `graph/state.py` holds the data contracts (`AudioProperties`, `AudioInput`, more from M2). It is a
   leaf module with no project imports, so `ui`, `services` and `utils` can all import it.
 - `scripts/smoke.py --milestone M1` exercises this path live through the Gradio API.
+
+## Data contracts and intake (M2)
+
+- `graph/state.py` now holds all SPEC section 5 contracts (`AudioInput`, `IntakeResult`,
+  `PIIScanResult`, `TranscriptionResult`, `SummaryResult`, `QAScoreResult`, `CallReport`, ...) and the
+  `PipelineState` TypedDict. It stays a leaf module with no project imports.
+- `agents/intake.py` (`run_intake`) never raises. In order it: assigns a UUID `call_id`, scans
+  `caller_id`, `department` and the file name for PII with the shared `utils/pii_patterns.py`,
+  validates the audio through `utils/audio.validate_audio_file` (the P4 order above), extracts the
+  properties, hashes the original bytes (SHA-256) and writes the audio to a temp file
+  (`utils/temp_files.write_temp`). `PIIScanResult.fields` holds field names only, never values.
+  Any failure becomes an `IntakeResult` with `validation_passed=False`, a message, and no temp file.
+- `intake_step` is the graph node wrapper: it also replaces PII in the metadata fields of
+  `audio_input` with `[REDACTED_<TYPE>]` placeholders, so later stages and the UI see only the masked
+  text (P1, P11).
+- `services/pipeline.analyze_intake` builds the view for the Analyze tab and deletes the temp file in
+  `finally`, even on error (REQ-SEC-04). `format_intake_view` renders it as Markdown.
+- `scripts/smoke.py --milestone M2` checks this live: UUID `call_id`, `caller_id` flagged, the
+  `[REDACTED_SSN]` mask present and the raw SSN absent.

@@ -27,6 +27,25 @@ that lists the supported formats instead.
 
 Exit codes: 0 pass, 2 build or deploy failure, 3 version mismatch, 4 assertion failure.
 
+### M2: intake, caller metadata and PII masking
+
+The Analyze tab also has optional **Caller ID** and **Department** boxes. Pressing the button now
+runs the intake stage, which gives the call a `call_id` (a UUID) and lists the audio properties as
+before.
+
+- If the caller ID, department or file name looks like PII (SSN, card, email or phone), the result
+  says `PII detected` and names the field (for example `caller_id`). It never shows the raw value:
+  the masked field appears as `[REDACTED_SSN]` and similar labels.
+- Try it with the sample call and the caller ID `123-45-6789`.
+- A rejected file still gets a `call_id`, with the error shown above it.
+- Live check: the M2 smoke run does the M0 and M1 checks, then uploads `01_normal.mp3` with caller
+  ID `123-45-6789` and asserts a UUID `call_id`, `caller_id` in the PII line, `[REDACTED_SSN]` in
+  the result and the raw number absent from the response:
+
+```
+.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M2
+```
+
 ## Requirements
 
 - Python 3.11

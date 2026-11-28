@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Live smoke checks against a running CallIntelligence page (SPEC §15.1).
 
-Usage: scripts/smoke.py [--url URL] --milestone {M0,M1} [--ref REF] [--gate] [--no-wait]
+Usage: scripts/smoke.py [--url URL] --milestone {M0,M1,M2} [--ref REF] [--gate] [--no-wait]
 
 Checks are cumulative: M0 = page, footer version, tabs; M1 = M0 plus the Analyze live acceptance
-(upload 01_normal.mp3 and bad.ogg through the Gradio API and assert the format and error text).
+(upload 01_normal.mp3 and bad.ogg through the Gradio API and assert the format and error text);
+M2 = M1 plus the intake live acceptance (upload 01_normal.mp3 with a synthetic SSN as caller ID and
+assert a UUID call ID, the PII flag, the masked value, and that the raw SSN never comes back).
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
@@ -23,6 +25,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -43,7 +46,7 @@ FIRST_GET_INTERVAL_S = 5
 FIRST_GET_TIMEOUT_S = 120
 HTTP_TIMEOUT_S = 20.0
 ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
-MILESTONES = {"M0", "M1"}
+MILESTONES = {"M0", "M1", "M2"}
 SAMPLES_DIR = ROOT / "data" / "samples"
 FORMAT_NAMES = ("WAV", "MP3", "FLAC", "M4A")
 
@@ -283,24 +286,28 @@ def make_api_client(url: str, token: str | None) -> Any:
         raise SmokeError(f"Gradio API client failed: {type(exc).__name__}", EXIT_DEPLOY) from None
 
 
-def analyze(api: Any, path: Path) -> str:
+def analyze(api: Any, path: Path, caller_id: str | None = None) -> str:
     """Upload one audio file to the Analyze endpoint; return the Markdown result."""
     from gradio_client import handle_file
 
-    return str(api.predict(handle_file(str(path)), api_name="/analyze"))
+    if caller_id is None:
+        return str(api.predict(handle_file(str(path)), api_name="/analyze"))
+    return str(api.predict(handle_file(str(path)), caller_id, "", api_name="/analyze"))
 
 
 def _excerpt(text: str, token: str | None) -> str:
     return scrub(" ".join(text.split())[:160], token)
 
 
-def _analyze_sample(api: Any, samples_dir: Path, name: str, token: str | None) -> str:
+def _analyze_sample(
+    api: Any, samples_dir: Path, name: str, token: str | None, caller_id: str | None = None
+) -> str:
     path = samples_dir / name
     if not path.is_file():
         raise SmokeError(f"sample {name} is missing", EXIT_ASSERT)
     started = time.monotonic()
     try:
-        text = analyze(api, path)
+        text = analyze(api, path, caller_id)
     except SmokeError:
         raise
     except Exception as exc:  # noqa: BLE001 - messages may embed request details or the token
@@ -349,7 +356,55 @@ def check_m1(
     return label
 
 
-CHECKS = {"M0": check_m0, "M1": check_m1}
+M2_CALLER_ID = "123-45-6789"  # synthetic SSN; the response must only ever show the masked form
+M2_MASK = "[REDACTED_SSN]"
+_CALL_ID_RE = re.compile(r"Call ID:\W*([0-9A-Fa-f-]{36})\b")
+
+
+def _valid_call_id(text: str) -> bool:
+    match = _CALL_ID_RE.search(text)
+    if not match:
+        return False
+    try:
+        uuid.UUID(match.group(1))
+    except ValueError:
+        return False
+    return True
+
+
+def check_m2(api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None) -> None:
+    """Intake live acceptance (SPEC §15 M2, P11): call ID, PII flag, mask, no raw SSN."""
+    out = _analyze_sample(api, samples_dir, "01_normal.mp3", token, M2_CALLER_ID)
+    if M2_CALLER_ID in out:  # never echo the response: it holds the raw value
+        raise SmokeError("response contains the raw SSN (P11 violation)", EXIT_ASSERT)
+    problems = []
+    if not _valid_call_id(out):
+        problems.append("no valid UUID Call ID")
+    if not re.search(r"PII detected:\W*[^\n]*\bcaller_id\b", out):
+        problems.append("PII detected does not name caller_id")
+    if M2_MASK not in out:
+        problems.append(f"no {M2_MASK}")
+    if problems:
+        raise SmokeError(f"intake: {', '.join(problems)}; got: {_excerpt(out, token)}", EXIT_ASSERT)
+
+
+def check_m2_live(
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    api_factory: Callable[[str, str | None], Any] | None = None,
+) -> str:
+    """M0 and M1 checks, then the intake live acceptance. Returns the label."""
+    label = check_m0(client, url, token, expected, gate)
+    api = (api_factory or make_api_client)(url, token)
+    check_analyze(api, SAMPLES_DIR, token)
+    check_m2(api, SAMPLES_DIR, token)
+    return label
+
+
+CHECKS = {"M0": check_m0, "M1": check_m1, "M2": check_m2_live}
 
 
 def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) -> int:

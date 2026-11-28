@@ -459,18 +459,34 @@ GOOD_MP3 = "\n".join(
 GOOD_OGG = "❌ **Error:** Unsupported format. Accepted: WAV, MP3, FLAC, M4A."
 
 
+RAW_SSN = "123-45-6789"
+CALL_ID = "0b6f3c9e-5a4d-4e0f-9a7b-2f1d8c3e4a56"
+GOOD_M2 = "\n".join(
+    [
+        f"- **Call ID:** {CALL_ID}",
+        "- **Validation:** passed",
+        "- **Format:** MP3",
+        "- **PII detected:** caller_id",
+        "- **Caller ID (masked):** [REDACTED_SSN]",
+    ]
+)
+
+
 class FakeApi:
     """Stands in for gradio_client.Client; predict returns canned text per sample name."""
 
-    def __init__(self, mp3: str = GOOD_MP3, ogg: str = GOOD_OGG) -> None:
+    def __init__(self, mp3: str = GOOD_MP3, ogg: str = GOOD_OGG, m2: str | None = None) -> None:
         self.outputs = {"01_normal.mp3": mp3, "bad.ogg": ogg}
+        self.m2 = GOOD_M2 if m2 is None else m2
         self.calls: list[str] = []
+        self.args: list[tuple] = []
 
-    def predict(self, file, api_name: str) -> str:
+    def predict(self, file, *args, api_name: str) -> str:
         assert api_name == "/analyze"
         name = Path(file["path"] if isinstance(file, dict) else str(file)).name
         self.calls.append(name)
-        return self.outputs[name]
+        self.args.append(args)
+        return self.m2 if args else self.outputs[name]
 
 
 def _m1(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) -> int:
@@ -612,3 +628,77 @@ def test_analyze_uploads_file_and_returns_text(tmp_path: Path) -> None:
     api.predict.return_value = "md"
     assert smoke.analyze(api, f) == "md"
     assert api.predict.call_args.kwargs["api_name"] == "/analyze"
+
+
+# --- M2 live acceptance (S5) ---------------------------------------------------------------------
+
+
+def _m2(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) -> int:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M2"]
+    return smoke.main(argv, client=client)
+
+
+def test_m2_passes_and_runs_m0_m1_m2_in_order(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    api = FakeApi()
+    assert _m2(monkeypatch, api) == 0
+    assert "PASS M2" in capsys.readouterr().out
+    assert api.calls == ["01_normal.mp3", "bad.ogg", "01_normal.mp3"]
+    assert api.args[-1] == (RAW_SSN, "")
+
+
+def test_m2_runs_m0_first_and_skips_api_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeApi()
+    assert _m2(monkeypatch, api, body="<html>no footer</html>") == 4
+    assert api.calls == []
+
+
+def test_m2_runs_m1_before_m2(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeApi(mp3=GOOD_MP3.replace("MP3", "WAV"))
+    assert _m2(monkeypatch, api) == 4
+    assert api.calls == ["01_normal.mp3"]
+
+
+def test_m2_argparse_accepts_m2() -> None:
+    assert "M2" in smoke.MILESTONES
+    assert "M2" in smoke.CHECKS
+
+
+@pytest.mark.parametrize(
+    ("m2", "problem"),
+    [
+        (GOOD_M2.replace(CALL_ID, "not-a-uuid"), "Call ID"),
+        (GOOD_M2.replace("- **Call ID:** " + CALL_ID + "\n", ""), "Call ID"),
+        (GOOD_M2.replace("- **PII detected:** caller_id\n", ""), "PII"),
+        (GOOD_M2.replace("caller_id", "filename"), "PII"),
+        (GOOD_M2.replace("[REDACTED_SSN]", "[REDACTED]"), "[REDACTED_SSN]"),
+    ],
+)
+def test_m2_bad_output_exit_4(
+    monkeypatch: pytest.MonkeyPatch, capsys, m2: str, problem: str
+) -> None:
+    assert _m2(monkeypatch, FakeApi(m2=m2)) == 4
+    out = capsys.readouterr().out
+    assert "FAIL M2 (exit 4)" in out
+    assert problem in out
+
+
+def test_m2_raw_ssn_in_response_exit_4_and_never_echoed(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    leaky = GOOD_M2 + f"\n- **Caller ID:** {RAW_SSN}"
+    assert _m2(monkeypatch, FakeApi(m2=leaky)) == 4
+    out = capsys.readouterr().out
+    assert "raw SSN" in out
+    assert RAW_SSN not in out
+
+
+def test_m2_uuid_must_parse() -> None:
+    bad = GOOD_M2.replace(CALL_ID, "a" * 36)
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.check_m2(FakeApi(m2=bad), ROOT / "data" / "samples")
+    assert exc.value.code == 4
