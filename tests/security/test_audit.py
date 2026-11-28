@@ -146,3 +146,49 @@ def test_audit_scanner_detects_planted_update() -> None:
     planted = ast.parse("from sqlalchemy import update\nupdate(Table)")
     names = {n.id for n in ast.walk(planted) if isinstance(n, ast.Name)}
     assert "update" in names
+
+
+# --- S8a: DB-level append-only guard (SQLite triggers; P8) ---
+def test_db_trigger_blocks_core_update(db_engine: Engine) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    AuditLogger(db_engine).log("c", "pipeline_started")
+    with pytest.raises(IntegrityError, match="audit_log is append-only"):
+        with db_engine.begin() as conn:  # Core, so the ORM listener is not involved
+            conn.execute(update(AuditLogEntry).values(action="completed"))
+    assert [r.action for r in _rows(db_engine)] == ["pipeline_started"]
+
+
+def test_db_trigger_blocks_orm_session_execute_update(db_engine: Engine) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    AuditLogger(db_engine).log("c", "pipeline_started")
+    with pytest.raises((IntegrityError, AuditProtectedError)), session_scope(db_engine) as s:
+        s.execute(update(AuditLogEntry).values(action="completed"))
+    assert [r.action for r in _rows(db_engine)] == ["pipeline_started"]
+
+
+def test_db_trigger_blocks_raw_delete_and_rows_remain(db_engine: Engine) -> None:
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    AuditLogger(db_engine).log("c", "pipeline_started")
+    AuditLogger(db_engine).log("c", "completed")
+    with pytest.raises(IntegrityError, match="audit_log is append-only"):
+        with db_engine.begin() as conn:
+            conn.execute(text("DELETE FROM audit_log"))
+    assert [r.action for r in _rows(db_engine)] == ["pipeline_started", "completed"]
+
+
+def test_db_triggers_exist_and_init_db_is_idempotent(db_engine: Engine) -> None:
+    from sqlalchemy import text
+
+    from src.database.connection import init_db
+
+    init_db(db_engine)
+    init_db(db_engine)
+    with db_engine.connect() as conn:
+        names = set(
+            conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'trigger'")).scalars()
+        )
+    assert {"audit_log_no_update", "audit_log_no_delete"} <= names

@@ -12,7 +12,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.database.models import Base
@@ -56,9 +56,20 @@ def get_engine(db_path: Path | str, encryption_key: str | None = None) -> Engine
     return _engine_for(str(Path(db_path).resolve()), encryption_key or None)
 
 
+# P8 at the database level: no UPDATE or DELETE on audit_log, whatever path issues it.
+_AUDIT_TRIGGERS = tuple(
+    f"CREATE TRIGGER IF NOT EXISTS audit_log_no_{op.lower()} BEFORE {op} ON audit_log "
+    "BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END"
+    for op in ("UPDATE", "DELETE")
+)
+
+
 def init_db(engine: Engine) -> None:
-    """Create the three tables if they are missing (idempotent)."""
+    """Create the three tables and the audit_log append-only triggers if missing (idempotent)."""
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        for ddl in _AUDIT_TRIGGERS:
+            conn.execute(text(ddl))
 
 
 @cache

@@ -5,9 +5,13 @@ helpers in `src.utils.pii_patterns`. Spoken digits ("four one one one ...", "1 2
 detected on a normalised view and projected back onto the original words; no other text is
 rewritten. Two redactor-only finders sit beside the shared table: an SSN context window (a
 9-digit run shortly after "ssn"/"social") and spoken emails ("jane dot doe at example dot com"),
-so the shared table stays strict for the intake metadata scan (ADR-014 addendum).
-`redact_transcript` redacts `full_text` and every segment independently. Logs carry counts
-per type only, never matched text.
+so the shared table stays strict for the intake metadata scan (ADR-014 addendum). A third
+redactor-only finder accepts spaces around SSN hyphens ("123-45 -6789"), which is how a
+Whisper pause looks once segments are joined.
+`redact_transcript` redacts `full_text` on its own. Each segment gets its own spans plus every
+span found on the joined segment view that overlaps it (a card or SSN split by a pause), mapped
+back onto that segment's piece; the union is replaced right to left once per segment (P1).
+Logs carry counts per type only, never matched text.
 """
 
 import logging
@@ -41,6 +45,8 @@ _SSN_CONTEXT = re.compile(
     r"\b(?:ssn|social(?:\s+security)?)\b(?:\s+(?:number|no\b\.?))?[?.!:,]?[^.!?\d]{0,40}$",
     re.IGNORECASE,
 )
+# SSN with optional spaces around its hyphens: "123-45 -6789" (a pause between segments).
+_LOOSE_SSN = re.compile(r"(?<!\d)\d{3}\s*-\s*\d{2}\s*-\s*\d{4}(?!\d)")
 _NINE_DIGITS = re.compile(r"(?<!\d)\d{9}(?!\d)")
 _SSN_LOOKBACK = 100
 
@@ -99,8 +105,9 @@ def _ssn_context_spans(text: str) -> list[Span]:
 
 
 def _view_spans(view: str) -> list[Span]:
-    """Shared-table matches plus the SSN context window, on one view of the text."""
-    return find_pii_spans(view) + _ssn_context_spans(view)
+    """Shared-table matches, the SSN context window and loose-hyphen SSNs, on one view."""
+    loose = [(m.start(), m.end(), "SSN") for m in _LOOSE_SSN.finditer(view)]
+    return find_pii_spans(view) + _ssn_context_spans(view) + loose
 
 
 def _spoken_email_spans(text: str) -> list[Span]:
@@ -126,20 +133,61 @@ def _merge_spans(spans: list[Span]) -> list[Span]:
     return kept
 
 
+def _union_spans(spans: list[Span]) -> list[Span]:
+    """Fuse overlapping spans into one, keeping the first span's label, so no raw piece is left."""
+    out: list[Span] = []
+    for start, end, key in sorted(spans, key=lambda s: (s[0], -s[1])):
+        if out and start < out[-1][1]:
+            out[-1] = (out[-1][0], max(end, out[-1][1]), out[-1][2])
+        else:
+            out.append((start, end, key))
+    return out
+
+
+def _all_spans(text: str) -> list[Span]:
+    """Every PII span in `text` from all finders, overlaps resolved (earlier start wins)."""
+    return _merge_spans(_view_spans(text) + _spoken_spans(text) + _spoken_email_spans(text))
+
+
 def redact_pii(text: str) -> RedactionResult:
     """Replace every PII match in `text` with `[REDACTED_<TYPE>]` in one right-to-left pass."""
-    spans = _merge_spans(_view_spans(text) + _spoken_spans(text) + _spoken_email_spans(text))
+    spans = _all_spans(text)
     counts = dict(Counter(key for _, _, key in spans))
     if spans:
         logger.debug("pii redacted: counts=%s", counts)
     return RedactionResult(replace_pii_spans(text, spans), bool(spans), counts)
 
 
+def _segment_texts_redacted(texts: list[str]) -> list[str]:
+    """Redact each text with its own spans plus the joined-view spans that overlap it.
+
+    Non-empty texts are joined with one space; a span found on the joined view is cut at each
+    segment boundary and every piece gets the span's label. Spans are collected first and
+    replaced once per segment, right to left (P1).
+    """
+    starts: list[int] = []
+    pos = 0
+    for text in texts:
+        starts.append(pos)
+        pos += len(text) + 1 if text else 0  # empty segments add no joining space
+    joined_spans = _all_spans(" ".join(text for text in texts if text))
+    out: list[str] = []
+    for text, offset in zip(texts, starts, strict=True):
+        clipped = [
+            (max(start, offset) - offset, min(end, offset + len(text)) - offset, key)
+            for start, end, key in joined_spans
+        ]
+        local = [(start, end, key) for start, end, key in clipped if start < end]
+        out.append(replace_pii_spans(text, _union_spans(_all_spans(text) + local)))
+    return out
+
+
 def redact_transcript(transcript: TranscriptionResult) -> TranscriptionResult:
-    """New transcript with `full_text` and each segment's text redacted independently."""
+    """New transcript with `full_text` and every segment redacted, cross-segment PII included."""
+    texts = _segment_texts_redacted([seg.text for seg in transcript.segments])
     segments = [
-        seg.model_copy(update={"text": redact_pii(seg.text).redacted_text})
-        for seg in transcript.segments
+        seg.model_copy(update={"text": text})
+        for seg, text in zip(transcript.segments, texts, strict=True)
     ]
     full = redact_pii(transcript.full_text)
     logger.info("transcript redacted: segments=%d counts=%s", len(segments), full.counts)

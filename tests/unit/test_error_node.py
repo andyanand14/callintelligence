@@ -138,3 +138,40 @@ def test_error_step_logs_reason_kind_without_text(caplog: pytest.LogCaptureFixtu
 def test_error_step_accepts_extra_kwargs() -> None:
     out = error_step({"error": "x"}, config=cfg(), llm_factory=None, on_retry=None)
     assert out["status"] == "failed"
+
+
+# --- S8a: REQ-SEC-05 edge cases ---
+def test_sec05_raw_text_only_in_segments_is_blanked() -> None:
+    raw = transcript().model_copy(update={"full_text": ""})  # PII lives in segments only
+    out = error_step({"intake": intake(), "transcription": raw, "error": "x"}, config=cfg())
+    assert SSN not in repr(out)
+    assert out["transcription"].segments == []
+
+
+def test_sec05_mid_failure_raw_transcription_without_redacted_is_blanked() -> None:
+    # A node after transcription failed before pii_redact_step set `redacted`.
+    state: PipelineState = {
+        "intake": intake(),
+        "transcription": transcript(),
+        "injection_matches": [],
+        "error": "PII redaction failed.",
+    }
+    out = error_step(state, config=cfg())
+    assert out["error"] == "PII redaction failed."
+    assert "redacted" not in out
+    assert out["transcription"].full_text == ""
+    assert out["transcription"].segments == []
+    assert SSN not in repr(out) and "social" not in repr(out)
+
+
+def test_sec05_redacted_set_keeps_segments_text() -> None:
+    clean = transcript("my social is [REDACTED_SSN] please")
+    state: PipelineState = {
+        "intake": intake(),
+        "transcription": clean,
+        "redacted": clean,
+        "error": "Summary failed.",
+    }
+    out = error_step(state, config=cfg())
+    assert out["transcription"].full_text == "my social is [REDACTED_SSN] please"
+    assert [s.text for s in out["transcription"].segments] == ["my social is [REDACTED_SSN] please"]

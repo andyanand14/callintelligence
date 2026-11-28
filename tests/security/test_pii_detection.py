@@ -234,12 +234,12 @@ def test_real_tiny_dotted_email() -> None:
 
 def test_real_tiny_full_paragraph() -> None:
     out = redact_pii(REAL_PARAGRAPH).redacted_text
+    assert out == (
+        "Okay, give me the new card number. It is [REDACTED_CREDIT_CARD] and it expires next"
+        " month. And can you also give me your social security number? It is [REDACTED_SSN]."
+        " Thank you. Sure, it is [REDACTED_EMAIL]. Goodbye."
+    )
     assert re.search(r"\d{13,}", out) is None
-    assert "1 2 3 4" not in out
-    assert "example.com" not in out
-    assert out.count("[REDACTED_CREDIT_CARD]") == 1
-    assert out.count("[REDACTED_SSN]") == 1
-    assert out.count("[REDACTED_EMAIL]") == 1
 
 
 @pytest.mark.parametrize(
@@ -305,3 +305,98 @@ def test_phone_still_phone_not_card() -> None:
     result = redact_pii("555-123-4567")
     assert result.counts == {"PHONE": 1}
     assert result.redacted_text == "[REDACTED_PHONE]"
+
+
+# --- S8a: PII split across segments by a Whisper pause (P1, P11, ADR-014 addendum 2) ---
+CROSS_SEGMENT = [
+    (
+        ["my card is 4111 1111", "1111 1111 thanks"],
+        "my card is [REDACTED_CREDIT_CARD] thanks",
+        ["my card is [REDACTED_CREDIT_CARD]", "[REDACTED_CREDIT_CARD] thanks"],
+    ),
+    (
+        ["my SSN is 123-45", "-6789"],
+        "my SSN is [REDACTED_SSN]",
+        ["my SSN is [REDACTED_SSN]", "[REDACTED_SSN]"],
+    ),
+    (
+        ["email jane dot doe at", "example dot com"],
+        "email [REDACTED_EMAIL]",
+        ["email [REDACTED_EMAIL]", "[REDACTED_EMAIL]"],
+    ),
+    (
+        ["phone five five five one two", "three four five six seven"],
+        "phone [REDACTED_PHONE]",
+        ["phone [REDACTED_PHONE]", "[REDACTED_PHONE]"],
+    ),
+    (
+        ["my social is", "123456789"],
+        "my social is [REDACTED_SSN]",
+        ["my social is", "[REDACTED_SSN]"],
+    ),
+]
+_RAW_PII = re.compile(r"\d|@|\bdot\b|\b(?:one|two|three|four|five|six|seven|eight|nine)\b")
+
+
+@pytest.mark.parametrize(("parts", "full", "segs"), CROSS_SEGMENT)
+def test_cross_segment_pii_redacted_in_every_segment(
+    parts: list[str], full: str, segs: list[str]
+) -> None:
+    out = redact_transcript(_transcript(parts))
+    assert out.full_text == full
+    assert [s.text for s in out.segments] == segs
+    for seg in out.segments:
+        assert _RAW_PII.search(seg.text) is None, seg.text
+        assert "example" not in seg.text and "jane" not in seg.text
+
+
+def test_cross_segment_span_over_three_segments() -> None:
+    out = redact_transcript(_transcript(["card 4111", "1111 1111", "1111 ok"]))
+    assert [s.text for s in out.segments] == [
+        "card [REDACTED_CREDIT_CARD]",
+        "[REDACTED_CREDIT_CARD]",
+        "[REDACTED_CREDIT_CARD] ok",
+    ]
+
+
+def test_cross_segment_merges_with_segment_own_spans() -> None:
+    # Segment 1 has its own email and the tail of a split card: both go, in one pass.
+    out = redact_transcript(_transcript(["card 4111 1111", "1111 1111 mail a@x.io"]))
+    assert [s.text for s in out.segments] == [
+        "card [REDACTED_CREDIT_CARD]",
+        "[REDACTED_CREDIT_CARD] mail [REDACTED_EMAIL]",
+    ]
+
+
+def test_segment_own_span_kept_when_join_hides_it() -> None:
+    # Joined, the spoken run is 12 digits long (no PII shape); alone, segment 1 is a phone.
+    out = redact_transcript(
+        _transcript(["one two", "five five five one two three four five six seven"])
+    )
+    assert out.segments[1].text == "[REDACTED_PHONE]"
+
+
+def test_segment_span_union_leaves_no_raw_piece() -> None:
+    # Own span starts first, joined span runs further: the union is redacted, never a gap.
+    assert pii_redactor._union_spans(
+        [(5, 12, "CREDIT_CARD"), (0, 8, "PHONE"), (20, 22, "SSN")]
+    ) == [
+        (0, 12, "PHONE"),
+        (20, 22, "SSN"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "text", ["my SSN is 123-45 -6789", "ssn 123 - 45 - 6789", "ssn 123- 45 -6789"]
+)
+def test_ssn_with_spaced_hyphens(text: str) -> None:
+    assert redact_pii(text).redacted_text.endswith("[REDACTED_SSN]")
+
+
+def test_cross_segment_empty_segment_stays_empty() -> None:
+    out = redact_transcript(_transcript(["card 4111 1111", "", "1111 1111"]))
+    assert [s.text for s in out.segments] == [
+        "card [REDACTED_CREDIT_CARD]",
+        "",
+        "[REDACTED_CREDIT_CARD]",
+    ]

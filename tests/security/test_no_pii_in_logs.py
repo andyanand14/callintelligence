@@ -86,14 +86,14 @@ def test_m3_flow_holds_no_pii_in_logs_audit_rows_or_cache(
 
     texts = [
         "Thank you for calling, how can I help?",
-        f"my SSN is {PLANTED[0]}, card 4539 1488 0343 6467, mail {PLANTED[2]}, phone {PLANTED[3]}",
+        f"my SSN is {PLANTED[0]}, card 4242 4242 4242 4242, mail {PLANTED[2]}, phone {PLANTED[3]}",
     ]
     model = fake_model([seg(t, i * 3, i * 3 + 2) for i, t in enumerate(texts)])
     monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
     source = Path(__file__).resolve().parents[2] / "data" / "samples" / "01_normal.mp3"
     named = tmp_path / f"{PLANTED[2]}.mp3"
     named.write_bytes(source.read_bytes())
-    planted = [*PLANTED, "4539 1488 0343 6467", "4539"]
+    planted = [*PLANTED, "4242 4242 4242 4242", "4242"]
     config = load_config({}, dotenv=False)
     with caplog.at_level(logging.DEBUG):
         view = analyze_call(

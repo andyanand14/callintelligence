@@ -407,7 +407,9 @@ def injection_check_step(
     """
     if state.get("error"):
         return state
-    names = detect_injection(state["transcription"].full_text).matched_patterns
+    transcript = state["transcription"]
+    segments = [segment.text for segment in transcript.segments]
+    names = detect_injection(transcript.full_text, segments).matched_patterns
     if names:
         _audit(db_engine, state["intake"].call_id, "injection_detected", {"patterns": names})
     return {**state, "injection_matches": names}
