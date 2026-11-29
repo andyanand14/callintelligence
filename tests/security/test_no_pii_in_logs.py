@@ -1,6 +1,7 @@
 """No raw PII in logs or audit rows (REQ-SEC-05, P11). Extended in M3 S6."""
 
 import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,22 @@ SENTENCE = (
 def _assert_clean(text: str) -> None:
     for value in PLANTED:
         assert value not in text
+
+
+# A lone card group counts only when standalone, so timings (0.004242…) and hex IDs don't match.
+_CARD_FRAGMENT = re.compile(r"(?<![\w-])4242(?![\w-])")
+
+
+def _has_card_fragment(text: str) -> bool:
+    return _CARD_FRAGMENT.search(text) is not None
+
+
+def test_card_fragment_check_ignores_timings_and_ids_but_catches_leaks() -> None:
+    # Regression: a timing float 0.004242… in repr(view) made the bare "4242" check flaky.
+    assert not _has_card_fragment("timings={'llm_qa': 0.004242391999994766}")
+    assert not _has_card_fragment("call_id=1f3a4242-0000 session=ab4242cd")
+    assert _has_card_fragment("card 4242 ends")
+    assert _has_card_fragment("last four: 4242.")
 
 
 def test_redact_and_detect_do_not_log_pii(caplog: pytest.LogCaptureFixture) -> None:
@@ -93,7 +110,7 @@ def test_m3_flow_holds_no_pii_in_logs_audit_rows_or_cache(
     source = Path(__file__).resolve().parents[2] / "data" / "samples" / "01_normal.mp3"
     named = tmp_path / f"{PLANTED[2]}.mp3"
     named.write_bytes(source.read_bytes())
-    planted = [*PLANTED, "4242 4242 4242 4242", "4242"]
+    planted = [*PLANTED, "4242 4242 4242 4242"]
     config = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
     with caplog.at_level(logging.DEBUG):
         view = analyze_call(
@@ -114,6 +131,7 @@ def test_m3_flow_holds_no_pii_in_logs_audit_rows_or_cache(
     for surface in surfaces:
         for value in planted:
             assert value not in surface
+        assert not _has_card_fragment(surface)
     assert "[REDACTED_SSN]" in view.transcript_text
 
 
