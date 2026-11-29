@@ -47,8 +47,8 @@ M ?= M0
 smoke: ## Live smoke checks (manual); URL=<url> M=M<n>
 	$(PY) scripts/smoke.py --milestone $(M) $(if $(URL),--url $(URL))
 
-eval: ## Eval harness (manual)
-	@echo "not yet, arrives at M4"
+eval: ## Eval harness (manual, spends your API quota)
+	$(PY) scripts/eval.py
 
 check-models: ## One tiny call per provider (manual)
 	@echo "not yet, arrives at M4"

@@ -99,3 +99,8 @@ def test_mutation_target_isolates_pytest_temp_and_cache_per_worker() -> None:
     recipe = _recipe("mutation")
     assert "no:cacheprovider" in recipe
     assert "basetemp" in recipe and "getpid()" in recipe and "tryfirst=True" in recipe
+
+
+def test_makefile_eval_target() -> None:
+    assert "$(PY) scripts/eval.py" in _recipe("eval")
+    assert "not yet" not in _recipe("eval")
