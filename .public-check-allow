@@ -30,3 +30,12 @@ src/utils/mock_fixtures/05_critical_violation.json WINDOW_TIME "timestamp_ref"
 # P3 weights table in the mock tests (graded technical constants the spec shares with the course text)
 tests/unit/test_llm_mock.py COURSE_TEXT "professionalism": 0.15
 tests/unit/test_llm_mock.py COURSE_TEXT "empathy": 0.20
+
+# Synthetic MM:SS-MM:SS call-timestamp ranges in the LLM transcript-block tests (not clock times)
+tests/unit/test_formatters.py WINDOW_TIME 00:00-00:01
+tests/unit/test_formatters.py WINDOW_TIME 00:02-00:03
+tests/unit/test_summarization.py WINDOW_TIME 00:02-00:03
+# Summary field names listed in the prompt test (graded technical names the spec shares with the course text)
+tests/unit/test_prompts.py COURSE_TEXT "call_purpose",
+.public-check-allow WINDOW_TIME 00:00-00:01
+.public-check-allow WINDOW_TIME 00:02-00:03

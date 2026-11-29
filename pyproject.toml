@@ -46,6 +46,7 @@ include = ["src*"]
 
 [tool.setuptools.package-data]
 "src.utils" = ["mock_fixtures/*.json"]  # mock LLM fixtures ship with the package (M4)
+"src.agents" = ["prompts/*.md"]  # LLM prompts (P7)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

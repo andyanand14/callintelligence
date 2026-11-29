@@ -35,6 +35,7 @@ def repo(tmp_path: Path) -> Path:
     _git(r, "config", "user.name", "t")
     _git(r, "config", "user.email", "t@example.com")
     _git(r, "config", "commit.gpgsign", "false")
+    _git(r, "config", "tag.gpgsign", "false")  # hermetic: global signing must not leak in
     for rel in ["src/pkg/mod.py", "app.py", "pyproject.toml", "requirements.lock", "Dockerfile"]:
         _write(r, rel)
     _write(r, ".dockerignore", ".git\n")

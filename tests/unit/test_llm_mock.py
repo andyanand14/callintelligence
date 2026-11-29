@@ -10,6 +10,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from src.agents.summarization import SummaryLLMOutput
 from src.graph.state import QAScoreResult, SummaryResult
 from src.utils.config import load_config
 from src.utils.llm_factory import LLMCallError, MockChatModel, get_llm, invoke_structured
@@ -32,17 +33,6 @@ NAMES = [
     "05_critical_violation",
     "06_short_efficient",
 ]
-
-
-class SummaryLLMOutput(BaseModel):
-    """Stand-in for the S3 class: the fixture key is the schema's class name."""
-
-    call_purpose: str
-    key_discussion_points: list[str]
-    action_items: list[dict[str, Any]]
-    resolution_status: str
-    sentiment_trajectory: str
-    entities: list[dict[str, Any]]
 
 
 class QALLMOutput(BaseModel):
