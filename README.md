@@ -162,8 +162,9 @@ LLM providers (set `LLM_PROVIDER`; the matching key goes in your local env file,
 | `LLM_PROVIDER` | Key variable | Model variable (default) | Notes |
 |---|---|---|---|
 | `groq` (default) | `GROQ_API_KEY` | `GROQ_MODEL` (`openai/gpt-oss-120b`) | Free tier, about 8K tokens per minute |
-| `gemini` | `GOOGLE_API_KEY` | `GEMINI_MODEL` (`gemini-3.6-flash`) | Free tier, low requests per minute |
+| `gemini` | `GOOGLE_API_KEY` | `GEMINI_MODEL` (`gemini-3.5-flash-lite`) | Default provider. Free tier; Lite models answer in about 1 s, full Flash models are often overloaded |
 | `openai` | `OPENAI_API_KEY` | `OPENAI_MODEL` (`gpt-4o`) | Paid |
+| `anthropic` | `ANTHROPIC_API_KEY` | `ANTHROPIC_MODEL` (`claude-haiku-5-5`) | Paid only, no free tier; Haiku is the cheapest Claude tier |
 | `mock` | none | none | Fixtures for CI and Docker smoke tests only; never a real analysis |
 
 Switching provider is a restart with a different `LLM_PROVIDER`; the app never falls back to

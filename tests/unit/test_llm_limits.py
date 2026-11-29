@@ -95,6 +95,7 @@ def test_no_truncation_warning_when_it_fits(caplog: pytest.LogCaptureFixture) ->
             "max_output_tokens",
         ),
         ("groq", "GROQ_API_KEY", "langchain_groq.ChatGroq", "max_tokens"),
+        ("anthropic", "ANTHROPIC_API_KEY", "langchain_anthropic.ChatAnthropic", "max_tokens"),
     ],
 )
 def test_max_tokens_reaches_provider(

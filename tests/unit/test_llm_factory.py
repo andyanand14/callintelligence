@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from langchain_anthropic import ChatAnthropic
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
@@ -19,6 +20,7 @@ KEYS = {
     "OPENAI_API_KEY": "fake-openai-key-0001",
     "GOOGLE_API_KEY": "fake-google-key-0002",
     "GROQ_API_KEY": "fake-groq-key-0003",
+    "ANTHROPIC_API_KEY": "fake-anthropic-key-0004",
 }
 # provider -> (class path to patch, key env var, model attr, output-cap kwarg)
 PROVIDERS = {
@@ -30,6 +32,12 @@ PROVIDERS = {
         "max_output_tokens",
     ),
     "groq": ("langchain_groq.ChatGroq", "GROQ_API_KEY", "groq_model", "max_tokens"),
+    "anthropic": (
+        "langchain_anthropic.ChatAnthropic",
+        "ANTHROPIC_API_KEY",
+        "anthropic_model",
+        "max_tokens",
+    ),
 }
 
 
@@ -48,6 +56,23 @@ def test_mf_2_provider_class_gemini() -> None:
 
 def test_mf_3_provider_class_groq() -> None:
     assert isinstance(get_llm("groq", config=_cfg()), ChatGroq)
+
+
+def test_mf_4_provider_class_anthropic() -> None:
+    assert isinstance(get_llm("anthropic", config=_cfg()), ChatAnthropic)
+
+
+def test_anthropic_real_client_gets_our_settings() -> None:
+    """The real class accepts our kwargs under its aliases; building it makes no network call."""
+    cfg = _cfg(LLM_TIMEOUT_SECONDS="42", LLM_TEMPERATURE="0.3", LLM_MAX_TOKENS="777")
+    client = get_llm("anthropic", config=cfg)
+    assert isinstance(client, ChatAnthropic)
+    assert client.model == cfg.anthropic_model
+    assert client.max_tokens == 777
+    assert client.max_retries == 0  # P7
+    assert client.default_request_timeout == 42
+    assert client.temperature is None  # no sampling parameter for Claude (ADR-019)
+    assert KEYS["ANTHROPIC_API_KEY"] not in repr(client)
 
 
 def test_unknown_provider_value_error() -> None:
@@ -81,7 +106,11 @@ def test_constructor_kwargs(provider: str) -> None:
     assert kwargs["model"] == getattr(cfg, model_attr)
     assert kwargs["api_key"] == KEYS[var]
     assert kwargs["timeout"] == 42
-    assert kwargs["temperature"] == 0.3
+    if provider == "anthropic":
+        # Claude 5.x models reject any sampling parameter (400), so none is sent (ADR-019).
+        assert "temperature" not in kwargs
+    else:
+        assert kwargs["temperature"] == 0.3
     assert kwargs[cap_kwarg] == 777
     assert kwargs["max_retries"] == 0  # P7: our loop is the only retry layer
 
@@ -111,23 +140,34 @@ def test_config_loaded_when_not_given(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_model_defaults_follow_adr_018() -> None:
     cfg = load_config({}, dotenv=False)
-    assert (cfg.openai_model, cfg.gemini_model, cfg.groq_model) == (
+    assert (cfg.openai_model, cfg.gemini_model, cfg.groq_model, cfg.anthropic_model) == (
         "gpt-4o",
-        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
         "openai/gpt-oss-120b",
+        "claude-haiku-5-5",
     )
 
 
 def test_no_hardcoded_model_names() -> None:
     """P9: model names come from config, never from a literal in the factory."""
     source = Path(llm_factory.__file__).read_text()
-    pattern = re.compile(r"gpt-|gemini-|llama|gpt-oss|qwen|flash", re.IGNORECASE)
+    pattern = re.compile(
+        r"gpt-|gemini-|llama|gpt-oss|qwen|flash|claude|haiku|sonnet|opus", re.IGNORECASE
+    )
     literals = [
         node.value
         for node in ast.walk(ast.parse(source))
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     ]
     assert [s for s in literals if pattern.search(s)] == []
+
+
+def test_anthropic_key_never_logged(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG):
+        get_llm("anthropic", config=_cfg())
+    assert "anthropic" in caplog.text and _cfg().anthropic_model in caplog.text
+    for key in KEYS.values():
+        assert key not in caplog.text
 
 
 def test_key_never_logged(caplog: pytest.LogCaptureFixture) -> None:

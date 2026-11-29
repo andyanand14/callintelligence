@@ -7,6 +7,8 @@ import logging
 from typing import Any
 from unittest.mock import MagicMock, create_autospec
 
+import anthropic
+import httpx
 import pytest
 from langchain_core.exceptions import (
     ContextOverflowError,
@@ -32,6 +34,7 @@ from src.utils.llm_factory import (
     _is_rate_limit,
     _is_retryable,
     invoke_structured,
+    structured_runnable,
 )
 
 
@@ -80,6 +83,32 @@ def scripted(*outcomes: object) -> tuple[Any, MagicMock]:
 def run(llm: Any, **kwargs: Any) -> tuple[Out, dict[str, Any]]:
     kwargs.setdefault("max_retries", 3)
     return invoke_structured(llm, Out, MESSAGES, error_cls=FakeCallError, **kwargs)
+
+
+def test_structured_output_uses_json_schema_for_anthropic() -> None:
+    """Claude 5.x rejects forced tool calls, so Anthropic uses native structured output."""
+    from langchain_anthropic import ChatAnthropic
+
+    llm = create_autospec(ChatAnthropic, instance=True)
+    runnable = MagicMock()
+    runnable.invoke.return_value = {"parsed": Out(score=1, label="ok"), "raw": AIMessage("")}
+    llm.with_structured_output.return_value = runnable
+    run(llm)
+    assert llm.with_structured_output.call_args.kwargs["method"] == "json_schema"
+
+
+def test_structured_output_default_method_for_other_providers() -> None:
+    llm, runnable = scripted({"parsed": Out(score=1, label="ok"), "raw": AIMessage("")})
+    run(llm)
+    assert "method" not in llm.with_structured_output.call_args.kwargs
+
+
+def test_structured_runnable_helper_matches() -> None:
+    from langchain_anthropic import ChatAnthropic
+
+    llm = create_autospec(ChatAnthropic, instance=True)
+    structured_runnable(llm, Out)
+    assert llm.with_structured_output.call_args.kwargs == {"method": "json_schema"}
 
 
 def validation_error() -> ValidationError:
@@ -133,6 +162,74 @@ def test_retryable(exc: Exception) -> None:
 )
 def test_not_retryable(exc: Exception) -> None:
     assert _is_retryable(exc) is False
+
+
+def _anthropic_status(cls: type[anthropic.APIStatusError], status: int) -> Exception:
+    """A real Anthropic SDK status error, built offline from a synthetic httpx response."""
+    request = httpx.Request("POST", "https://anthropic.invalid/v1/messages")
+    response = httpx.Response(status, request=request)
+    return cls("provider said no", response=response, body=None)
+
+
+def _anthropic_timeout() -> Exception:
+    return anthropic.APITimeoutError(request=httpx.Request("POST", "https://anthropic.invalid"))
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        _anthropic_status(anthropic.RateLimitError, 429),
+        _anthropic_status(anthropic.InternalServerError, 500),
+        _anthropic_status(anthropic.InternalServerError, 503),
+        _anthropic_status(anthropic.InternalServerError, 529),  # overloaded
+        _anthropic_timeout(),
+        anthropic.APIConnectionError(request=httpx.Request("POST", "https://anthropic.invalid")),
+    ],
+)
+def test_anthropic_errors_retryable(exc: Exception) -> None:
+    assert _is_retryable(exc) is True
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        _anthropic_status(anthropic.AuthenticationError, 401),
+        _anthropic_status(anthropic.PermissionDeniedError, 403),
+        _anthropic_status(anthropic.BadRequestError, 400),
+        _anthropic_status(anthropic.NotFoundError, 404),
+    ],
+)
+def test_anthropic_errors_not_retryable(exc: Exception) -> None:
+    assert _is_retryable(exc) is False
+
+
+def test_anthropic_429_is_rate_limit_and_others_are_not() -> None:
+    assert _is_rate_limit(_anthropic_status(anthropic.RateLimitError, 429))
+    assert not _is_rate_limit(_anthropic_status(anthropic.InternalServerError, 529))
+    assert not _is_rate_limit(_anthropic_status(anthropic.AuthenticationError, 401))
+
+
+def test_anthropic_401_fails_fast_without_sleeping(sleep_calls: list[float]) -> None:
+    llm, runnable = scripted(_anthropic_status(anthropic.AuthenticationError, 401), ok())
+    with pytest.raises(FakeCallError):
+        run(llm)
+    assert runnable.invoke.call_count == 1
+    assert sleep_calls == []
+
+
+def test_anthropic_529_then_success(sleep_calls: list[float]) -> None:
+    llm, runnable = scripted(_anthropic_status(anthropic.InternalServerError, 529), ok())
+    parsed, meta = run(llm)
+    assert parsed == GOOD and meta["attempts"] == 2
+    assert sleep_calls == [1]
+
+
+def test_anthropic_repeated_429_says_rate_limited(sleep_calls: list[float]) -> None:
+    llm, _ = scripted(*[_anthropic_status(anthropic.RateLimitError, 429)] * 4)
+    with pytest.raises(FakeCallError) as info:
+        run(llm)
+    assert str(info.value) == RATE_LIMITED
+    assert info.value.rate_limited is True
 
 
 def test_rate_limit_family() -> None:

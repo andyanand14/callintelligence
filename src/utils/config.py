@@ -25,15 +25,18 @@ SPACE_DB_PATH = "/tmp/calls.db"  # ephemeral Space disk (SPEC §11)
 
 # 2026-11-28 ADR-018: gemini-2.5-flash retires 2026-12-01; llama-3.3-70b-versatile retired on Groq
 # 2026-08-16. New defaults below; confirm with `make check-models`.
-GEMINI_MODEL_DEFAULT = "gemini-3.6-flash"
+GEMINI_MODEL_DEFAULT = "gemini-3.5-flash-lite"
 GROQ_MODEL_DEFAULT = "openai/gpt-oss-120b"
+# 2026-11-29 ADR-019: Anthropic is paid only; Haiku is its cheapest tier. Confirm with
+# `make check-models`.
+ANTHROPIC_MODEL_DEFAULT = "claude-haiku-5-5"
 
 _BYTES_PER_MB = 1_048_576
 _MAX_FILE_SIZE_MB_LIMIT = 50
 _TRUE = frozenset({"true", "1", "yes"})
 _FALSE = frozenset({"false", "0", "no"})
 
-_PROVIDERS = ("openai", "gemini", "groq", "mock")
+_PROVIDERS = ("openai", "gemini", "groq", "anthropic", "mock")
 _WHISPER_SIZES = ("tiny", "base", "small", "large-v3")
 _WHISPER_DEVICES = ("auto", "cpu", "cuda")
 _APP_ENVS = ("local", "docker", "space")
@@ -139,9 +142,11 @@ class Config:
     openai_api_key: str | None = field(repr=False)
     google_api_key: str | None = field(repr=False)
     groq_api_key: str | None = field(repr=False)
+    anthropic_api_key: str | None = field(repr=False)
     openai_model: str
     gemini_model: str
     groq_model: str
+    anthropic_model: str
     llm_timeout_seconds: int
     max_retries_per_node: int
     llm_temperature: float
@@ -190,13 +195,15 @@ def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) ->
     e = _merged_env(env, dotenv)
     app_env = _app_env(e)
     config = Config(
-        llm_provider=_choice(e, "LLM_PROVIDER", _PROVIDERS, "groq"),
+        llm_provider=_choice(e, "LLM_PROVIDER", _PROVIDERS, "gemini"),
         openai_api_key=_optional(e, "OPENAI_API_KEY"),
         google_api_key=_optional(e, "GOOGLE_API_KEY"),
         groq_api_key=_optional(e, "GROQ_API_KEY"),
+        anthropic_api_key=_optional(e, "ANTHROPIC_API_KEY"),
         openai_model=_text(e, "OPENAI_MODEL", "gpt-4o"),
         gemini_model=_text(e, "GEMINI_MODEL", GEMINI_MODEL_DEFAULT),
         groq_model=_text(e, "GROQ_MODEL", GROQ_MODEL_DEFAULT),
+        anthropic_model=_text(e, "ANTHROPIC_MODEL", ANTHROPIC_MODEL_DEFAULT),
         llm_timeout_seconds=_int(e, "LLM_TIMEOUT_SECONDS", 60),
         max_retries_per_node=_int(e, "MAX_RETRIES_PER_NODE", 3, minimum=0),
         llm_temperature=_float(e, "LLM_TEMPERATURE", 0.0, low=0.0, high=2.0),

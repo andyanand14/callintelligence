@@ -22,7 +22,7 @@ Built as a LangGraph pipeline with a Gradio UI.
 - **Pipeline:** LangGraph, faster-whisper, Pydantic v2
 - **Storage:** SQLite + SQLAlchemy
 - **UI and reports:** Gradio 5, ReportLab, mutagen
-- **LLM providers:** langchain-openai, langchain-google-genai, langchain-groq; LangSmith tracing optional
+- **LLM providers:** langchain-openai, langchain-google-genai, langchain-groq, langchain-anthropic; LangSmith tracing optional
 - **Tooling:** pytest (+ pytest-cov, pytest-socket, pytest-randomly, mutmut), ruff + pre-commit + gitleaks, pip-audit
 - **Container:** Docker on python:3.11-slim (pinned by digest) with ffmpeg
 

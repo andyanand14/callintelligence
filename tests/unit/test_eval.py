@@ -360,6 +360,12 @@ def test_default_limits_follow_the_adr() -> None:
     assert ev.PROVIDER_LIMITS["groq"] == (30, 8000)
 
 
+def test_anthropic_has_a_conservative_assumed_limit() -> None:
+    assert ev.PROVIDER_LIMITS["anthropic"] == (50, None)
+    assert "anthropic" in ev.CHECK_PROVIDERS
+    assert "anthropic" in ev.parse_args(["--provider", "anthropic"]).provider
+
+
 def test_aborts_at_1_5x_tokens(whisper: SimpleNamespace, tmp_path: Path) -> None:
     plan = Plan(tokens=10000)  # 20000 per analysis; limit 1.5 x (5 x 2 x 3000) = 45000
     out = tmp_path / "eval.md"
@@ -531,6 +537,7 @@ def test_check_models_skips_without_key(capsys: pytest.CaptureFixture[str]) -> N
     assert code == 0
     assert "openai: skipped: no key" in out
     assert "gemini: skipped: no key" in out
+    assert "anthropic: skipped: no key" in out
     assert re.search(r"groq .* OK \d+\.\ds", out)
 
 
@@ -540,7 +547,21 @@ def test_check_models_no_keys_calls_nothing(capsys: pytest.CaptureFixture[str]) 
 
     code, out = _check({}, factory, capsys)
     assert code == 0
-    assert out.count("skipped: no key") == 3
+    assert out.count("skipped: no key") == 4
+
+
+def test_check_models_anthropic_with_key(capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[tuple[str, str | None]] = []
+
+    def factory(**kw: Any) -> Any:
+        calls.append((kw["provider"], kw.get("model")))
+        return _ScriptedLLM(ev.ModelCheck(ok=True))
+
+    code, out = _check({"ANTHROPIC_API_KEY": FAKE_KEY}, factory, capsys)
+    assert code == 0
+    assert [p for p, _ in calls] == ["anthropic"]
+    assert re.search(r"anthropic claude-haiku-5-5 OK \d+\.\ds", out)
+    assert FAKE_KEY not in out
 
 
 def test_check_models_uses_one_tiny_structured_call(capsys: pytest.CaptureFixture[str]) -> None:
@@ -590,6 +611,7 @@ def test_check_models_never_prints_key(
         "OPENAI_API_KEY": FAKE_KEY,
         "GOOGLE_API_KEY": FAKE_KEY + "g",
         "GROQ_API_KEY": FAKE_KEY + "q",
+        "ANTHROPIC_API_KEY": FAKE_KEY + "a",
     }
     failing = _ScriptedLLM(error=RuntimeError(FAKE_KEY))
     with caplog.at_level("DEBUG"):

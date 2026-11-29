@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """LLM eval harness v1 (SPEC §16.3, REQ-EVAL-01). Manual: it spends the learner's API quota.
 
-Usage: scripts/eval.py [--provider {openai,gemini,groq,mock}] [--yes] [--out PATH] [--runs N]
-                       [--rpm N] [--tpm N]
+Usage: scripts/eval.py [--provider {openai,gemini,groq,anthropic,mock}] [--yes] [--out PATH]
+                       [--runs N] [--rpm N] [--tpm N]
 
 Runs the five LLM samples N times (default 3) through ``analyze_call`` with a counting wrapper
 around ``get_llm``, plus sample 04 once (the injection block must hold and make zero LLM calls).
@@ -43,7 +43,7 @@ if str(ROOT) not in sys.path:  # `python scripts/eval.py` puts scripts/ first, n
 from src.agents.qa_scoring import DIMENSION_WEIGHTS  # noqa: E402
 from src.services.pipeline import CallView, analyze_call  # noqa: E402
 from src.utils.config import Config, load_config  # noqa: E402
-from src.utils.llm_factory import RATE_LIMITED, LLMConfigError, get_llm  # noqa: E402
+from src.utils.llm_factory import RATE_LIMITED, LLMConfigError, get_llm, structured_runnable  # noqa: E402
 
 logger = logging.getLogger("eval")
 
@@ -79,6 +79,8 @@ PROVIDER_LIMITS: dict[str, tuple[int | None, int | None]] = {
     "groq": (30, 8000),
     "gemini": (10, None),
     "openai": (60, None),
+    # anthropic is an assumption (limits vary per account tier); override with --rpm / --tpm
+    "anthropic": (50, None),
     "mock": (None, None),
 }
 STAGES = ("transcription", "injection_check", "pii_redaction", "summarize_and_qa")
@@ -536,6 +538,7 @@ CHECK_PROVIDERS = {
     "openai": ("openai_api_key", "openai_model"),
     "gemini": ("google_api_key", "gemini_model"),
     "groq": ("groq_api_key", "groq_model"),
+    "anthropic": ("anthropic_api_key", "anthropic_model"),
 }
 
 
@@ -557,8 +560,8 @@ def check_models(
         label = f"{provider} {getattr(config, model_attr)}"
         started = clock()
         try:
-            result = (
-                factory(provider=provider).with_structured_output(ModelCheck).invoke(CHECK_PROMPT)
+            result = structured_runnable(factory(provider=provider), ModelCheck).invoke(
+                CHECK_PROMPT
             )
         except Exception as exc:  # noqa: BLE001 - class name only: messages can carry request data
             print(f"{label} FAIL {type(exc).__name__}")

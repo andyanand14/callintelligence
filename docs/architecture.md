@@ -109,7 +109,8 @@ transcript (redacted) + summary context  -> qa_scoring -> QAScoreResult (overall
   layer (provider clients are built with `max_retries=0`). It retries only retryable errors with a
   `min(2**attempt, 10)` second backoff, and feeds a Pydantic validation error back into the prompt.
   Auth and bad-request errors fail at once; repeated 429s end in a "rate limited" error. The
-  provider never changes silently.
+  provider never changes silently. `get_llm` builds openai, gemini, groq or anthropic clients (or the
+  mock), chosen by `LLM_PROVIDER`.
 
 ```mermaid
 sequenceDiagram

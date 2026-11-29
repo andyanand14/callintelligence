@@ -25,9 +25,11 @@ SPEC_VARS: dict[str, str] = {
     "OPENAI_API_KEY": "openai_api_key",
     "GOOGLE_API_KEY": "google_api_key",
     "GROQ_API_KEY": "groq_api_key",
+    "ANTHROPIC_API_KEY": "anthropic_api_key",
     "OPENAI_MODEL": "openai_model",
     "GEMINI_MODEL": "gemini_model",
     "GROQ_MODEL": "groq_model",
+    "ANTHROPIC_MODEL": "anthropic_model",
     "LLM_TIMEOUT_SECONDS": "llm_timeout_seconds",
     "MAX_RETRIES_PER_NODE": "max_retries_per_node",
     "LLM_TEMPERATURE": "llm_temperature",
@@ -62,6 +64,7 @@ _SECRET_VARS = (
     "OPENAI_API_KEY",
     "GOOGLE_API_KEY",
     "GROQ_API_KEY",
+    "ANTHROPIC_API_KEY",
     "LANGCHAIN_API_KEY",
     "DB_ENCRYPTION_KEY",
     "SESSION_ID_SALT",
@@ -81,10 +84,11 @@ def test_every_spec_var_is_a_field() -> None:
 
 def test_defaults_with_empty_env() -> None:
     c = _load()
-    assert c.llm_provider == "groq"
+    assert c.llm_provider == "gemini"
     assert c.openai_model == "gpt-4o"
-    assert c.gemini_model == GEMINI_MODEL_DEFAULT == "gemini-3.6-flash"
+    assert c.gemini_model == GEMINI_MODEL_DEFAULT == "gemini-3.5-flash-lite"
     assert c.groq_model == "openai/gpt-oss-120b"
+    assert c.anthropic_model == "claude-haiku-5-5"
     assert (c.llm_timeout_seconds, c.max_retries_per_node) == (60, 3)
     assert (c.llm_temperature, c.llm_max_tokens, c.llm_max_transcript_chars) == (0.0, 2048, 60000)
     assert (c.whisper_model_size, c.whisper_device, c.whisper_beam_size) == ("tiny", "auto", 1)
@@ -103,6 +107,7 @@ def test_defaults_with_empty_env() -> None:
         "openai_api_key",
         "google_api_key",
         "groq_api_key",
+        "anthropic_api_key",
         "db_encryption_key",
         "langchain_api_key",
         "hf_space_id",
@@ -145,7 +150,7 @@ def test_valid_overrides_are_parsed() -> None:
 
 def test_blank_value_counts_as_unset() -> None:
     c = _load({"LLM_PROVIDER": "  ", "GROQ_API_KEY": "", "MAX_FILE_SIZE_MB": ""})
-    assert c.llm_provider == "groq"
+    assert c.llm_provider == "gemini"
     assert c.groq_api_key is None
     assert c.max_file_size_mb == 50
 
@@ -161,7 +166,7 @@ def test_show_progress_falsy(raw: str) -> None:
 
 
 INVALID: list[tuple[str, str]] = [
-    ("LLM_PROVIDER", "anthropic"),
+    ("LLM_PROVIDER", "mistral"),
     ("WHISPER_MODEL_SIZE", "huge"),
     ("WHISPER_DEVICE", "tpu"),
     ("APP_ENV", "prod"),
@@ -206,10 +211,16 @@ def test_secret_values_never_in_message_or_repr() -> None:
     for secret in SECRETS.values():
         assert secret not in text
     assert c.groq_api_key == SECRETS["GROQ_API_KEY"]  # still readable by code
+    assert c.anthropic_api_key == SECRETS["ANTHROPIC_API_KEY"]
     with pytest.raises(ConfigError) as exc:
         _load({**SECRETS, "LLM_PROVIDER": "nope"})
     for secret in SECRETS.values():
         assert secret not in str(exc.value)
+
+
+def test_anthropic_provider_and_model_accepted() -> None:
+    c = _load({"LLM_PROVIDER": "anthropic", "ANTHROPIC_MODEL": "claude-other"})
+    assert (c.llm_provider, c.anthropic_model) == ("anthropic", "claude-other")
 
 
 def test_frozen() -> None:
@@ -263,7 +274,7 @@ def test_dotenv_default_reads_os_environ(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_dotenv_missing_file_is_fine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config_module, "DOTENV_PATH", tmp_path / "absent")
-    assert load_config({}).llm_provider == "groq"
+    assert load_config({}).llm_provider == "gemini"
 
 
 def test_dotenv_path_is_repo_root_not_cwd() -> None:
@@ -272,7 +283,7 @@ def test_dotenv_path_is_repo_root_not_cwd() -> None:
 
 def test_dotenv_false_ignores_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config_module, "DOTENV_PATH", _write(tmp_path / "dot", "LLM_PROVIDER=mock"))
-    assert load_config({}, dotenv=False).llm_provider == "groq"
+    assert load_config({}, dotenv=False).llm_provider == "gemini"
 
 
 def test_dotenv_value_is_validated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

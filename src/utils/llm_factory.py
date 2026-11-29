@@ -1,6 +1,6 @@
 """LLM provider factory and the one shared structured-output retry loop (SPEC §6, REQ-LLM-05/06).
 
-- ``get_llm`` builds a chat client for openai, gemini or groq, or the deterministic mock.
+- ``get_llm`` builds a chat client for openai, gemini, groq or anthropic, or the deterministic mock.
   Every client gets ``max_retries=0`` so ``invoke_structured`` is the only retry layer (P7).
 - ``_is_retryable`` / ``_is_rate_limit`` classify provider errors.
 - ``invoke_structured`` retries with ``min(2**attempt, 10)`` s backoff on retryable errors only.
@@ -57,6 +57,7 @@ _PROVIDERS = {
     "openai": ("openai_api_key", "OPENAI_API_KEY", "openai_model"),
     "gemini": ("google_api_key", "GOOGLE_API_KEY", "gemini_model"),
     "groq": ("groq_api_key", "GROQ_API_KEY", "groq_model"),
+    "anthropic": ("anthropic_api_key", "ANTHROPIC_API_KEY", "anthropic_model"),
 }
 
 
@@ -146,7 +147,9 @@ def get_llm(
     if name == "mock":
         return MockChatModel(fixture_key=fixture_key)  # no key, no network
     if name not in _PROVIDERS:
-        raise ValueError(f"Unknown LLM provider: {name!r}. Use openai, gemini, groq or mock")
+        raise ValueError(
+            f"Unknown LLM provider: {name!r}. Use openai, gemini, groq, anthropic or mock"
+        )
     key_attr, key_var, model_attr = _PROVIDERS[name]
     api_key = getattr(cfg, key_attr)
     if not api_key:
@@ -169,6 +172,12 @@ def get_llm(
         from langchain_google_genai import ChatGoogleGenerativeAI
 
         return ChatGoogleGenerativeAI(**common, max_output_tokens=cfg.llm_max_tokens)
+    if name == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        # Newer Anthropic models reject any sampling parameter with a 400 (ADR-019): none is sent.
+        common.pop("temperature")
+        return ChatAnthropic(**common, max_tokens=cfg.llm_max_tokens)
     from langchain_groq import ChatGroq
 
     return ChatGroq(**common, max_tokens=cfg.llm_max_tokens)
@@ -228,6 +237,21 @@ def _unwrap(result: dict[str, Any]) -> BaseModel:
     return parsed
 
 
+def structured_runnable(
+    llm: BaseChatModel, schema: type[BaseModel], **kwargs: Any
+) -> Runnable[Any, Any]:
+    """``llm.with_structured_output(schema)``; Anthropic uses its native JSON-schema output.
+
+    Newer Anthropic models reject the forced tool call LangChain uses by default (ADR-019), so an
+    Anthropic client gets ``method="json_schema"`` (the API's ``output_config.format``).
+    """
+    from langchain_anthropic import ChatAnthropic
+
+    if isinstance(llm, ChatAnthropic):
+        kwargs["method"] = "json_schema"
+    return llm.with_structured_output(schema, **kwargs)
+
+
 def invoke_structured(
     llm: BaseChatModel,
     schema: type[BaseModel],
@@ -244,7 +268,7 @@ def invoke_structured(
     non-retryable error, or once the retries are used up. ``sleep`` defaults to ``time.sleep``,
     looked up at call time.
     """
-    runnable = llm.with_structured_output(schema, include_raw=True)
+    runnable = structured_runnable(llm, schema, include_raw=True)
     pause = sleep or time.sleep
     base = list(messages)
     convo = base

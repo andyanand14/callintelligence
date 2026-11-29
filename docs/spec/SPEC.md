@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.33 · 2026-11-28 |
+| **Version** | 1.35 · 2026-11-29 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -95,7 +95,7 @@ Each requirement has an ID, a source, **one owning milestone** (the gate that mu
 | REQ-LLM-02 ✱ | QA output is `QAScoreResult`: 5 dimensions scored 1–5, with justifications citing `MM:SS` timestamps, plus compliance flags carrying a severity | RD 5.5, RB4 | M4 | `tests/unit/test_qa_scoring.py` |
 | REQ-LLM-03 ✱ | `overall_score` is recomputed in Python from `DIMENSION_WEIGHTS` (§9). The LLM's value is discarded | RD §4, RB4 | M4 | `tests/unit/test_qa_scoring.py::test_overall_recomputed` (all 5s with LLM 3.0 → 5.0; mixed scores) |
 | REQ-LLM-04 ✱ | The summary result is passed into the QA prompt as context. In M4 (before the graph exists) the Analyze path in `services/pipeline.py` calls `detect_injection` and `redact_transcript` **before** any LLM call; P1/P2 break-check tests are required at M4 | RD 5.5, RB4 | M4 | `tests/unit/test_qa_scoring.py::test_summary_in_prompt`, `tests/integration/test_pipeline_order.py` |
-| REQ-LLM-05 ✱ | `get_llm(provider, model, timeout)` supports openai, gemini and groq (plus `mock`), chosen by `LLM_PROVIDER`. Models and timeout come from env. `temperature` comes from `LLM_TEMPERATURE` (default 0). The optional `fixture_key` argument is used only by `mock` (§6) and ignored by real providers. | RD 5.5, RB4 | M4 | `tests/unit/test_llm_factory.py`: right class per provider (`ChatOpenAI`, `ChatGoogleGenerativeAI`, `ChatGroq`, mock); unknown provider → `ValueError`; missing key → error naming the env var, never its value; model, timeout, `max_tokens` and temperature reach the constructor |
+| REQ-LLM-05 ✱ | `get_llm(provider, model, timeout)` supports openai, gemini, groq and anthropic (plus `mock`), chosen by `LLM_PROVIDER`. Models and timeout come from env. `temperature` comes from `LLM_TEMPERATURE` (default 0). The optional `fixture_key` argument is used only by `mock` (§6) and ignored by real providers. | RD 5.5, RB4 | M4 | `tests/unit/test_llm_factory.py`: right class per provider (`ChatOpenAI`, `ChatGoogleGenerativeAI`, `ChatGroq`, `ChatAnthropic`, mock); unknown provider → `ValueError`; missing key → error naming the env var, never its value; model, timeout, `max_tokens` and temperature reach the constructor |
 | REQ-LLM-06 ✱ | Retry (P7): backoff `min(2**attempt,10)` s, `MAX_RETRIES_PER_NODE` (default 3) retries after the first call, **only** on retryable errors: 429, 5xx, timeout (including connection errors), invalid structured output. On a validation failure the next prompt includes the Pydantic error. Auth (401/403) and 400 fail at once. Repeated 429s end in a clear "rate limited" error. Never switch providers. When attempts run out it raises `SummarizationError` / `QAScoringError`. "Invalid structured output" means `OutputParserException`, a Pydantic `ValidationError`, or a `None` result. One helper, `_is_retryable(exc)` in `utils/llm_factory.py`, classifies errors; unclassified exceptions are not retryable (ADR-002 addendum). One shared loop, `invoke_structured(llm, schema, messages, *, max_retries, error_cls, on_retry=None)` in the same module, runs every structured call for both agents. `get_llm` passes `max_retries=0` to every provider client, so this loop is the only retry layer (ADR-018). The attempt count defaults to `MAX_RETRIES_PER_NODE` from config. "3 retries" means up to 3 retries after the first call (4 calls at most), per [RD] §10 "at least 3 retry attempts". Each retry calls the agent's `on_retry` hook, which `make_steps` binds to `AuditLogger` (`llm_retry`, counts only). | RD 5.5, RB1, RB4, P7 | M4 | `tests/unit/test_llm_retry.py`: one test per branch, using a scripted fake (`create_autospec(BaseChatModel)` whose `invoke` raises or returns a queued sequence), not the fixture mock; patched sleep · `tests/unit/test_llm_retry.py::test_on_retry_called_once_per_retry` |
 | REQ-LLM-07 ✱ | The QA prompt contains the §9.2 elements: a baseline of 3, per-dimension 1–5 anchors, timestamp citations, compliance-flag guidance, and a short-calls note | RB4, MF M4 | M4 | `tests/unit/test_prompts.py::test_qa_prompt_contains_required_sections` |
 | REQ-LLM-08 | Transcript segments are formatted as `[MM:SS-MM:SS] Speaker: text` inside a delimited untrusted-data block | MF M4, P7 | M4 | `tests/unit/test_formatters.py::test_llm_transcript_block` |
@@ -318,7 +318,7 @@ The table holds **14 Pydantic models**, matching [RD] §4's "fourteen typed Pyda
 | `security/injection_detector.py` | `detect_injection(text) -> InjectionResult(injection_detected, matched_patterns)` · `INJECTION_PATTERNS: list[tuple[str,str]]` | §7 |
 | `security/pii_redactor.py` | `redact_pii(text) -> RedactionResult(redacted_text, pii_found, counts)` · `redact_transcript(TranscriptionResult) -> TranscriptionResult` | §8 |
 | `security/audit.py` | `AuditLogger(engine).log(call_id, action, user="app", details: dict \| None = None, session_id: str \| None = None)` | Append-only |
-| `utils/llm_factory.py` | `get_llm(provider=None, model=None, timeout=None, fixture_key=None) -> BaseChatModel` | openai, gemini, groq, mock. **Mock** returns fixture outputs per sample from `src/utils/mock_fixtures/<sample>.json` (shipped with `src/`, so they reach the Docker image and the Space; production code never reads `tests/`). Each fixture holds one object per schema, and the mock's `with_structured_output(schema)` returns the object for that schema, validated through the real model. `get_llm(..., fixture_key=None)`: `summarize_and_qa_step` passes `state["intake"].audio_hash` as `fixture_key` (from M5, `compile_workflow` gives `make_steps` `llm_factory=get_llm`), and the mock looks it up in `src/utils/mock_fixtures/index.json` (the samples are committed, so the hash is stable); unknown audio gets the `01` fixture. So `03` gives a high flag and `05` a critical flag every time |
+| `utils/llm_factory.py` | `get_llm(provider=None, model=None, timeout=None, fixture_key=None) -> BaseChatModel` | openai, gemini, groq, anthropic, mock. **Mock** returns fixture outputs per sample from `src/utils/mock_fixtures/<sample>.json` (shipped with `src/`, so they reach the Docker image and the Space; production code never reads `tests/`). Each fixture holds one object per schema, and the mock's `with_structured_output(schema)` returns the object for that schema, validated through the real model. `get_llm(..., fixture_key=None)`: `summarize_and_qa_step` passes `state["intake"].audio_hash` as `fixture_key` (from M5, `compile_workflow` gives `make_steps` `llm_factory=get_llm`), and the mock looks it up in `src/utils/mock_fixtures/index.json` (the samples are committed, so the hash is stable); unknown audio gets the `01` fixture. So `03` gives a high flag and `05` a critical flag every time |
 | `agents/summarization.py` | `run_summarization(transcript, llm=None, max_retries=None, on_retry=None) -> SummaryResult` (`max_retries` defaults to config; `on_retry: Callable[[int, str], None]`) | Raises `SummarizationError` |
 | `agents/qa_scoring.py` | `run_qa_scoring(transcript, summary, llm=None, max_retries=None, on_retry=None) -> QAScoreResult` · `DIMENSION_WEIGHTS` · `compute_overall(qa) -> float` | Raises `QAScoringError` |
 | `agents/report.py` | `compile_report(state) -> CallReport` · `persist_report(report, engine)` · `generate_report_pdf(report) -> bytes` · `generate_report_json(report) -> str` | |
@@ -416,9 +416,9 @@ The summarization prompt (`prompts/summarization.md`) has the same grounding rul
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_PROVIDER` | `groq` | `openai` \| `gemini` \| `groq` \| `mock` (mock only for CI and smoke tests) |
-| `OPENAI_API_KEY` / `GOOGLE_API_KEY` / `GROQ_API_KEY` | — | Key for the active provider |
-| `OPENAI_MODEL` / `GEMINI_MODEL` / `GROQ_MODEL` | `gpt-4o` / `gemini-3.6-flash` / `openai/gpt-oss-120b` | OpenAI is the paid option and is not used on the Space. [RD] names `gemini-2.0-flash` and the Groq Llama 3.3 70B model, both retired; the defaults follow ADR-018 (dated comment in `config.py`) and are confirmed with `make check-models` |
+| `LLM_PROVIDER` | `gemini` | `openai` \| `gemini` \| `groq` \| `anthropic` \| `mock` (mock only for CI and smoke tests) |
+| `OPENAI_API_KEY` / `GOOGLE_API_KEY` / `GROQ_API_KEY` / `ANTHROPIC_API_KEY` | — | Key for the active provider |
+| `OPENAI_MODEL` / `GEMINI_MODEL` / `GROQ_MODEL` / `ANTHROPIC_MODEL` | `gpt-4o` / `gemini-3.5-flash-lite` / `openai/gpt-oss-120b` / `claude-haiku-5-5` | OpenAI and Anthropic are paid only (no free tier; Haiku is Anthropic's cheapest) and are not used on the Space (ADR-019). [RD] names `gemini-2.0-flash` and the Groq Llama 3.3 70B model, both retired; the defaults follow ADR-018 (dated comment in `config.py`) and are confirmed with `make check-models` |
 | `LLM_TIMEOUT_SECONDS` | `60` | Per-call timeout |
 | `MAX_RETRIES_PER_NODE` | `3` | Retries after the first call (4 calls at most); the default for `max_retries` in the agents |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature, for stable scores and eval variance |
@@ -511,7 +511,7 @@ Renders `docs/progress/progress.json` (local, git-ignored; `deploy_space.sh` cop
 | Bind | 127.0.0.1:7860 | 0.0.0.0:7860 | 0.0.0.0:7860 (`APP_ENV=space`, derived from `SPACE_ID`) |
 | Whisper | `tiny` (download on first run) | `tiny` baked into the image | `tiny` baked into the image |
 | DB | `data/calls.db` (persists) | volume-mounted (persists) | `/tmp/calls.db`, seeded from M5 by `services/seed.py` in a background thread after the server binds (startup stays < 60 s): when `APP_ENV=space` and `call_records` is empty, the six samples run through steps built with `llm_factory=partial(get_llm, provider="mock")` and `session_id` NULL. The daily cap counts only rows with `session_id IS NOT NULL` and a non-mock provider, so seeding never uses it; ephemeral |
-| LLM | the learner's `.env` | `--env-file .env` | Space secrets (`groq` or `gemini`) |
+| LLM | the learner's `.env` | `--env-file .env` | Space secrets (`groq`, `gemini` or `anthropic`) |
 | `SESSION_ID_SALT` | not needed | not needed | Space secret (random, set once, kept across restarts) |
 | Limits | none | none | sleeps after ~48 h idle; upload size and rate limits; public-demo banner |
 
@@ -658,7 +658,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 |---|---|---|---|
 | Q1 | 2 vs 3 tabs | 3 tabs, plus the optional Progress tab | ADR-002 (drafted at the spec gate, committed M0 S1) |
 | Q2 | How the 7 stages map to graph nodes | §4.2 | ADR-002 (same) |
-| Q3 | Retired Gemini model | Env-driven current Flash model | ADR (M4) |
+| Q3 | Retired Gemini model | Env-driven current Flash model; Anthropic added as a fourth provider, env-driven, no fallback (ADR-019) | ADR (M4) |
 | Q4 | Spoken-digit PII normalisation | In scope, §8 | ADR (M3) |
 | Q5 | Cache stores redacted text | Yes, §10 | ADR-002 (spec gate) |
 | Q6 | "review: lite" | **Decided 2026-11-25: ON** (M1, M2, M4 run Grader + QA) | ADR-005 |
@@ -720,6 +720,8 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.31 | 2026-11-28 | §11 adds `GRADIO_CACHE_CLEAN_SECONDS` (Gradio upload cache cleanup, M3 gate finding); §10 cache rows carry a `cache_version` inside the stored JSON (redactor version + model size + beam), a stale row is a miss and is deleted (ADR-017). Approved by the learner 2026-11-28 ("approve m3") | ADR-017 |
 | 1.32 | 2026-11-28 | REQ-SEC-03 best-effort audit writes from steps (ADR-017); audit_log also blocks INSERT OR REPLACE. Approved under "approve m3" gate fixes | ADR-017 |
 | 1.33 | 2026-11-28 | §11 LLM model defaults (`openai/gpt-oss-120b`, `gemini-3.6-flash`); REQ-LLM-06 names connection errors as retryable, unclassified errors as not, and the shared `invoke_structured` loop with provider-client retries off. Approved with the M4 plan ("go") | ADR-018, ADR-002 addendum |
+| 1.34 | 2026-11-29 | §6, §11, REQ-LLM-05, §18 Q3: `anthropic` added as a fourth LLM provider (`langchain-anthropic`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL=claude-haiku-5-5`); learner request, no silent fallback between providers | ADR-019 |
+| 1.35 | 2026-11-29 | §11: default `LLM_PROVIDER` `gemini` (Groq unused) and `GEMINI_MODEL` `gemini-3.5-flash-lite` (free-tier probe: full Flash models overloaded or 17–37 s per call, Lite about 1 s); Anthropic sends no sampling parameter and uses native JSON-schema structured output (5.x models reject temperature and forced tool calls). Models re-evaluated before v1.0.0 (ADR-018 addendum, ADR-019). |
 
 ---
 
