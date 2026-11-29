@@ -16,10 +16,10 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import ValidationError
 
 from src.agents import summarization
+from src.agents.qa_scoring import load_prompt
 from src.agents.summarization import (
     SummarizationError,
     SummaryLLMOutput,
-    load_prompt,
     run_summarization,
 )
 from src.graph.state import SummaryResult, TranscriptionResult, TranscriptionSegment

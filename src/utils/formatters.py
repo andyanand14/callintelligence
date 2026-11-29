@@ -3,15 +3,25 @@
 Pure functions with no logging; callers pass already-redacted segments (P1, P11).
 """
 
+import json
 import re
 from collections.abc import Sequence
 
-from src.graph.state import SummaryResult, TranscriptionSegment
+from src.graph.state import QAScoreResult, SummaryResult, TranscriptionSegment
 
 LOW_CONF_MARKER = "[LOW CONF]"
 _MD_SPECIAL = frozenset("\\`*_[]()<>#|")
-# An opening or closing <transcript> tag, in any case, with stray spaces.
-_DELIMITER_RE = re.compile(r"<(\s*/?\s*transcript\b[^>]*)>", re.IGNORECASE)
+# An opening or closing <transcript> or <summary> tag, in any case, with stray spaces.
+_DELIMITER_RE = re.compile(r"<(\s*/?\s*(?:transcript|summary)\b[^>]*)>", re.IGNORECASE)
+# Display copy of qa_scoring.DIMENSION_WEIGHTS (utils may not import agents); a test pins them.
+_QA_ROWS = (
+    ("professionalism", "Professionalism", 15),
+    ("empathy", "Empathy", 20),
+    ("problem_resolution", "Problem resolution", 30),
+    ("compliance", "Compliance", 20),
+    ("communication_clarity", "Communication clarity", 15),
+)
+_SEVERITY_ICONS = {"low": "ℹ️", "medium": "⚠️", "high": "🔶", "critical": "🔴"}
 _NONE_RECORDED = "- None recorded"
 
 
@@ -63,6 +73,16 @@ def format_llm_transcript(
     return "<transcript>\n" + "\n".join(body) + "\n</transcript>", used, total
 
 
+def format_llm_summary(summary: SummaryResult) -> str:
+    """Context block for the QA call: the summary as JSON (no ``call_id``) inside <summary> tags.
+
+    The summary was written by a model from the untrusted transcript, so a forged delimiter in
+    its strings is defused exactly as in ``format_llm_transcript``.
+    """
+    data = summary.model_dump(mode="json", exclude={"call_id"})
+    return "<summary>\n" + _defuse(json.dumps(data, ensure_ascii=False, indent=2)) + "\n</summary>"
+
+
 def escape_md(text: str) -> str:
     """Backslash-escape Markdown and HTML specials so LLM text renders as plain text (§17)."""
     return "".join(f"\\{ch}" if ch in _MD_SPECIAL else ch for ch in text)
@@ -85,5 +105,33 @@ def format_summary(summary: SummaryResult) -> str:
         ("Resolution", escape_md(summary.resolution_status.value)),
         ("Sentiment", escape_md(summary.sentiment_trajectory)),
         ("Entities", "\n".join(entities) or _NONE_RECORDED),
+    ]
+    return "\n\n".join(f"### {title}\n{body}" for title, body in sections)
+
+
+def _cell(text: str) -> str:
+    """Escaped, single-line text for a Markdown table cell."""
+    return escape_md(" ".join(text.split()))
+
+
+def format_qa(qa: QAScoreResult) -> str:
+    """Markdown for the UI: overall score, a five-row table, then the compliance flags (§17)."""
+    rows = [
+        f"| {label} | {weight}% | {getattr(qa, field).score} | "
+        f"{_cell(getattr(qa, field).justification)} |"
+        for field, label, weight in _QA_ROWS
+    ]
+    table = "\n".join(
+        ["| Dimension | Weight | Score | Justification |", "|---|---|---|---|", *rows]
+    )
+    flags = [
+        f"- {_SEVERITY_ICONS[f.severity]} **{f.severity}** ({escape_md(f.timestamp_ref)}): "
+        f"{escape_md(f.description)}"
+        for f in qa.compliance_flags
+    ]
+    sections = [
+        ("Overall score", f"**{qa.overall_score:.2f}** / 5"),
+        ("Scores", table),
+        ("Compliance flags", "\n".join(flags) or "No compliance issues detected."),
     ]
     return "\n\n".join(f"### {title}\n{body}" for title, body in sections)

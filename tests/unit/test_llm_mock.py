@@ -10,6 +10,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from src.agents.qa_scoring import QALLMOutput
 from src.agents.summarization import SummaryLLMOutput
 from src.graph.state import QAScoreResult, SummaryResult
 from src.utils.config import load_config
@@ -33,17 +34,6 @@ NAMES = [
     "05_critical_violation",
     "06_short_efficient",
 ]
-
-
-class QALLMOutput(BaseModel):
-    """Stand-in for the S4 class (no overall_score, no call_id)."""
-
-    professionalism: dict[str, Any]
-    empathy: dict[str, Any]
-    problem_resolution: dict[str, Any]
-    compliance: dict[str, Any]
-    communication_clarity: dict[str, Any]
-    compliance_flags: list[dict[str, Any]]
 
 
 def _load(name: str) -> dict[str, Any]:
@@ -114,7 +104,7 @@ def test_known_key_selects_its_fixture() -> None:
     parsed = (
         _model(_hash_of("05_critical_violation")).with_structured_output(QALLMOutput).invoke([])
     )
-    assert parsed.compliance_flags[0]["severity"] == "critical"
+    assert parsed.compliance_flags[0].severity == "critical"
 
 
 def test_03_has_high_flag_with_mmss() -> None:
@@ -206,7 +196,7 @@ def test_mock_through_invoke_structured() -> None:
         error_cls=LLMCallError,
     )
     assert isinstance(parsed, QALLMOutput)
-    assert parsed.compliance_flags[0]["severity"] == "high"
+    assert parsed.compliance_flags[0].severity == "high"
     assert meta["attempts"] == 1
     assert meta["input_tokens"] == 0
     assert meta["output_tokens"] == 0

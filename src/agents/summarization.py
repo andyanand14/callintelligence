@@ -8,23 +8,20 @@ in Python, never by the model. The pipeline step wrapping this arrives in M4 S5.
 P11: logs carry counts, token numbers and class names only, never transcript text.
 """
 
-import functools
 import logging
 from collections.abc import Callable
-from pathlib import Path
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import create_model
 
+from src.agents.qa_scoring import load_prompt  # allowed direction: summarization → qa_scoring
 from src.graph.state import SummaryResult, TranscriptionResult
 from src.utils.config import Config, load_config
 from src.utils.formatters import format_llm_transcript
 from src.utils.llm_factory import LLMCallError, get_llm, invoke_structured
 
 logger = logging.getLogger(__name__)
-
-_PROMPT_DIR = Path(__file__).parent / "prompts"
 
 # The LLM-facing schema: SummaryResult without call_id. Reusing the field objects keeps every
 # constraint identical. The mock fixtures are keyed by this class name, so it must not change.
@@ -41,12 +38,6 @@ SummaryLLMOutput = create_model(  # type: ignore[call-overload]
 
 class SummarizationError(LLMCallError):
     """The summary could not be produced (retries used up, or a non-retryable failure)."""
-
-
-@functools.cache
-def load_prompt(name: str) -> str:
-    """Text of ``prompts/<name>.md``, read once."""
-    return (_PROMPT_DIR / f"{name}.md").read_text(encoding="utf-8")
 
 
 def run_summarization(
