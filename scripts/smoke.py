@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live smoke checks against a running CallIntelligence page (SPEC §15.1).
 
-Usage: scripts/smoke.py [--url URL] --milestone {M0,M1,M2,M3} [--ref REF] [--gate] [--no-wait]
+Usage: scripts/smoke.py [--url URL] --milestone {M0,M1,M2,M3,M4} [--ref REF] [--gate] [--no-wait]
 
 Checks are cumulative: M0 = page, footer version, tabs; M1 = M0 plus the Analyze live acceptance
 (upload 01_normal.mp3 and bad.ogg through the Gradio API and assert the format and error text);
@@ -9,7 +9,11 @@ M2 = M1 plus the intake live acceptance (upload 01_normal.mp3 with a synthetic S
 assert a UUID call ID, the PII flag, the masked value, and that the raw SSN never comes back);
 M3 = M2 plus the transcription and security acceptance (Agent/Customer transcript lines, a redaction
 label and no raw card digit run for 02_pii_card.mp3, a failed status with an injection pattern name
-for 04_injection.mp3, a cached re-upload with a cache_hit audit row, and the timing targets).
+for 04_injection.mp3, a cached re-upload with a cache_hit audit row, and the timing targets);
+M4 = M3 plus the summary and QA acceptance (the shown overall equals the weighted sum of the shown
+dimension scores, a high or critical flag with an MM:SS reference for 03_compliance_no_id_check.mp3,
+no summary for 04_injection.mp3, and with --gate a status line that is not ``LLM: mock``). M4
+failures never echo the response.
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
@@ -50,7 +54,7 @@ FIRST_GET_TIMEOUT_S = 120
 HTTP_TIMEOUT_S = 20.0
 PER_CALL_TIMEOUT_S = 300  # one Analyze call; a timeout is exit 4 (EXIT_ASSERT) with no text
 ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
-MILESTONES = {"M0", "M1", "M2", "M3"}
+MILESTONES = {"M0", "M1", "M2", "M3", "M4"}
 SAMPLES_DIR = ROOT / "data" / "samples"
 FORMAT_NAMES = ("WAV", "MP3", "FLAC", "M4A")
 
@@ -535,7 +539,146 @@ def check_m3_live(
     return label
 
 
-CHECKS = {"M0": check_m0, "M1": check_m1, "M2": check_m2_live, "M3": check_m3_live}
+# --- M4: summary and QA ---------------------------------------------------------------------------
+
+M4_PIPELINE_WARN_S = 120.0  # SPEC §16.2; exit 4 above 2x
+M4_FLAG_RETRIES = 1  # SPEC §15.1: a live model may miss the severity once
+_QA_ROW_RE = re.compile(r"^\|\s*([A-Za-z][A-Za-z ]*?)\s*\|\s*\d+%\s*\|\s*(\d(?:\.\d+)?)\s*\|", re.M)
+_OVERALL_SECTION_RE = re.compile(r"###\s*Overall score\s*\n+\*\*(\d+(?:\.\d+)?)\*\*\s*/\s*5")
+_OVERALL_STATUS_RE = re.compile(r"Overall QA score:\W*(\d+(?:\.\d+)?)\s*/\s*5")
+_FLAG_RE = re.compile(r"[\U0001F536\U0001F534]\s*\W*(?:high|critical)\W*\s*\(\d{2}:\d{2}", re.I)
+_PIPELINE_STAGE_RE = re.compile(r"(\w[\w ]*?)\s+(\d+(?:\.\d+)?)\s*s\b")
+_SUMMARY_MARK = "### Call purpose"
+
+
+def _dimension_weights() -> dict[str, float]:
+    """The P3 weights, from the scoring module (the one source of truth)."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from src.agents.qa_scoring import DIMENSION_WEIGHTS
+
+    return dict(DIMENSION_WEIGHTS)
+
+
+def _m4_fail(sample: str, problems: Sequence[str]) -> SmokeError:
+    """Failure text names the problems only: a live model's response is never echoed."""
+    return SmokeError(f"{sample}: {', '.join(problems)}", EXIT_ASSERT)
+
+
+def _qa_problems(out: str) -> list[str]:
+    weights = _dimension_weights()
+    scores = {
+        label.strip().lower().replace(" ", "_"): float(value)
+        for label, value in _QA_ROW_RE.findall(out)
+    }
+    problems = [f"no score row for {name}" for name in weights if name not in scores]
+    section = _OVERALL_SECTION_RE.search(out)
+    if section is None:
+        problems.append("no overall score section")
+    if problems:
+        return problems
+    expected = round(sum(scores[name] * weight for name, weight in weights.items()), 2)
+    shown = [float(section.group(1))] if section else []
+    status = _OVERALL_STATUS_RE.search(out)
+    if status:
+        shown.append(float(status.group(1)))
+    if any(abs(value - expected) > 0.006 for value in shown):
+        problems.append("overall does not equal the weighted sum of the dimension scores (P3)")
+    return problems
+
+
+def _pipeline_seconds(out: str) -> tuple[float | None, float | None]:
+    """(summarize_and_qa seconds, whole-pipeline seconds) from the Timing line."""
+    line = re.search(r"Timing:\W*([^\n]*)", out)
+    if not line:
+        return None, None
+    stages = {k.strip().lower(): float(v) for k, v in _PIPELINE_STAGE_RE.findall(line.group(1))}
+    llm = next((v for k, v in stages.items() if "summarize" in k), None)
+    return llm, sum(stages.values())
+
+
+def _check_m4_timing(out: str) -> None:
+    llm_s, total_s = _pipeline_seconds(out)
+    if llm_s is None or total_s is None:
+        return
+    logger.info("01_normal.mp3 summarize_and_qa %.1f s, pipeline %.1f s", llm_s, total_s)
+    if total_s > 2 * M4_PIPELINE_WARN_S:
+        raise _m4_fail(
+            "01_normal.mp3",
+            [f"pipeline took {total_s:.1f} s, above 2x the {M4_PIPELINE_WARN_S:.0f} s target"],
+        )
+    if total_s > M4_PIPELINE_WARN_S:
+        logger.warning("pipeline %.1f s is above %.0f s", total_s, M4_PIPELINE_WARN_S)
+
+
+def check_m4(
+    api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None, gate: bool = False
+) -> None:
+    """Summary and QA live acceptance (SPEC §15 M4, §15.1, P3). Asserts invariants, not wording."""
+    normal = _analyze_sample(api, samples_dir, "01_normal.mp3", token)
+    problems = []
+    if _SUMMARY_MARK not in normal:
+        problems.append("no summary section")
+    problems += _qa_problems(normal)
+    label = re.search(r"LLM:\W*([^\n]*)", normal)
+    if label is None:
+        problems.append("no LLM label in the status")
+    elif gate and "mock" in label.group(1).lower():
+        problems.append("status says LLM: mock on a live gate (provider secret missing?)")
+    if problems:
+        raise _m4_fail("01_normal.mp3", problems)
+    _check_m4_timing(normal)
+
+    for attempt in range(M4_FLAG_RETRIES + 1):
+        flagged = _analyze_sample(api, samples_dir, "03_compliance_no_id_check.mp3", token)
+        if _FLAG_RE.search(flagged):
+            break
+        logger.warning(
+            "03: no high or critical flag with an MM:SS reference (attempt %d)", attempt + 1
+        )
+    else:
+        raise _m4_fail(
+            "03_compliance_no_id_check.mp3",
+            ["no high or critical flag with an MM:SS reference after one retry"],
+        )
+
+    blocked = _analyze_sample(api, samples_dir, "04_injection.mp3", token)
+    problems = []
+    if not re.search(r"\bfailed\b|Error", blocked, re.I):
+        problems.append("status is not failed")
+    if _SUMMARY_MARK in blocked or _OVERALL_SECTION_RE.search(blocked):
+        problems.append("a summary or QA result is shown for the blocked call")
+    if not re.search(r"Audit:\W*[^\n]*\binjection_detected\b", blocked):
+        problems.append("no injection_detected in the audit line")
+    if problems:
+        raise _m4_fail("04_injection.mp3", problems)
+
+
+def check_m4_live(
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    api_factory: Callable[[str, str | None], Any] | None = None,
+) -> str:
+    """M0 to M3 checks, then the summary and QA acceptance. Returns the label."""
+    label = check_m0(client, url, token, expected, gate)
+    api = (api_factory or make_api_client)(url, token)
+    check_analyze(api, SAMPLES_DIR, token)
+    check_m2(api, SAMPLES_DIR, token)
+    check_m3(api, SAMPLES_DIR, token)
+    check_m4(api, SAMPLES_DIR, token, gate)
+    return label
+
+
+CHECKS = {
+    "M0": check_m0,
+    "M1": check_m1,
+    "M2": check_m2_live,
+    "M3": check_m3_live,
+    "M4": check_m4_live,
+}
 
 
 def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) -> int:

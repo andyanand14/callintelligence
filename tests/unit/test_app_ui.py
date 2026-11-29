@@ -108,8 +108,12 @@ def test_analyze_tab_components() -> None:
     assert _analyze_dep(demo)["inputs"] == [audios[0]._id, boxes[0]._id, boxes[1]._id]
     outputs = _analyze_dep(demo)["outputs"]
     assert outputs[0] == transcript._id
-    assert len(outputs) == 2
-    assert type(demo.blocks[outputs[1]]).__name__ == "Markdown"
+    assert len(outputs) == 4
+    assert [type(demo.blocks[i]).__name__ for i in outputs[1:]] == ["Markdown"] * 3
+    summary, qa = demo.blocks[outputs[2]], demo.blocks[outputs[3]]
+    rows = [b for b in demo.blocks.values() if type(b).__name__ == "Row"]
+    row = next(r for r in rows if {summary._id, qa._id} <= {c._id for c in r.children})
+    assert [c._id for c in row.children] == [summary._id, qa._id]  # side by side
 
 
 def test_analyze_endpoint_is_single_and_named() -> None:
@@ -139,8 +143,8 @@ def _fn(demo):
 
 
 def test_analyze_fn_reports_four_formats_for_bad_ogg() -> None:
-    transcript, status = _fn(_analyze_demo())(str(SAMPLES / "bad.ogg"), None, None)
-    assert transcript == ""
+    transcript, status, summary, qa = _fn(_analyze_demo())(str(SAMPLES / "bad.ogg"), None, None)
+    assert (transcript, summary, qa) == ("", "", "")
     for name in ("WAV", "MP3", "FLAC", "M4A"):
         assert name in status
     assert "Traceback" not in status
@@ -168,11 +172,14 @@ def test_analyze_fn_returns_transcript_and_status_from_analyze_call(
         cached=True,
         audit_actions=["pipeline_started", "cache_hit"],
         stage_seconds={"transcription": 0.2},
+        summary_md="### Call purpose\nBalance",
+        qa_md="### Overall score\n**3.85** / 5",
     )
     fake = create_autospec(pipeline.analyze_call, return_value=view)
     monkeypatch.setattr(pipeline, "analyze_call", fake)
     demo = _analyze_demo()
-    transcript, status = _fn(demo)("a.mp3", "123-45-6789", "Billing")
+    transcript, status, summary, qa = _fn(demo)("a.mp3", "123-45-6789", "Billing")
+    assert (summary, qa) == (view.summary_md, view.qa_md)
     assert transcript == view.transcript_text
     assert "[LOW CONF]" in transcript
     assert "Cached:** yes" in status

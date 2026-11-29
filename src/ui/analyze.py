@@ -1,4 +1,4 @@
-"""Analyze tab (M3 view: transcript, redactions, injection block, status line). Wiring only."""
+"""Analyze tab (M4 view: transcript, status line, summary and QA side by side). Wiring only."""
 
 import gradio as gr
 
@@ -11,9 +11,14 @@ def build_analyze_tab(config: Config) -> gr.Tab:
 
     def analyze(
         audio_path: str | None, caller_id: str | None = None, department: str | None = None
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str, str]:
         view = pipeline.analyze_call(audio_path, caller_id, department, config=config)
-        return view.transcript_text, pipeline.format_call_view(view)
+        return (
+            view.transcript_text,
+            pipeline.format_call_view(view),
+            view.summary_md,
+            view.qa_md,
+        )
 
     with gr.Tab("Analyze") as tab:
         audio = gr.Audio(type="filepath", sources=["upload", "microphone"], label="Call audio")
@@ -27,8 +32,14 @@ def build_analyze_tab(config: Config) -> gr.Tab:
             label="Transcript (PII redacted)", lines=15, show_copy_button=True, interactive=False
         )
         status = gr.Markdown()
+        with gr.Row():
+            summary = gr.Markdown()
+            qa = gr.Markdown()
         picker.change(lambda path: path, inputs=picker, outputs=audio, api_name=False)
         button.click(
-            analyze, inputs=[audio, caller, dept], outputs=[transcript, status], api_name="analyze"
+            analyze,
+            inputs=[audio, caller, dept],
+            outputs=[transcript, status, summary, qa],
+            api_name="analyze",
         )
     return tab

@@ -34,6 +34,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # `python scripts/eval.py` puts scripts/ first, not the repo root
     sys.path.insert(0, str(ROOT))
@@ -514,7 +516,60 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--runs", type=int, default=3, help="runs per sample")
     parser.add_argument("--rpm", type=int, help="override the provider's requests per minute")
     parser.add_argument("--tpm", type=int, help="override the provider's tokens per minute")
+    parser.add_argument(
+        "--check-models",
+        action="store_true",
+        help="one tiny structured call per provider that has a key (spends a few tokens)",
+    )
     return parser.parse_args(argv)
+
+
+class ModelCheck(BaseModel):
+    """The tiny structured answer `--check-models` asks every provider for."""
+
+    ok: bool
+
+
+CHECK_PROMPT = "Reply with ok=true"
+# provider -> (Config key attribute, Config model attribute); a provider without a key is skipped.
+CHECK_PROVIDERS = {
+    "openai": ("openai_api_key", "openai_model"),
+    "gemini": ("google_api_key", "gemini_model"),
+    "groq": ("groq_api_key", "groq_model"),
+}
+
+
+def check_models(
+    config: Config,
+    factory: Callable[..., Any],
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
+    """One tiny `with_structured_output` call per configured provider; 1 if any of them fails.
+
+    Output is the provider, the model, OK and seconds, or FAIL and the exception class name. Keys,
+    exception messages and response text are never printed (P11).
+    """
+    failed = False
+    for provider, (key_attr, model_attr) in CHECK_PROVIDERS.items():
+        if not getattr(config, key_attr):
+            print(f"{provider}: skipped: no key")
+            continue
+        label = f"{provider} {getattr(config, model_attr)}"
+        started = clock()
+        try:
+            result = (
+                factory(provider=provider).with_structured_output(ModelCheck).invoke(CHECK_PROMPT)
+            )
+        except Exception as exc:  # noqa: BLE001 - class name only: messages can carry request data
+            print(f"{label} FAIL {type(exc).__name__}")
+            failed = True
+            continue
+        if isinstance(result, ModelCheck) and result.ok:
+            print(f"{label} OK {clock() - started:.1f}s")
+        else:
+            print(f"{label} FAIL UnexpectedResponse")
+            failed = True
+    return 1 if failed else 0
 
 
 def _plan_lines(config: Config, args: argparse.Namespace, limits: tuple[Any, Any]) -> list[str]:
@@ -548,6 +603,8 @@ def main(
     if args.provider:
         merged["LLM_PROVIDER"] = args.provider
     config = load_config(merged, dotenv=env is None)
+    if args.check_models:
+        return check_models(config, base_factory or (lambda **kw: get_llm(config=config, **kw)))
     if base_factory is None:
         try:
             get_llm(config=config)  # builds the client: checks the key, makes no request

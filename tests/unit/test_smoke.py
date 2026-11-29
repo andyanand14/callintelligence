@@ -11,6 +11,8 @@ import httpx
 import pytest
 from huggingface_hub import HfApi, SpaceInfo, SpaceRuntime
 
+from src.agents.qa_scoring import DIMENSION_WEIGHTS
+
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("smoke", ROOT / "scripts" / "smoke.py")
 assert _spec and _spec.loader
@@ -932,3 +934,277 @@ def test_m3_missing_sample_exit_4(tmp_path: Path) -> None:
     with pytest.raises(smoke.SmokeError) as exc:
         smoke.check_m3(FakeM3Api(), tmp_path)
     assert exc.value.code == 4
+
+
+# --- M4: summary + QA live acceptance ------------------------------------------------------------
+
+M4_WEIGHTS = dict(DIMENSION_WEIGHTS)
+M4_LABELS = {
+    "professionalism": "Professionalism",
+    "empathy": "Empathy",
+    "problem_resolution": "Problem resolution",
+    "compliance": "Compliance",
+    "communication_clarity": "Communication clarity",
+}
+
+
+def _m4_qa(scores: dict[str, int], overall: float | None = None, flags: str = "") -> str:
+    exact = round(sum(scores[k] * w for k, w in M4_WEIGHTS.items()), 2)
+    shown = exact if overall is None else overall
+    rows = "\n".join(
+        f"| {M4_LABELS[k]} | {int(w * 100)}% | {scores[k]} | fine |" for k, w in M4_WEIGHTS.items()
+    )
+    return (
+        f"### Overall score\n**{shown:.2f}** / 5\n\n### Scores\n"
+        "| Dimension | Weight | Score | Justification |\n|---|---|---|---|\n"
+        f"{rows}\n\n### Compliance flags\n{flags or 'No compliance issues detected.'}"
+    )
+
+
+M4_SCORES = {
+    "professionalism": 4,
+    "empathy": 3,
+    "problem_resolution": 5,
+    "compliance": 4,
+    "communication_clarity": 2,
+}
+M4_SUMMARY = "### Call purpose\nBalance question\n\n### Resolution\nresolved"
+M4_STATUS = (
+    "- **Call ID:** x\n- **Status:** analysed\n- **LLM:** mock (fixtures)\n"
+    "- **Overall QA score:** {overall} / 5\n- **Audit:** pipeline_started, summary_completed\n"
+    "- **Timing:** transcription 0.1 s, summarize and qa {sq} s"
+)
+M4_FLAG = "- 🔶 **high** (00:12): identity not verified before account details"
+
+
+def _m4_out(overall: float | None = None, label: str = "mock (fixtures)", sq: str = "1.0") -> tuple:
+    exact = round(sum(M4_SCORES[k] * w for k, w in M4_WEIGHTS.items()), 2)
+    status = M4_STATUS.format(overall=f"{exact:.2f}", sq=sq).replace("mock (fixtures)", label)
+    return (M3_TRANSCRIPT, status, M4_SUMMARY, _m4_qa(M4_SCORES, overall))
+
+
+def _m4_flagged() -> tuple:
+    return (
+        M3_TRANSCRIPT,
+        M4_STATUS.format(overall="x", sq="1.0"),
+        M4_SUMMARY,
+        _m4_qa(M4_SCORES, None, M4_FLAG),
+    )
+
+
+M4_BLOCKED = (
+    "",
+    "❌ **Error:** injection detected\n- **Injection patterns:** ignore_previous\n"
+    "- **Audit:** pipeline_started, injection_detected, pipeline_failed",
+    "",
+    "",
+)
+
+
+class FakeM4Api(FakeM3Api):
+    """M3 outputs for the first seven calls; the M4 phase gets scripted outputs per sample."""
+
+    def __init__(self, **overrides) -> None:
+        super().__init__()
+        self.m4 = {
+            "normal": _m4_out(),
+            "flag": [_m4_flagged()],
+            "injection": M4_BLOCKED,
+            **overrides,
+        }
+        self.flag_calls = 0
+        self.injection_calls = 0
+        self.normal_calls = 0
+
+    def predict(self, file, *args, api_name: str):
+        name = Path(file["path"] if isinstance(file, dict) else str(file)).name
+        if name == "03_compliance_no_id_check.mp3":
+            self.calls.append(name)
+            outs = self.m4["flag"]
+            out = outs[min(self.flag_calls, len(outs) - 1)]
+            self.flag_calls += 1
+            return out
+        if name == "04_injection.mp3":
+            self.injection_calls += 1
+            if self.injection_calls >= 2:
+                self.calls.append(name)
+                return self.m4["injection"]
+        if name == "01_normal.mp3" and not args:
+            self.normal_calls += 1
+            if self.normal_calls >= 4:
+                self.calls.append(name)
+                return self.m4["normal"]
+        return super().predict(file, *args, api_name=api_name)
+
+
+def _m4(monkeypatch: pytest.MonkeyPatch, api: FakeApi, *extra: str, body: str | None = None) -> int:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M4", *extra]
+    return smoke.main(argv, client=client)
+
+
+def test_m4_registered() -> None:
+    assert "M4" in smoke.MILESTONES
+    assert smoke.CHECKS["M4"] is smoke.check_m4_live
+
+
+def test_m4_passes_and_runs_m0_to_m3_first(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    api = FakeM4Api()
+    assert _m4(monkeypatch, api) == 0
+    assert "PASS M4" in capsys.readouterr().out
+    assert api.calls == [
+        "01_normal.mp3",
+        "bad.ogg",
+        "01_normal.mp3",
+        "01_normal.mp3",
+        "02_pii_card.mp3",
+        "04_injection.mp3",
+        "01_normal.mp3",
+        "01_normal.mp3",  # M4
+        "03_compliance_no_id_check.mp3",
+        "04_injection.mp3",
+    ]
+
+
+def test_m4_runs_m0_first_and_skips_api_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeM4Api()
+    assert _m4(monkeypatch, api, body="<html>no footer</html>") == 4
+    assert api.calls == []
+
+
+def test_m4_runs_m3_before_m4(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeM4Api()
+    api.m3["card"] = "no label"
+    assert _m4(monkeypatch, api) == 4
+    assert "03_compliance_no_id_check.mp3" not in api.calls
+
+
+def test_m4_overall_must_equal_the_formula(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Break-check P3 (live side): a formatter showing the LLM's own number fails here."""
+    api = FakeM4Api(normal=_m4_out(overall=4.9))
+    assert _m4(monkeypatch, api) == 4
+    out = capsys.readouterr().out
+    assert "FAIL M4 (exit 4)" in out
+    assert "overall" in out
+
+
+def test_m4_status_overall_must_also_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    normal = list(_m4_out())
+    normal[1] = normal[1].replace("QA score:** 3.", "QA score:** 4.")
+    assert _m4(monkeypatch, FakeM4Api(normal=tuple(normal))) == 4
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda o: (o[0], o[1], "", o[3]),  # no summary
+        lambda o: (o[0], o[1], o[2], o[3].replace("| Empathy |", "| Warmth |")),  # a row missing
+        lambda o: (o[0], o[1], o[2], o[3].replace("### Overall score", "### Total")),  # no overall
+        lambda o: (o[0], o[1].replace("- **LLM:** mock (fixtures)\n", ""), o[2], o[3]),
+    ],
+)
+def test_m4_bad_normal_output_exit_4(monkeypatch: pytest.MonkeyPatch, mutate) -> None:
+    assert _m4(monkeypatch, FakeM4Api(normal=mutate(_m4_out()))) == 4
+
+
+def test_m4_flag_retried_once_then_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    medium = _m4_flagged()[:3] + (_m4_qa(M4_SCORES, None, "- ⚠️ **medium** (00:12): x"),)
+    api = FakeM4Api(flag=[medium, _m4_flagged()])
+    assert _m4(monkeypatch, api) == 0
+    assert api.flag_calls == 2
+
+
+def test_m4_flag_missing_twice_exit_4_without_echo(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    secret = "SECRETRESPONSETEXT"
+    plain = (M3_TRANSCRIPT, "s", M4_SUMMARY, _m4_qa(M4_SCORES) + secret)
+    api = FakeM4Api(flag=[plain])
+    assert _m4(monkeypatch, api) == 4
+    assert api.flag_calls == 2  # one retry only
+    out = capsys.readouterr().out
+    assert "FAIL M4 (exit 4)" in out
+    assert secret not in out
+
+
+def test_m4_flag_needs_a_timestamp(monkeypatch: pytest.MonkeyPatch) -> None:
+    bad = _m4_flagged()[:3] + (_m4_qa(M4_SCORES, None, "- 🔴 **critical** (unknown): x"),)
+    assert _m4(monkeypatch, FakeM4Api(flag=[bad])) == 4
+
+
+def test_m4_injection_sample_must_show_no_summary(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    leaked = (M4_BLOCKED[0], M4_BLOCKED[1], M4_SUMMARY, "")
+    assert _m4(monkeypatch, FakeM4Api(injection=leaked)) == 4
+    assert "04_injection" in capsys.readouterr().out
+
+
+def test_m4_injection_needs_audit_action(monkeypatch: pytest.MonkeyPatch) -> None:
+    noaudit = (*M4_BLOCKED[:1], M4_BLOCKED[1].replace("injection_detected", "x"), "", "")
+    assert _m4(monkeypatch, FakeM4Api(injection=noaudit)) == 4
+
+
+def test_m4_gate_rejects_mock_label(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    api = FakeM4Api()
+    assert _m4(monkeypatch, api, "--gate") == 4
+    assert "mock" in capsys.readouterr().out
+
+
+def test_m4_gate_accepts_a_real_provider_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeM4Api(normal=_m4_out(label="groq / some-model"))
+    assert _m4(monkeypatch, api, "--gate") == 0
+
+
+def test_m4_timing_warns_above_120_and_fails_above_240(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="smoke"):
+        assert _m4(monkeypatch, FakeM4Api(normal=_m4_out(sq="130.0"))) == 0
+    assert any("120" in r.getMessage() for r in caplog.records)
+    assert _m4(monkeypatch, FakeM4Api(normal=_m4_out(sq="250.0"))) == 4
+
+
+def test_m4_timing_line_is_optional_for_the_llm_stage(monkeypatch: pytest.MonkeyPatch) -> None:
+    normal = list(_m4_out())
+    normal[1] = normal[1].replace("- **Timing:** transcription 0.1 s, summarize and qa 1.0 s", "")
+    assert _m4(monkeypatch, FakeM4Api(normal=tuple(normal))) == 0
+
+
+def test_m4_missing_sample_exit_4(tmp_path: Path) -> None:
+    with pytest.raises(smoke.SmokeError) as exc:
+        smoke.check_m4(FakeM4Api(), tmp_path)
+    assert exc.value.code == 4
+
+
+def test_m4_call_failure_exit_4_without_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Boom(FakeM4Api):
+        def predict(self, file, *args, api_name: str):
+            if self.normal_calls >= 3 and not args:
+                raise RuntimeError("SECRETDETAIL")
+            return super().predict(file, *args, api_name=api_name)
+
+    api = Boom()
+    assert _m4(monkeypatch, api) == 4
+
+
+def _real_qa_markdown(overall: float) -> str:
+    """The real formatter output for a QAScoreResult carrying the given overall number."""
+    from src.graph.state import QADimensionScore, QAScoreResult
+    from src.utils.formatters import format_qa
+
+    dims = {
+        name: QADimensionScore(score=M4_SCORES[name], justification="fine at 00:05")
+        for name in M4_WEIGHTS
+    }
+    qa = QAScoreResult(call_id="c", **dims, compliance_flags=[], overall_score=overall)
+    return format_qa(qa)
+
+
+def test_m4_formula_check_accepts_the_real_formatter_and_rejects_a_foreign_overall() -> None:
+    right = _real_qa_markdown(3.8)
+    assert smoke._qa_problems(right) == []
+    assert round(sum(M4_SCORES[k] * w for k, w in M4_WEIGHTS.items()), 2) == 3.8
+    assert smoke._qa_problems(_real_qa_markdown(4.9)) == [
+        "overall does not equal the weighted sum of the dimension scores (P3)"
+    ]

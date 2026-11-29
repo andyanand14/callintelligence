@@ -50,8 +50,8 @@ smoke: ## Live smoke checks (manual); URL=<url> M=M<n>
 eval: ## Eval harness (manual, spends your API quota)
 	$(PY) scripts/eval.py
 
-check-models: ## One tiny call per provider (manual)
-	@echo "not yet, arrives at M4"
+check-models: ## One tiny call per provider with a key (manual, uses your key)
+	$(PY) scripts/eval.py --check-models
 
 docker-build: ## Build the image
 	printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$$(scripts/version.sh)" "$$(scripts/version.sh --sha)" > BUILD_INFO

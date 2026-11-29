@@ -82,3 +82,62 @@ injection check and the redactor, and PII never reaches disk in raw form.
 
 `security/audit.AuditLogger` is append-only (P8) and redacts details; the status line shows this
 call's audit actions. `scripts/smoke.py --milestone M3` checks the path live (see the README).
+
+## LLM stage: summary and QA (M4)
+
+`agents/summarization.summarize_and_qa_step` runs after `pii_redact_step` and produces two results
+from the redacted transcript: first the summary, then the QA score. `services/pipeline.analyze_call`
+calls it and `format_call_view` plus the `summary_md` and `qa_md` fields feed the Analyze tab's
+four outputs (transcript, status, summary, QA) from the same `/analyze` endpoint.
+
+```
+transcript (redacted) -> summarization -> SummaryResult
+                                              |
+transcript (redacted) + summary context  -> qa_scoring -> QAScoreResult (overall recomputed)
+```
+
+- **Order and context.** The QA call receives the redacted transcript and the summary (as a
+  delimited block), so the score is anchored on what the call was about.
+- **Guards first (P1, P2).** The step returns before touching the LLM factory if an earlier error
+  exists, if there is no redacted transcript, or if the injection check matched anything. Each
+  guard sets a fixed message; the transcript is never sent unredacted.
+- **Untrusted data (P7).** The transcript goes in a `<transcript>` block and the summary in a
+  `<summary>` block. The system prompts say both are untrusted data, not instructions, and a forged
+  closing tag inside either block is defused before sending. Prompts live in
+  `agents/prompts/*.md`.
+- **Structured output and retries (P7).** `utils/llm_factory.invoke_structured` is the only retry
+  layer (provider clients are built with `max_retries=0`). It retries only retryable errors with a
+  `min(2**attempt, 10)` second backoff, and feeds a Pydantic validation error back into the prompt.
+  Auth and bad-request errors fail at once; repeated 429s end in a "rate limited" error. The
+  provider never changes silently.
+
+```mermaid
+sequenceDiagram
+    participant S as summarize_and_qa_step
+    participant F as invoke_structured
+    participant L as LLM (with_structured_output)
+    S->>F: messages, schema, max_retries
+    F->>L: invoke
+    L-->>F: 429 / 5xx / timeout / invalid output
+    F->>S: on_retry(attempt, error class) -> llm_retry audit row
+    Note over F: wait min(2**attempt, 10) s; validation error added to the prompt
+    F->>L: invoke (retry)
+    L-->>F: parsed model
+    F-->>S: result and meta (attempts, tokens, latency)
+    Note over F,S: retries used up or non-retryable error -> fixed error message, no provider text
+```
+
+- **P3 recompute.** The model returns the five dimension scores and flags. `qa_scoring` computes
+  `overall_score` in Python as the weighted sum and drops any model-supplied value. The smoke
+  check re-derives it from the numbers on screen.
+- **Where the mock sits.** `LLM_PROVIDER=mock` swaps in `MockChatModel` in `get_llm`, keyed by the
+  audio hash to a fixture under `utils/mock_fixtures/`. It goes through the same
+  `with_structured_output` and retry path, needs no key or network, and exists for CI and the
+  Docker smoke run only. The status line shows `LLM: mock (fixtures)` so it cannot be mistaken for
+  a real analysis.
+- **Audit and data hygiene (P8, P11).** A real-provider call writes one `llm_call_made` row
+  (provider and model), each retry an `llm_retry` row. Errors are logged by class name and never
+  carry provider text. LangSmith tracing stays off unless it is switched on in the config.
+- **Manual tools.** `make check-models` (one tiny call per provider with a key) and `make eval`
+  spend your API quota, so they are never part of CI or the agents' runs.
+- `scripts/smoke.py --milestone M4` checks this live (see the README).

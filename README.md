@@ -5,8 +5,9 @@ Built as a LangGraph pipeline with a Gradio UI.
 
 ## Status
 
-M3: the app transcribes a call into a speaker-labelled, PII-redacted transcript and blocks prompt
-injection. Summary, QA scoring and reports arrive in later milestones.
+M4: the app transcribes a call into a speaker-labelled, PII-redacted transcript, blocks prompt
+injection, and adds an LLM summary and a five-dimension QA score. Reports and the supervisor
+routing arrive in later milestones.
 
 ## What you can try
 
@@ -117,11 +118,14 @@ make run      # http://localhost:7860
 | `make docker-build` | Build the image |
 | `make docker-run` | Run the image on :7860 |
 | `make smoke` | Live smoke checks (manual) |
+| `make check-models` | One tiny structured call per provider with a key (manual, uses your key) |
+| `make eval` | LLM eval harness, writes `docs/eval.md` (manual, uses your key) |
 | `make mutation` | Mutation tests on `src/security` in a temp copy of the repo (slow, manual) |
 | `make public-check` | Scan for secrets, personal details, course text |
 | `make lock` | Regenerate `requirements.lock` with hashes (needs network) |
 
-`make eval` and `make check-models` arrive at M4.
+`make check-models` and `make eval` are manual: they call your provider with your key and spend
+quota, so CI and agents never run them.
 
 ## Project layout
 
@@ -137,6 +141,51 @@ data/samples/   # synthetic sample calls
 
 See [docs/architecture.md](docs/architecture.md) and SPEC §21 in [docs/spec/SPEC.md](docs/spec/SPEC.md)
 for the full layout.
+
+### M4: summary and QA score
+
+Below the transcript and status line, the Analyze tab now shows two panels side by side: the
+**summary** (call purpose, key points, action items, resolution, sentiment, entities) and the
+**QA scorecard** (overall score, a five-row table, compliance flags).
+
+- The overall score is computed in Python from the five dimension scores (professionalism 15%,
+  empathy 20%, problem resolution 30%, compliance 20%, communication clarity 15%). The model's own
+  overall number is discarded.
+- Compliance flags show a severity icon and a `MM:SS` reference. Try `03_compliance_no_id_check.mp3`:
+  account details are given before the caller's identity is checked, so it carries a high flag.
+- A call blocked by the injection check shows no summary and no score, and makes no LLM call.
+- The status line says which model produced the analysis (`LLM: <provider> / <model>`), or
+  `LLM: mock (fixtures)` when the mock is active.
+
+LLM providers (set `LLM_PROVIDER`; the matching key goes in your local env file, never in the repo):
+
+| `LLM_PROVIDER` | Key variable | Model variable (default) | Notes |
+|---|---|---|---|
+| `groq` (default) | `GROQ_API_KEY` | `GROQ_MODEL` (`openai/gpt-oss-120b`) | Free tier, about 8K tokens per minute |
+| `gemini` | `GOOGLE_API_KEY` | `GEMINI_MODEL` (`gemini-3.6-flash`) | Free tier, low requests per minute |
+| `openai` | `OPENAI_API_KEY` | `OPENAI_MODEL` (`gpt-4o`) | Paid |
+| `mock` | none | none | Fixtures for CI and Docker smoke tests only; never a real analysis |
+
+Switching provider is a restart with a different `LLM_PROVIDER`; the app never falls back to
+another provider on its own. Free tiers have small per-minute limits, so a rate-limited call ends
+with a clear "rate limited" message rather than hanging. Lower `LLM_MAX_TRANSCRIPT_CHARS` and
+`LLM_MAX_TOKENS` if you hit a token limit.
+
+Two manual tools use your own key and spend a little quota, so run them yourself:
+
+```
+make check-models   # one tiny structured call per provider that has a key; OK or FAIL <ErrorClass>
+make eval           # eval harness: asks to confirm, then runs the LLM samples and writes docs/eval.md
+```
+
+- Live check: the M4 smoke run does the M0 to M3 checks, then uploads three samples and asserts
+  that the shown overall score equals the weighted sum of the shown dimension scores, that `03`
+  has a high or critical flag with a `MM:SS` reference (one retry allowed), and that `04` shows no
+  summary. With `--gate` it also fails if the status says `LLM: mock`:
+
+```
+.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M4
+```
 
 ## Testing
 

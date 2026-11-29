@@ -104,3 +104,12 @@ def test_mutation_target_isolates_pytest_temp_and_cache_per_worker() -> None:
 def test_makefile_eval_target() -> None:
     assert "$(PY) scripts/eval.py" in _recipe("eval")
     assert "not yet" not in _recipe("eval")
+
+
+def test_makefile_check_models_target() -> None:
+    result = subprocess.run(
+        ["make", "-n", "check-models"], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert "scripts/eval.py --check-models" in result.stdout
+    assert "not yet" not in result.stdout

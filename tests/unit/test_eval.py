@@ -488,3 +488,143 @@ def test_argument_defaults() -> None:
     args = ev.parse_args([])
     assert args.provider is None and args.yes is False and args.runs == 3
     assert args.out == ev.DEFAULT_OUT
+
+
+# --- --check-models (manual tool; tests use scripted fakes only, never a provider) ---------------
+
+FAKE_KEY = "FAKEKEY-1234567890-abcdef"
+
+
+class _ScriptedLLM:
+    def __init__(self, result: Any = None, error: Exception | None = None) -> None:
+        self.result, self.error = result, error
+        self.schemas: list[Any] = []
+        self.prompts: list[Any] = []
+
+    def with_structured_output(self, schema: Any, **kwargs: Any) -> "_ScriptedLLM":
+        self.schemas.append(schema)
+        return self
+
+    def invoke(self, prompt: Any, *args: Any, **kwargs: Any) -> Any:
+        self.prompts.append(prompt)
+        if self.error:
+            raise self.error
+        return self.result
+
+
+def _check(
+    env: dict[str, str], factory: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> tuple[int, str]:
+    code = ev.main(["--check-models"], env=env, base_factory=factory)
+    return code, capsys.readouterr().out
+
+
+def test_check_models_skips_without_key(capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[str] = []
+
+    def factory(**kw: Any) -> Any:
+        calls.append(kw["provider"])
+        return _ScriptedLLM(ev.ModelCheck(ok=True))
+
+    code, out = _check({"GROQ_API_KEY": FAKE_KEY}, factory, capsys)
+    assert calls == ["groq"]  # only the provider with a key is called
+    assert code == 0
+    assert "openai: skipped: no key" in out
+    assert "gemini: skipped: no key" in out
+    assert re.search(r"groq .* OK \d+\.\ds", out)
+
+
+def test_check_models_no_keys_calls_nothing(capsys: pytest.CaptureFixture[str]) -> None:
+    def factory(**kw: Any) -> Any:  # pragma: no cover - must not run
+        raise AssertionError("no provider has a key")
+
+    code, out = _check({}, factory, capsys)
+    assert code == 0
+    assert out.count("skipped: no key") == 3
+
+
+def test_check_models_uses_one_tiny_structured_call(capsys: pytest.CaptureFixture[str]) -> None:
+    llm = _ScriptedLLM(ev.ModelCheck(ok=True))
+    _check({"OPENAI_API_KEY": FAKE_KEY}, lambda **kw: llm, capsys)
+    assert llm.schemas == [ev.ModelCheck]
+    assert llm.prompts == ["Reply with ok=true"]
+
+
+def test_check_models_reports_class_name_only(capsys: pytest.CaptureFixture[str]) -> None:
+    class ProviderBoom(Exception):
+        pass
+
+    llm = _ScriptedLLM(error=ProviderBoom(f"bad request SECRETBODY key={FAKE_KEY}"))
+    code, out = _check({"GOOGLE_API_KEY": FAKE_KEY}, lambda **kw: llm, capsys)
+    assert code == 1
+    assert "FAIL ProviderBoom" in out
+    assert "SECRETBODY" not in out
+
+
+def test_check_models_factory_error_is_reported_by_class(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def factory(**kw: Any) -> Any:
+        raise ValueError(f"cannot build {FAKE_KEY}")
+
+    code, out = _check({"GROQ_API_KEY": FAKE_KEY}, factory, capsys)
+    assert code == 1
+    assert "FAIL ValueError" in out
+    assert FAKE_KEY not in out
+
+
+def test_check_models_wrong_shape_fails_without_echo(capsys: pytest.CaptureFixture[str]) -> None:
+    llm = _ScriptedLLM(result="SECRETRESPONSE")
+    code, out = _check({"GROQ_API_KEY": FAKE_KEY}, lambda **kw: llm, capsys)
+    assert code == 1
+    assert "FAIL" in out
+    assert "SECRETRESPONSE" not in out
+    llm = _ScriptedLLM(result=ev.ModelCheck(ok=False))
+    assert _check({"GROQ_API_KEY": FAKE_KEY}, lambda **kw: llm, capsys)[0] == 1
+
+
+def test_check_models_never_prints_key(
+    capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    env = {
+        "OPENAI_API_KEY": FAKE_KEY,
+        "GOOGLE_API_KEY": FAKE_KEY + "g",
+        "GROQ_API_KEY": FAKE_KEY + "q",
+    }
+    failing = _ScriptedLLM(error=RuntimeError(FAKE_KEY))
+    with caplog.at_level("DEBUG"):
+        code, out = _check(env, lambda **kw: failing, capsys)
+        ok = _check(env, lambda **kw: _ScriptedLLM(ev.ModelCheck(ok=True)), capsys)[1]
+    assert code == 1
+    assert "FAKEKEY" not in out + ok + caplog.text
+    assert "OK" in ok
+
+
+def test_check_models_does_not_ask_for_confirmation(capsys: pytest.CaptureFixture[str]) -> None:
+    def no_input(prompt: str) -> str:  # pragma: no cover - must not run
+        raise AssertionError("check-models is one tiny call per provider; no prompt")
+
+    code = ev.main(
+        ["--check-models"],
+        env={"GROQ_API_KEY": FAKE_KEY},
+        base_factory=lambda **kw: _ScriptedLLM(ev.ModelCheck(ok=True)),
+        input_fn=no_input,
+    )
+    assert code == 0
+    capsys.readouterr()
+
+
+def test_check_models_default_factory_builds_real_client_object(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built: list[tuple[str, Any]] = []
+
+    def fake_get_llm(provider: str | None = None, **kw: Any) -> Any:
+        built.append((provider, kw["config"]))
+        return _ScriptedLLM(ev.ModelCheck(ok=True))
+
+    monkeypatch.setattr(ev, "get_llm", fake_get_llm)
+    code = ev.main(["--check-models"], env={"GROQ_API_KEY": FAKE_KEY})
+    capsys.readouterr()
+    assert code == 0
+    assert [p for p, _ in built] == ["groq"]
