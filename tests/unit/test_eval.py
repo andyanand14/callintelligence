@@ -467,10 +467,13 @@ def test_report_has_no_transcript_text_or_paths(
     assert SECRET_SENTENCE not in streams.out + streams.err
 
 
-def test_committed_template_is_public_safe() -> None:
+def test_committed_report_is_a_dated_public_safe_run() -> None:
+    # REQ-EVAL-01: docs/eval.md holds a dated run (numbers only, no paths or Space URLs).
     text = (ROOT / "docs" / "eval.md").read_text(encoding="utf-8")
-    assert "No run yet" in text
-    assert "/Users" not in text and "make eval" in text
+    assert re.search(r"^\*\*Status: (COMPLETE|INCOMPLETE)\*\*$", text, re.MULTILINE)
+    assert re.search(r"^- Date: \d{4}-\d{2}-\d{2}$", text, re.MULTILINE)
+    for forbidden in ("/Users", "/home/", "hf.space", "huggingface.co/spaces", "No run yet"):
+        assert forbidden not in text
 
 
 # ---- unit pieces ------------------------------------------------------------------------------
