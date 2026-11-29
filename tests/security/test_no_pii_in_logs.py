@@ -94,13 +94,13 @@ def test_m3_flow_holds_no_pii_in_logs_audit_rows_or_cache(
     named = tmp_path / f"{PLANTED[2]}.mp3"
     named.write_bytes(source.read_bytes())
     planted = [*PLANTED, "4242 4242 4242 4242", "4242"]
-    config = load_config({}, dotenv=False)
+    config = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
     with caplog.at_level(logging.DEBUG):
         view = analyze_call(
             named, PLANTED[0], f"Billing {PLANTED[3]}", config=config, db_engine=db_engine
         )
         again = analyze_call(named, PLANTED[0], None, config=config, db_engine=db_engine)
-    assert view.status.startswith("transcribed")
+    assert view.status.startswith("analysed")
     assert again.cached is True
     with session_scope(db_engine) as s:
         audit = " ".join(
@@ -135,7 +135,11 @@ def test_m3_failed_flow_leaks_nothing(
     named.write_bytes(source.read_bytes())
     with caplog.at_level(logging.DEBUG):
         view = analyze_call(
-            named, None, None, config=load_config({}, dotenv=False), db_engine=db_engine
+            named,
+            None,
+            None,
+            config=load_config({"LLM_PROVIDER": "mock"}, dotenv=False),
+            db_engine=db_engine,
         )
     assert view.status == "failed"
     with session_scope(db_engine) as s:
@@ -143,3 +147,63 @@ def test_m3_failed_flow_leaks_nothing(
         assert s.scalar(select(func.count()).select_from(TranscriptionCache)) == 0
     for surface in (caplog.text, audit, repr(view)):
         _assert_clean(surface)
+
+
+def test_m4_llm_path_with_validation_retry_leaks_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    db_engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Summary + QA at DEBUG with a validation-error retry: logs, audit rows and the error
+    text hold no planted PII and no transcript sentence (P11)."""
+    import json
+    from unittest.mock import MagicMock, create_autospec
+
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from pydantic import ValidationError
+
+    from src.agents.qa_scoring import QALLMOutput
+    from src.agents.summarization import SummaryLLMOutput
+    from src.services.pipeline import analyze_call
+    from src.utils.config import load_config
+    from tests.unit.test_transcription import fake_model, seg
+
+    sentence = f"my SSN is {PLANTED[0]} and mail {PLANTED[2]} UNIQUE-TRANSCRIPT-SENTENCE"
+    model = fake_model([seg("Thanks for calling.", 0, 2), seg(sentence, 3, 6)])
+    monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
+    root = Path(__file__).resolve().parents[2]
+    fixture = json.loads((root / "src/utils/mock_fixtures/01_normal.json").read_text())
+    usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+
+    def ok(schema, data):
+        raw = AIMessage(content="", usage_metadata=usage)
+        return {"raw": raw, "parsed": schema.model_validate(data), "parsing_error": None}
+
+    try:
+        SummaryLLMOutput.model_validate({"call_purpose": sentence})
+    except ValidationError as exc:
+        invalid: Exception = exc
+    summary_runnable, qa_runnable = MagicMock(), MagicMock()
+    summary_runnable.invoke.side_effect = [
+        invalid,
+        ok(SummaryLLMOutput, fixture["SummaryLLMOutput"]),
+    ]
+    qa_runnable.invoke.side_effect = [ok(QALLMOutput, fixture["QALLMOutput"])]
+    llm = create_autospec(BaseChatModel, instance=True)
+    by_name = {"SummaryLLMOutput": summary_runnable, "QALLMOutput": qa_runnable}
+    llm.with_structured_output.side_effect = lambda schema, **kw: by_name[schema.__name__]
+    named = tmp_path / "call.mp3"
+    named.write_bytes((root / "data" / "samples" / "01_normal.mp3").read_bytes())
+    config = load_config({"LLM_PROVIDER": "groq", "GROQ_API_KEY": "k"}, dotenv=False)
+    with caplog.at_level(logging.DEBUG):
+        view = analyze_call(named, config=config, db_engine=db_engine, llm_factory=lambda **kw: llm)
+    assert view.status != "failed", view.reason
+    assert "llm_retry" in view.audit_actions
+    with session_scope(db_engine) as s:
+        audit = " ".join(f"{r.action} {r.details}" for r in s.scalars(select(AuditLogEntry)))
+    _assert_clean(repr(view))  # the view shows the redacted transcript, so only PII is checked
+    for surface in (caplog.text, audit, str(view.reason)):
+        _assert_clean(surface)
+        assert "UNIQUE-TRANSCRIPT-SENTENCE" not in surface

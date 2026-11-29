@@ -40,3 +40,51 @@ def test_transcription_imports_no_upper_layer() -> None:
     tree = ast.parse(Path(tr_mod.__file__).read_text())
     mods = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert not {m for m in mods if m.startswith(("src.services", "src.ui", "src.graph.workflow"))}
+
+
+def test_summarization_and_qa_run_standalone_without_graph_or_services() -> None:
+    import json
+
+    from src.agents.qa_scoring import QALLMOutput, run_qa_scoring
+    from src.agents.summarization import run_summarization
+    from src.graph.state import QAScoreResult, SummaryResult, TranscriptionResult
+    from src.utils.config import load_config
+    from src.utils.llm_factory import MockChatModel
+
+    cfg = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
+    seg = {
+        "start": 0.0,
+        "end": 1.0,
+        "speaker": "Agent",
+        "text": "Hello.",
+        "confidence": 0.9,
+        "low_confidence": False,
+    }
+    transcript = TranscriptionResult.model_validate(
+        {
+            "call_id": "c-1",
+            "audio_hash": "a" * 64,
+            "segments": [seg],
+            "full_text": "Hello.",
+            "language": "en",
+            "duration": 1.0,
+            "avg_confidence": 0.9,
+            "low_quality": False,
+            "cached": False,
+        }
+    )
+    llm = MockChatModel()
+    summary = run_summarization(transcript, llm, config=cfg)
+    qa = run_qa_scoring(transcript, summary, llm, config=cfg)
+    assert isinstance(summary, SummaryResult)
+    assert isinstance(qa, QAScoreResult)
+    assert QALLMOutput.__name__ == "QALLMOutput"
+    assert json.loads(qa.model_dump_json())["call_id"] == "c-1"
+
+
+def test_summarization_module_imports_no_upper_layer() -> None:
+    import src.agents.summarization as mod
+
+    tree = ast.parse(Path(mod.__file__).read_text())
+    names = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert not {m for m in names if m.startswith(("src.services", "src.ui", "src.graph.workflow"))}

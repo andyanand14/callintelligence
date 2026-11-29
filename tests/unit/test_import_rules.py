@@ -180,3 +180,34 @@ def test_security_layer_imports_stay_inside_the_rules() -> None:
     assert files
     for path in files:
         assert not violations("security", path.read_text()), path
+
+
+# SPEC §4.2: the only allowed agent-to-agent import is summarization -> qa_scoring.
+ALLOWED_AGENT_IMPORTS = {"summarization": {"src.agents.qa_scoring"}}
+
+
+def _agent_imports(source: str) -> set[str]:
+    mods = _imports(source)
+    return {m for m in _under(mods, "src.agents") if m != "src.agents"}
+
+
+def test_agent_to_agent_imports_are_only_summarization_to_qa_scoring() -> None:
+    seen: dict[str, set[str]] = {}
+    for path in _files("agents"):
+        found = {
+            m
+            for m in _agent_imports(path.read_text())
+            if not m.startswith("src.agents.qa_scoring.")
+        }
+        found = {m.removesuffix(".load_prompt").removesuffix(".run_qa_scoring") for m in found}
+        if found:
+            seen[path.stem] = found
+    assert seen == ALLOWED_AGENT_IMPORTS
+
+
+def test_agent_import_scanner_detects_a_planted_cross_import() -> None:
+    assert _agent_imports("from src.agents.intake import run_intake") == {
+        "src.agents.intake",
+        "src.agents.intake.run_intake",
+    }
+    assert _agent_imports("import json") == set()

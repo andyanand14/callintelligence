@@ -16,11 +16,17 @@ import os
 import tempfile
 import time
 import wave
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
+from langchain_core.messages import BaseMessage
+from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import BaseModel, Field
 from sqlalchemy import Engine
+
+from src.utils.llm_factory import MockChatModel
 
 # P11: same default as app.py. Tests that build the Gradio demo must not attempt analytics calls
 # (pytest-socket would block them, but the attempt itself is the leak we guard against).
@@ -75,3 +81,52 @@ def make_wav_bytes(
         w.setframerate(rate)
         w.writeframes(b"\x00" * (int(seconds * rate) * channels * sampwidth))
     return buf.getvalue()
+
+
+class RecordingLLM(MockChatModel):
+    """The deterministic mock model that also records every message list it is sent.
+
+    `sent` holds one entry per structured call (summary, then QA). `on_invoke`, when set, is
+    called with the messages first, so a test can put the call into a shared order log.
+    """
+
+    sent: list[list[BaseMessage]] = Field(default_factory=list)
+    on_invoke: Any = None
+
+    def with_structured_output(  # type: ignore[override]
+        self, schema: type[BaseModel], *, include_raw: bool = False, **kwargs: Any
+    ) -> Runnable[Any, Any]:
+        inner = super().with_structured_output(schema, include_raw=include_raw, **kwargs)
+
+        def run(messages: Any) -> Any:
+            self.sent.append(list(messages))
+            if self.on_invoke is not None:
+                self.on_invoke(messages)
+            return inner.invoke(messages)
+
+        return RunnableLambda(run)
+
+
+class RecordingFactory:
+    """An `llm_factory` for tests: builds one `RecordingLLM` per call and remembers the kwargs."""
+
+    def __init__(self, on_invoke: Callable[[Any], None] | None = None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.llms: list[RecordingLLM] = []
+        self._on_invoke = on_invoke
+
+    def __call__(self, **kwargs: Any) -> RecordingLLM:
+        self.calls.append(kwargs)
+        llm = RecordingLLM(fixture_key=kwargs.get("fixture_key"), on_invoke=self._on_invoke)
+        self.llms.append(llm)
+        return llm
+
+    @property
+    def sent(self) -> list[list[BaseMessage]]:
+        return [messages for llm in self.llms for messages in llm.sent]
+
+
+@pytest.fixture
+def llm_factory() -> RecordingFactory:
+    """A recording factory around the S2 mock provider (no network, no key)."""
+    return RecordingFactory()

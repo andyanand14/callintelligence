@@ -3,23 +3,31 @@
 ``run_summarization`` turns a redacted transcript into a ``SummaryResult`` with one structured
 LLM call. The transcript goes to the model only inside the delimited untrusted-data block, in the
 human message; the system prompt comes from ``prompts/summarization.md``. ``call_id`` is set here
-in Python, never by the model. The pipeline step wrapping this arrives in M4 S5.
+in Python, never by the model. ``summarize_and_qa_step`` wraps it and the QA agent for the
+pipeline: it refuses unredacted input (P1) or an injection match (P2) before any LLM factory call,
+writes the LLM audit rows (counts and class names only) and isolates failures (P6).
 
 P11: logs carry counts, token numbers and class names only, never transcript text.
 """
 
+import functools
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
+from langsmith import tracing_context
 from pydantic import create_model
+from sqlalchemy import Engine
 
-from src.agents.qa_scoring import load_prompt  # allowed direction: summarization → qa_scoring
-from src.graph.state import SummaryResult, TranscriptionResult
+# allowed direction (SPEC §4.2): summarization → qa_scoring, the only agent-to-agent import
+from src.agents.qa_scoring import load_prompt, run_qa_scoring
+from src.graph.state import PipelineState, SummaryResult, TranscriptionResult
+from src.security.audit import AuditLogger
 from src.utils.config import Config, load_config
 from src.utils.formatters import format_llm_transcript
-from src.utils.llm_factory import LLMCallError, get_llm, invoke_structured
+from src.utils.llm_factory import RATE_LIMITED, LLMCallError, get_llm, invoke_structured
 
 logger = logging.getLogger(__name__)
 
@@ -70,3 +78,110 @@ def run_summarization(
         meta["latency_s"],
     )
     return SummaryResult(call_id=transcript.call_id, **parsed.model_dump())
+
+
+NOT_REDACTED_ERROR = "Analysis skipped: the transcript was not redacted."
+INJECTION_SKIPPED_ERROR = "Analysis skipped: the transcript was flagged by the injection check."
+GENERIC_ANALYSIS_ERROR = "Analysis failed. Please try again."
+NODE_NAME = "summarize_and_qa"
+
+
+def _audit(
+    engine: Engine | None, call_id: str, action: str, details: dict[str, Any] | None = None
+) -> None:
+    """Best-effort audit row (as in the transcription steps): class name logged on failure."""
+    if engine is None:
+        return
+    try:
+        AuditLogger(engine).log(call_id, action, details=details)
+    except Exception as exc:  # noqa: BLE001 - the audited work already happened (P6, P11)
+        logger.warning("audit write failed action=%s error=%s", action, type(exc).__name__)
+
+
+def _model_name(config: Config) -> str:
+    return str(getattr(config, f"{config.llm_provider}_model", ""))
+
+
+def summarize_and_qa_step(
+    state: PipelineState,
+    *,
+    config: Config,
+    db_engine: Engine | None = None,
+    llm_factory: Callable[..., BaseChatModel] | None = None,
+    on_retry: Callable[[int, str], None] | None = None,
+    **_: object,
+) -> PipelineState:
+    """Summarize, then QA-score, the redacted transcript (SPEC §4.2, §6).
+
+    Guards come first and never touch the LLM factory: an earlier error returns the state
+    unchanged; no redacted transcript (P1, truthiness only, ADR-015) or any injection match (P2)
+    sets a fixed error. One `llm_call_made` row (provider and model) is written before the first
+    call when the provider is not the mock, so failed analyses still count toward the cap.
+    Failures set a fixed message (P6, P11): never the exception's own text. If only QA fails,
+    the summary stays in the returned state.
+    """
+    if state.get("error"):
+        return state
+    if not state.get("redacted"):
+        return {**state, "error": NOT_REDACTED_ERROR}
+    if state.get("injection_matches"):
+        return {**state, "error": INJECTION_SKIPPED_ERROR}
+    intake = state["intake"]
+    call_id = intake.call_id
+    out: PipelineState = {**state}
+
+    def record_retry(attempt: int, error_name: str) -> None:
+        _audit(
+            db_engine,
+            call_id,
+            "llm_retry",
+            {"node": NODE_NAME, "attempt": attempt, "error": error_name},
+        )
+
+    hook = on_retry or record_retry
+    try:
+        # The default factory is bound to this step's config, so provider and keys match it.
+        factory = llm_factory or functools.partial(get_llm, config=config)
+        llm = factory(fixture_key=intake.audio_hash)
+        if config.llm_provider != "mock":
+            _audit(
+                db_engine,
+                call_id,
+                "llm_call_made",
+                {"provider": config.llm_provider, "model": _model_name(config)},
+            )
+        redacted = state["redacted"]
+        # An environment variable alone must not switch LangSmith tracing on (OQ6, P11).
+        with tracing_context(enabled=config.langchain_tracing_v2):
+            summary = run_summarization(redacted, llm, on_retry=hook, config=config)
+            out["summary"] = summary
+            _audit(
+                db_engine,
+                call_id,
+                "summary_completed",
+                {
+                    "action_items": len(summary.action_items),
+                    "resolution": summary.resolution_status.value,
+                },
+            )
+            qa = run_qa_scoring(redacted, summary, llm, on_retry=hook, config=config)
+        out["qa_scores"] = qa
+        _audit(
+            db_engine,
+            call_id,
+            "qa_completed",
+            {
+                "overall": qa.overall_score,
+                "flags": len(qa.compliance_flags),
+                "critical": any(f.severity == "critical" for f in qa.compliance_flags),
+            },
+        )
+    except LLMCallError as exc:
+        logger.error(
+            "summarize_and_qa failed: %s rate_limited=%s", type(exc).__name__, exc.rate_limited
+        )
+        out["error"] = RATE_LIMITED if exc.rate_limited else str(exc)
+    except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
+        logger.error("summarize_and_qa failed: %s", type(exc).__name__)
+        out["error"] = GENERIC_ANALYSIS_ERROR
+    return out

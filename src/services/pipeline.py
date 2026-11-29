@@ -2,6 +2,7 @@
 M2: `analyze_intake` runs the intake step and shows its result (masked metadata only).
 M3: `analyze_call` runs intake, transcription, the injection check and PII redaction, and calls
 `error_step` inline on the first failure or injection match (SPEC §6; the graph takes over at M5).
+M4: the flow continues with `summarize_and_qa_step` (summary and QA score on the redacted text).
 
 Never imports gradio (import rules). Errors are returned as safe messages, never raised (UI-05),
 and logs carry the exception class only: no path, filename, bytes or message (P11).
@@ -11,13 +12,16 @@ import logging
 import re
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import Engine
 
 from src.agents.intake import intake_step
 from src.agents.report import error_step
+from src.agents.summarization import summarize_and_qa_step
 from src.agents.transcription import (
     _get_whisper_model,
     injection_check_step,
@@ -35,7 +39,7 @@ from src.utils.audio import (
     validate_audio_file,
 )
 from src.utils.config import Config
-from src.utils.formatters import format_transcript
+from src.utils.formatters import format_qa, format_summary, format_transcript
 from src.utils.temp_files import cleanup_rolling, default_temp_dir
 
 logger = logging.getLogger(__name__)
@@ -219,7 +223,8 @@ def analyze_intake(
         _sweep_temp_dir(config.temp_file_max)
 
 
-TRANSCRIBED_STATUS = "transcribed (analysis arrives in M4)"
+ANALYSED_STATUS = "analysed (report and supervisor routing arrive in M5)"
+CRITICAL_NOTE = "Critical compliance flag — supervisor review arrives in M5"
 _PLACEHOLDER_RE = re.compile(r"\[REDACTED_([A-Z_]+)\]")
 
 
@@ -240,22 +245,38 @@ class CallView(IntakeView):
     low_quality: bool = False
     audit_actions: list[str] = field(default_factory=list)
     stage_seconds: dict[str, float] = field(default_factory=dict)
+    summary_md: str = ""
+    qa_md: str = ""
+    overall_score: float | None = None
+    critical_flag: bool = False
+    llm_label: str = ""
+
+
+def _llm_label(config: Config) -> str:
+    """Which provider and model produced the analysis (no keys, P11)."""
+    if config.llm_provider == "mock":
+        return "LLM: mock (fixtures)"
+    return f"LLM: {config.llm_provider} / {getattr(config, f'{config.llm_provider}_model', '')}"
 
 
 def _failed(state: PipelineState) -> bool:
     return bool(state.get("error") or state.get("injection_matches"))
 
 
-def _build_call_view(state: PipelineState, engine: Engine, stages: dict[str, float]) -> CallView:
+def _build_call_view(
+    state: PipelineState, engine: Engine, stages: dict[str, float], config: Config
+) -> CallView:
     intake = state["intake"]
     base = asdict(_build_intake_view(intake, state["audio_input"], None))
     base.pop("error")
     redacted = state.get("redacted")
     transcription = state.get("transcription")
     failed = state.get("status") == "failed"
+    summary = state.get("summary")
+    qa = state.get("qa_scores")
     return CallView(
         **base,
-        status="failed" if failed else TRANSCRIBED_STATUS,
+        status="failed" if failed else ANALYSED_STATUS,
         reason=state.get("error") if failed else None,
         transcript_text=format_transcript(redacted.segments) if redacted else "",
         redaction_counts=dict(Counter(_PLACEHOLDER_RE.findall(redacted.full_text)))
@@ -266,6 +287,11 @@ def _build_call_view(state: PipelineState, engine: Engine, stages: dict[str, flo
         low_quality=bool(transcription and transcription.low_quality),
         audit_actions=list_actions(engine, intake.call_id),
         stage_seconds=dict(stages),
+        summary_md=format_summary(summary) if summary else "",
+        qa_md=format_qa(qa) if qa else "",
+        overall_score=qa.overall_score if qa else None,
+        critical_flag=bool(qa and any(f.severity == "critical" for f in qa.compliance_flags)),
+        llm_label=_llm_label(config) if summary else "",
     )
 
 
@@ -275,8 +301,9 @@ def _run_flow(
     config: Config,
     engine: Engine,
     stages: dict[str, float],
+    llm_factory: Callable[..., Any] | None = None,
 ) -> None:
-    """Intake, then each M3 step in order; `error_step` runs once after the first failure.
+    """Intake, then each step in order; `error_step` runs once after the first failure.
 
     `state` is updated in place after every step, so the caller still sees the temp file path
     and the last good state if a later step raises.
@@ -288,10 +315,11 @@ def _run_flow(
             ("transcription", transcribe_step),
             ("injection_check", injection_check_step),
             ("pii_redaction", pii_redact_step),
+            ("summarize_and_qa", summarize_and_qa_step),
         )
         for name, step in steps:
             started = time.perf_counter()
-            state.update(step(state, config=config, db_engine=engine))
+            state.update(step(state, config=config, db_engine=engine, llm_factory=llm_factory))
             stages[name] = time.perf_counter() - started
             if _failed(state):
                 break
@@ -306,8 +334,11 @@ def analyze_call(
     *,
     config: Config,
     db_engine: Engine | None = None,
+    llm_factory: Callable[..., Any] | None = None,
 ) -> CallView:
-    """Run the M3 flow on the file at `audio_path`; never raises.
+    """Run the M4 flow on the file at `audio_path`; never raises.
+
+    `llm_factory` (tests, the M5 seeder) replaces `get_llm` for the summary and QA calls.
 
     A failed step or an injection match goes to `error_step` inline (status `failed`, one
     `pipeline_failed` row). The upload's temp file is deleted and the temp dir swept in
@@ -329,8 +360,8 @@ def analyze_call(
             caller_id=_clean(caller_id),
             department=_clean(department),
         )
-        _run_flow(state, audio, config, engine, stages)
-        return _build_call_view(state, engine, stages)
+        _run_flow(state, audio, config, engine, stages, llm_factory)
+        return _build_call_view(state, engine, stages, config)
     except Exception as exc:  # noqa: BLE001 - last line of defence: class name only (P11)
         logger.error("analyze_call failed: %s", type(exc).__name__)
         return _failure_view(state, config, engine, stages)
@@ -349,7 +380,7 @@ def _failure_view(
         if engine is None:
             raise RuntimeError("no engine")
         failed = error_step({**state, "error": GENERIC_ERROR}, config=config, db_engine=engine)
-        return _build_call_view(failed, engine, stages)
+        return _build_call_view(failed, engine, stages, config)
     except Exception as exc:  # noqa: BLE001 - never raise from the failure path
         logger.error("analyze_call failure path failed: %s", type(exc).__name__)
         return CallView(error=GENERIC_ERROR, reason=GENERIC_ERROR)
@@ -433,6 +464,14 @@ def format_call_view(view: CallView) -> str:
         lines.append(f"- **Cached:** {'yes' if view.cached else 'no'}")
         if view.low_quality:
             lines.append("⚠️ **Low-quality transcript:** many segments have low confidence.")
+        if view.llm_label:
+            lines.append(
+                f"- **{view.llm_label.split(':', 1)[0]}:**{view.llm_label.split(':', 1)[1]}"
+            )
+        if view.overall_score is not None:
+            lines.append(f"- **Overall QA score:** {view.overall_score:.2f} / 5")
+        if view.critical_flag:
+            lines.append(f"🔴 **{CRITICAL_NOTE}**")
     if view.audit_actions:
         lines.append(f"- **Audit:** {', '.join(view.audit_actions)}")
     if view.stage_seconds:
