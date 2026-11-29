@@ -496,6 +496,16 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
 # ---- CLI ---------------------------------------------------------------------------------------
 
 
+def _confirmed(input_fn: Callable[[str], str]) -> bool:
+    """Only an explicit "y" proceeds; no input (closed stdin, Ctrl-C) means no."""
+    try:
+        answer = input_fn("Proceed? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return answer.strip().lower() == "y"
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="LLM eval harness v1 (spends API quota).")
     parser.add_argument("--provider", choices=sorted(PROVIDER_LIMITS))
@@ -550,7 +560,7 @@ def main(
         default_tpm if args.tpm is None else args.tpm or None,
     )
     print("\n".join(_plan_lines(config, args, limits)))
-    if not args.yes and input_fn("Proceed? [y/N] ").strip().lower() != "y":
+    if not args.yes and not _confirmed(input_fn):
         print("Not confirmed: nothing was run.")
         return 0
     previous = parse_previous(args.out.read_text(encoding="utf-8")) if args.out.is_file() else {}

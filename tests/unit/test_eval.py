@@ -166,6 +166,30 @@ def test_requires_y(
     assert "Planned LLM calls: 30" in printed
 
 
+@pytest.mark.parametrize("error", [EOFError, KeyboardInterrupt])
+def test_no_input_declines(
+    error: type[BaseException],
+    whisper: SimpleNamespace,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No terminal (stdin closed) or Ctrl-C at the prompt means "no", never a traceback."""
+
+    def no_input(_prompt: str) -> str:
+        raise error
+
+    out = tmp_path / "eval.md"
+    code = ev.main(
+        ["--provider", "mock", "--out", str(out)],
+        env={"LLM_PROVIDER": "mock"},
+        input_fn=no_input,
+        base_factory=lambda **_: None,
+    )
+    assert code == 0
+    assert whisper.count == 0 and not out.exists()
+    assert "nothing was run" in capsys.readouterr().out
+
+
 def test_y_proceeds_and_plan_is_printed(
     whisper: SimpleNamespace, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
