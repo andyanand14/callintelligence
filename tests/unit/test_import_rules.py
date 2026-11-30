@@ -65,6 +65,8 @@ def violations(layer: str, source: str) -> set[str]:
         return bad
     if layer == "agents":
         return bad | _under(mods, "src.ui", "gradio", "src.services", "src.graph.workflow")
+    if layer == "graph":
+        return bad | _under(mods, "src.ui", "gradio", "src.services")
     if layer in {"database", "security"}:
         bad |= _under(mods, "src.ui", "gradio", "src.services", "src.agents")
         bad |= _forbidden(mods, "src.graph")
@@ -198,6 +200,8 @@ def _agent_imports(source: str) -> set[str]:
 def test_agent_to_agent_imports_are_only_summarization_to_qa_scoring() -> None:
     seen: dict[str, set[str]] = {}
     for path in _files("agents"):
+        if path.stem == "steps":  # the binder: may import every agent (SPEC §6, M5 S3)
+            continue
         found = {
             m
             for m in _agent_imports(path.read_text())
@@ -215,3 +219,30 @@ def test_agent_import_scanner_detects_a_planted_cross_import() -> None:
         "src.agents.intake.run_intake",
     }
     assert _agent_imports("import json") == set()
+
+
+# --- M5 S3: steps, workflow, edges ---
+
+
+def test_steps_may_import_every_agent_but_not_the_workflow() -> None:
+    source = (ROOT / "src" / "agents" / "steps.py").read_text()
+    agents = _agent_imports(source)
+    stems = {m.split(".")[2] for m in agents}
+    assert stems == {"intake", "report", "summarization", "transcription"}
+    assert not violations("agents", source)
+    assert violations("agents", "from src.graph.workflow import compile_workflow")
+
+
+def test_graph_modules_may_use_agents_steps_but_never_ui_or_services() -> None:
+    files = _files("graph")
+    assert {p.stem for p in files} >= {"edges", "workflow", "state"}
+    for path in files:
+        assert not violations("graph", path.read_text()), path
+    assert violations("graph", "from src.agents.steps import make_steps") == set()
+    assert violations("graph", "from src.services.pipeline import x")
+    assert violations("graph", "import gradio")
+
+
+def test_services_may_import_the_workflow_and_steps() -> None:
+    assert violations("services", "from src.graph.workflow import compile_workflow") == set()
+    assert violations("services", "from src.agents.steps import make_steps") == set()
