@@ -48,3 +48,8 @@ tests/unit/test_qa_scoring.py COURSE_TEXT "empathy": 0.20
 
 # Synthetic MM:SS-MM:SS transcript line in a prompt test (not a clock time)
 tests/unit/test_qa_scoring.py WINDOW_TIME 00:02-00:03
+
+# Synthetic report/persistence test values (M5 S1): a PII-laden upload filename and an MM:SS-MM:SS flag range
+tests/integration/test_database_persistence.py EMAIL @example.com-123-45-6789.wav
+tests/unit/test_report.py WINDOW_TIME 00:10-00:20
+.public-check-allow WINDOW_TIME 00:10-00:20

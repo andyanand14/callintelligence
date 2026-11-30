@@ -182,8 +182,12 @@ def test_security_layer_imports_stay_inside_the_rules() -> None:
         assert not violations("security", path.read_text()), path
 
 
-# SPEC §4.2: the only allowed agent-to-agent import is summarization -> qa_scoring.
-ALLOWED_AGENT_IMPORTS = {"summarization": {"src.agents.qa_scoring"}}
+# The only allowed agent-to-agent imports: summarization -> qa_scoring (SPEC §4.2) and
+# report -> qa_scoring for DIMENSION_WEIGHTS in the PDF's QA table (M5 S1, ADR-020).
+ALLOWED_AGENT_IMPORTS = {
+    "summarization": {"src.agents.qa_scoring"},
+    "report": {"src.agents.qa_scoring"},
+}
 
 
 def _agent_imports(source: str) -> set[str]:

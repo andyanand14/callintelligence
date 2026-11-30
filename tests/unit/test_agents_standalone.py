@@ -88,3 +88,26 @@ def test_summarization_module_imports_no_upper_layer() -> None:
     tree = ast.parse(Path(mod.__file__).read_text())
     names = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert not {m for m in names if m.startswith(("src.services", "src.ui", "src.graph.workflow"))}
+
+
+def test_report_agent_runs_standalone_without_graph_or_services() -> None:
+    """compile_report and the renderers need only state models (REQ-ARC-07)."""
+    import src.agents.report as report_mod
+    from src.agents.report import compile_report, generate_report_json, generate_report_pdf
+    from src.graph.state import AudioProperties, IntakeResult, PIIScanResult
+
+    intake = IntakeResult(
+        call_id="3f2b8c1e-6a4d-4e0b-9c7a-1d2e3f4a5b6c",
+        validation_passed=True,
+        audio_hash="ab" * 32,
+        properties=AudioProperties(
+            duration_seconds=1.0, sample_rate=16000, channels=1, format="wav"
+        ),
+        pii_scan=PIIScanResult(pii_detected=False, fields=[]),
+    )
+    report = compile_report({"intake": intake, "status": "completed"})
+    assert generate_report_pdf(report).startswith(b"%PDF-")
+    assert '"call_id"' in generate_report_json(report)
+    tree = ast.parse(Path(report_mod.__file__).read_text())
+    mods = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert not {m for m in mods if m.startswith(("src.services", "src.ui", "src.graph.workflow"))}
