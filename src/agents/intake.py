@@ -20,7 +20,7 @@ from src.graph.state import (
     PIIScanResult,
     PipelineState,
 )
-from src.security.audit import AuditLogger
+from src.security.audit import log_best_effort
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
@@ -125,7 +125,8 @@ def intake_step(
 ) -> PipelineState:
     """Graph node: run intake, then replace PII metadata in `audio_input` with placeholders.
 
-    With a `db_engine`, a failed intake appends an `intake_failed` audit row (reason only).
+    With a `db_engine`, a failed intake appends an `intake_failed` audit row (reason only) and a
+    passed one appends `pipeline_started` (ADR-020); both are best-effort and carry `session_id`.
 
     `audio_data` (raw audio bytes, not text) stays in state for transcription. P11 covers
     text and PII; the bytes are never logged.
@@ -142,8 +143,15 @@ def intake_step(
     update: PipelineState = {"intake": result, "audio_input": masked}
     if not result.validation_passed:
         update["error"] = result.validation_error
-        if db_engine is not None:
-            AuditLogger(db_engine).log(
-                result.call_id, "intake_failed", details={"reason": result.validation_error}
-            )
+        log_best_effort(
+            db_engine,
+            result.call_id,
+            "intake_failed",
+            {"reason": result.validation_error},
+            state.get("session_id"),
+        )
+    else:
+        log_best_effort(
+            db_engine, result.call_id, "pipeline_started", None, state.get("session_id")
+        )
     return update

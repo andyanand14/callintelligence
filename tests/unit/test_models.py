@@ -178,6 +178,7 @@ def test_pipeline_state_keys_match_spec() -> None:
         "report",
         "error",
         "status",
+        "started_at",
     }
     assert set(typing.get_type_hints(PipelineState)) == expected
     assert set(PipelineState.__annotations__) == expected

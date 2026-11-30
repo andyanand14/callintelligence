@@ -215,9 +215,10 @@ class PipelineState(TypedDict, total=False):
     intake: IntakeResult
     transcription: TranscriptionResult
     injection_matches: list[str]
-    redacted: TranscriptionResult
+    redacted: bool
     summary: SummaryResult
     qa_scores: QAScoreResult
     report: CallReport
     error: str | None
     status: CallStatus
+    started_at: float  # time.monotonic() when the call began (ADR-020)

@@ -13,7 +13,6 @@ P11: logs carry counts, token numbers and class names only, never transcript tex
 import functools
 import logging
 from collections.abc import Callable
-from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -24,7 +23,7 @@ from sqlalchemy import Engine
 # allowed direction (SPEC §4.2): summarization → qa_scoring, the only agent-to-agent import
 from src.agents.qa_scoring import load_prompt, run_qa_scoring
 from src.graph.state import PipelineState, SummaryResult, TranscriptionResult
-from src.security.audit import AuditLogger
+from src.security.audit import log_best_effort
 from src.utils.config import Config, load_config
 from src.utils.formatters import format_llm_transcript
 from src.utils.llm_factory import RATE_LIMITED, LLMCallError, get_llm, invoke_structured
@@ -86,18 +85,6 @@ GENERIC_ANALYSIS_ERROR = "Analysis failed. Please try again."
 NODE_NAME = "summarize_and_qa"
 
 
-def _audit(
-    engine: Engine | None, call_id: str, action: str, details: dict[str, Any] | None = None
-) -> None:
-    """Best-effort audit row (as in the transcription steps): class name logged on failure."""
-    if engine is None:
-        return
-    try:
-        AuditLogger(engine).log(call_id, action, details=details)
-    except Exception as exc:  # noqa: BLE001 - the audited work already happened (P6, P11)
-        logger.warning("audit write failed action=%s error=%s", action, type(exc).__name__)
-
-
 def _model_name(config: Config) -> str:
     return str(getattr(config, f"{config.llm_provider}_model", ""))
 
@@ -130,12 +117,15 @@ def summarize_and_qa_step(
     call_id = intake.call_id
     out: PipelineState = {**state}
 
+    sid = state.get("session_id")
+
     def record_retry(attempt: int, error_name: str) -> None:
-        _audit(
+        log_best_effort(
             db_engine,
             call_id,
             "llm_retry",
             {"node": NODE_NAME, "attempt": attempt, "error": error_name},
+            sid,
         )
 
     hook = on_retry or record_retry
@@ -144,18 +134,19 @@ def summarize_and_qa_step(
         factory = llm_factory or functools.partial(get_llm, config=config)
         llm = factory(fixture_key=intake.audio_hash)
         if config.llm_provider != "mock":
-            _audit(
+            log_best_effort(
                 db_engine,
                 call_id,
                 "llm_call_made",
                 {"provider": config.llm_provider, "model": _model_name(config)},
+                sid,
             )
-        redacted = state["redacted"]
+        redacted = state["transcription"]  # pii_redact_step replaced it with the redacted copy
         # An environment variable alone must not switch LangSmith tracing on (OQ6, P11).
         with tracing_context(enabled=config.langchain_tracing_v2):
             summary = run_summarization(redacted, llm, on_retry=hook, config=config)
             out["summary"] = summary
-            _audit(
+            log_best_effort(
                 db_engine,
                 call_id,
                 "summary_completed",
@@ -163,10 +154,11 @@ def summarize_and_qa_step(
                     "action_items": len(summary.action_items),
                     "resolution": summary.resolution_status.value,
                 },
+                sid,
             )
             qa = run_qa_scoring(redacted, summary, llm, on_retry=hook, config=config)
         out["qa_scores"] = qa
-        _audit(
+        log_best_effort(
             db_engine,
             call_id,
             "qa_completed",
@@ -175,6 +167,7 @@ def summarize_and_qa_step(
                 "flags": len(qa.compliance_flags),
                 "critical": any(f.severity == "critical" for f in qa.compliance_flags),
             },
+            sid,
         )
     except LLMCallError as exc:
         logger.error(

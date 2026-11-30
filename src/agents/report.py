@@ -4,8 +4,11 @@
 the report only when redaction has run (P11), and the report never carries the temp audio path.
 Every dynamic string is XML-escaped before ReportLab parses it as markup (SPEC §17).
 `persist_report` writes the first `call_records` rows through `session_scope` (P8).
-`report_step` and `supervisor_step` arrive in M5 S2. `error_step` sets `status="failed"` with a
-reason, writes the `pipeline_failed` audit row and strips any unredacted transcript text.
+`report_step` and `supervisor_step` are the success terminals and `error_step` the failure one:
+each writes exactly one terminal audit row (`completed`, `flagged_for_review` or
+`pipeline_failed`) and one `call_records` row, both best-effort (ADR-017, ADR-020). A lost audit
+or persist write is logged by exception class name and never changes the call's outcome.
+`error_step` also strips any unredacted transcript text (REQ-SEC-05).
 """
 
 import io
@@ -24,14 +27,15 @@ from sqlalchemy import Engine
 from src.agents.qa_scoring import DIMENSION_WEIGHTS
 from src.database.connection import session_scope
 from src.database.models import CallRecord
-from src.graph.state import CallReport, PipelineState, QAScoreResult
-from src.security.audit import AuditLogger
+from src.graph.state import CallReport, CallStatus, PipelineState, QAScoreResult
+from src.security.audit import log_best_effort
 from src.utils.config import Config
 from src.utils.pii_patterns import find_pii_spans, replace_pii_spans
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_ERROR = "The call could not be processed."
+REPORT_FAILED_ERROR = "The report could not be built."
 
 
 def _reason(state: PipelineState) -> str:
@@ -49,13 +53,39 @@ def _reason(state: PipelineState) -> str:
     return DEFAULT_ERROR
 
 
+def _persist_best_effort(state: PipelineState, db_engine: Engine | None) -> CallReport | None:
+    """Build the report and store one `call_records` row; never raises (class name logged).
+
+    Returns the report, or None when it could not be built. A persist failure (locked DB,
+    duplicate call id) still returns the report: the call's outcome does not depend on it.
+    """
+    try:
+        report = compile_report(state)
+    except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
+        logger.error("report build failed: %s", type(exc).__name__)
+        return None
+    if db_engine is not None:
+        audio = state.get("audio_input")
+        try:
+            persist_report(
+                report,
+                db_engine,
+                audio_filename=audio.filename if audio is not None else None,
+                session_id=state.get("session_id"),
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort persist; class name only (P11)
+            logger.warning("report persist failed: %s", type(exc).__name__)
+    return report
+
+
 def error_step(
     state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
 ) -> PipelineState:
     """Terminal node for any failure: status `failed`, the reason, one `pipeline_failed` row.
 
     Unless redaction has run (`state["redacted"]`), the transcript text is stripped from the
-    returned state (REQ-SEC-05); its metadata (call id, flags, duration) is kept for the view.
+    returned state and from the stored record (REQ-SEC-05); its metadata (call id, flags,
+    duration) is kept for the view. A failed `call_records` row is written when an intake exists.
     """
     reason = _reason(state)
     out: PipelineState = {**state, "error": reason, "status": "failed"}
@@ -63,8 +93,15 @@ def error_step(
     if transcription is not None and not state.get("redacted"):
         out["transcription"] = transcription.model_copy(update={"full_text": "", "segments": []})
     intake = state.get("intake")
-    if db_engine is not None and intake is not None:
-        AuditLogger(db_engine).log(intake.call_id, "pipeline_failed", details={"reason": reason})
+    if intake is not None:
+        _persist_best_effort(out, db_engine)
+        log_best_effort(
+            db_engine,
+            intake.call_id,
+            "pipeline_failed",
+            {"reason": reason},
+            state.get("session_id"),
+        )
     logger.info("pipeline failed: has_call_id=%s", intake is not None)
     return out
 
@@ -86,7 +123,7 @@ def compile_report(state: PipelineState) -> CallReport:
     """
     intake = state["intake"]
     _check_call_ids(state, intake.call_id)
-    started_at = state.get("started_at")  # type: ignore[typeddict-item]  # key added in S2
+    started_at = state.get("started_at")
     seconds = 0.0 if started_at is None else max(time.monotonic() - started_at, 0.0)
     return CallReport(
         call_id=intake.call_id,
@@ -196,3 +233,54 @@ def persist_report(
     )
     with session_scope(engine) as session:
         session.add(record)
+
+
+def _finalise(
+    state: PipelineState,
+    status: CallStatus,
+    action: str,
+    *,
+    config: Config,
+    db_engine: Engine | None,
+) -> PipelineState:
+    """Shared success terminal: set `status`, build and store the report, write one audit row.
+
+    An earlier error returns the state unchanged (the error node handles it). If the report
+    cannot be built, the call fails through `error_step` instead, which writes the one terminal
+    row. A lost persist or audit write never changes the status.
+    """
+    if state.get("error"):
+        return state
+    out: PipelineState = {**state, "status": status}
+    report = _persist_best_effort(out, db_engine)
+    if report is None:
+        return error_step(
+            {**state, "error": REPORT_FAILED_ERROR}, config=config, db_engine=db_engine
+        )
+    out["report"] = report
+    flags = report.qa.compliance_flags if report.qa else []
+    if status == "completed":
+        details: dict[str, object] = {
+            "overall": report.qa.overall_score if report.qa else None,
+            "flags": len(flags),
+        }
+    else:
+        details = {"critical": sum(f.severity == "critical" for f in flags)}
+    log_best_effort(db_engine, report.call_id, action, details, state.get("session_id"))
+    return out
+
+
+def report_step(
+    state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
+) -> PipelineState:
+    """Terminal node for a clean call: status `completed`, report built and stored."""
+    return _finalise(state, "completed", "completed", config=config, db_engine=db_engine)
+
+
+def supervisor_step(
+    state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
+) -> PipelineState:
+    """Terminal node for a call with a critical flag: `flagged_for_review`, report still built."""
+    return _finalise(
+        state, "flagged_for_review", "flagged_for_review", config=config, db_engine=db_engine
+    )

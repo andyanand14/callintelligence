@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, select
 
 import src.agents.intake as intake_mod
 from src.agents.intake import (
@@ -431,10 +431,32 @@ def test_step_failure_writes_intake_failed_audit(db_engine: Engine) -> None:
     assert "123-45-6789" not in dump
 
 
-def test_step_success_writes_no_audit_row(db_engine: Engine) -> None:
+def test_pipeline_started_written_by_intake_step(db_engine: Engine) -> None:
     out = intake_step(
-        {"audio_input": _wav()}, config=load_config({}, dotenv=False), db_engine=db_engine
+        {"audio_input": _wav(), "session_id": "sess-1"},
+        config=load_config({}, dotenv=False),
+        db_engine=db_engine,
     )
     assert out["intake"].validation_passed is True
     with session_scope(db_engine) as s:
-        assert s.scalar(select(func.count()).select_from(AuditLogEntry)) == 0
+        rows = list(s.scalars(select(AuditLogEntry)))
+    assert [(r.action, r.call_id, r.session_id) for r in rows] == [
+        ("pipeline_started", out["intake"].call_id, "sess-1")
+    ]
+
+
+def test_intake_audit_failure_never_fails_the_step(
+    db_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.security.audit import AuditLogger
+
+    monkeypatch.setattr(AuditLogger, "log", lambda *a, **k: 1 / 0)
+    cfg = load_config({}, dotenv=False)
+    ok = intake_step({"audio_input": _wav()}, config=cfg, db_engine=db_engine)
+    assert ok["intake"].validation_passed is True and "error" not in ok
+    bad = intake_step(
+        {"audio_input": AudioInput(audio_data=b"", filename="a.wav")},
+        config=cfg,
+        db_engine=db_engine,
+    )
+    assert bad["intake"].validation_passed is False and bad["error"]

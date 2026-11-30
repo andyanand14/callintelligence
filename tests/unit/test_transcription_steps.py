@@ -24,7 +24,7 @@ from src.agents.transcription import (
 from src.database.connection import session_scope
 from src.database.models import AuditLogEntry, TranscriptionCache
 from src.graph.state import PipelineState, TranscriptionResult
-from src.security.audit import list_actions
+from src.security.audit import AuditLogger, list_actions
 from src.security.injection_detector import INJECTION_PATTERNS, detect_injection
 from tests.security.test_prompt_injection import PAYLOADS
 from tests.unit.test_cache import patch_model, rows, stored_json
@@ -194,9 +194,9 @@ def test_injection_check_works_without_db_engine(monkeypatch: pytest.MonkeyPatch
 def test_pii_redact_step_sets_redacted(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> None:
     state = run_to_transcription(monkeypatch, db_engine, f"my ssn is {SSN}", "thanks")
     out = pii_redact_step(state, config=cfg(), db_engine=db_engine)
-    redacted = out["redacted"]
+    redacted = out["transcription"]
+    assert out["redacted"] is True
     assert isinstance(redacted, TranscriptionResult)
-    assert out["transcription"] == redacted
     assert redacted.full_text == "my ssn is [REDACTED_SSN] thanks"
     assert [s.text for s in redacted.segments] == ["my ssn is [REDACTED_SSN]", "thanks"]
     assert SSN not in repr(out["transcription"])
@@ -229,14 +229,14 @@ def test_cache_hit_adds_no_row(monkeypatch: pytest.MonkeyPatch, db_engine: Engin
     assert hit["transcription"].cached is True
     out = pii_redact_step(hit, config=cfg(), db_engine=db_engine)
     assert rows(db_engine) == 1
-    assert out["redacted"].cached is True
-    assert out["redacted"].full_text == "my ssn is [REDACTED_SSN]"
+    assert out["transcription"].cached is True
+    assert out["transcription"].full_text == "my ssn is [REDACTED_SSN]"
 
 
 def test_pii_redact_step_without_db_engine_skips_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     state = run_to_transcription(monkeypatch, None, f"my ssn is {SSN}")
     out = pii_redact_step(state, config=cfg())
-    assert out["redacted"].full_text == "my ssn is [REDACTED_SSN]"
+    assert out["transcription"].full_text == "my ssn is [REDACTED_SSN]"
 
 
 def test_pii_redact_step_short_circuits_on_error(db_engine: Engine) -> None:
@@ -257,7 +257,7 @@ def test_pii_redact_step_clean_text_audit_has_empty_counts(
 def test_redaction_is_per_segment_in_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     state = run_to_transcription(monkeypatch, None, f"card {CARD}", f"ssn {SSN}")
     out = pii_redact_step(state, config=cfg())
-    assert all("REDACTED" in s.text for s in out["redacted"].segments)
+    assert all("REDACTED" in s.text for s in out["transcription"].segments)
 
 
 def test_cache_table_unchanged_by_failed_injection_path(
@@ -379,7 +379,7 @@ def test_cache_save_failure_is_best_effort(
     with caplog.at_level(logging.DEBUG):
         out = pii_redact_step(state, config=cfg(), db_engine=db_engine)
     assert "error" not in out
-    assert SSN not in out["redacted"].full_text
+    assert SSN not in out["transcription"].full_text
     assert "RuntimeError" in caplog.text
     assert rows(db_engine) == 0
     _assert_clean(caplog, out)
@@ -390,7 +390,7 @@ def broken_audit(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(self: object, *a: object, **k: object) -> None:
         raise RuntimeError(f"kaboom {SSN}")
 
-    monkeypatch.setattr(tr.AuditLogger, "log", boom)
+    monkeypatch.setattr(AuditLogger, "log", boom)
 
 
 def test_transcribe_step_continues_when_audit_fails(
@@ -413,7 +413,7 @@ def test_injection_step_continues_when_audit_fails(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     state = run_to_transcription(monkeypatch, db_engine, INJECTION)
-    monkeypatch.setattr(tr.AuditLogger, "log", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(AuditLogger, "log", lambda *a, **k: 1 / 0)
     with caplog.at_level(logging.DEBUG):
         out = injection_check_step(state, config=cfg(), db_engine=db_engine)
     assert "error" not in out
@@ -427,11 +427,11 @@ def test_pii_step_continues_when_audit_fails(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     state = run_to_transcription(monkeypatch, db_engine, RAW_SECRET)
-    monkeypatch.setattr(tr.AuditLogger, "log", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(AuditLogger, "log", lambda *a, **k: 1 / 0)
     with caplog.at_level(logging.DEBUG):
         out = pii_redact_step(state, config=cfg(), db_engine=db_engine)
     assert "error" not in out
-    assert SSN not in out["redacted"].full_text
+    assert SSN not in out["transcription"].full_text
     assert rows(db_engine) == 1  # the cache write still happens
     assert SSN not in caplog.text
 

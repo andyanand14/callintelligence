@@ -93,7 +93,7 @@ def _state(**over: Any) -> PipelineState:
             pii_scan=PIIScanResult(pii_detected=False, fields=[]),
         ),
         "transcription": redacted,
-        "redacted": redacted,
+        "redacted": True,
         "injection_matches": [],
     }
     return {**base, **over}  # type: ignore[typeddict-item]
@@ -163,7 +163,7 @@ def test_returns_unchanged_on_error(db_engine: Engine, llm_factory: RecordingFac
     assert _rows(db_engine) == []
 
 
-@pytest.mark.parametrize("missing", ["absent", "none"])
+@pytest.mark.parametrize("missing", ["absent", "false"])
 def test_refuses_without_redaction(
     db_engine: Engine, llm_factory: RecordingFactory, missing: str
 ) -> None:
@@ -171,7 +171,7 @@ def test_refuses_without_redaction(
     if missing == "absent":
         del state["redacted"]  # type: ignore[misc]
     else:
-        state["redacted"] = None  # type: ignore[typeddict-item]
+        state["redacted"] = False
     out = summarize_and_qa_step(state, config=_cfg(), db_engine=db_engine, llm_factory=llm_factory)
     assert (
         out["error"] == NOT_REDACTED_ERROR == "Analysis skipped: the transcript was not redacted."
@@ -396,16 +396,11 @@ def test_tracing_context_follows_config_not_the_environment(
     assert seen == [flag == "true"]
 
 
-def test_llm_receives_the_redacted_transcript_not_the_raw_one(
+def test_llm_receives_the_transcription_in_state_which_is_the_redacted_copy(
     llm_factory: RecordingFactory,
 ) -> None:
-    raw = _transcript()
-    raw = raw.model_copy(
-        update={"segments": [raw.segments[0].model_copy(update={"text": "RAW-SSN-123-45-6789"})]}
-    )
+    # ADR-020: pii_redact_step replaced state["transcription"], so that is what the LLM sees.
     redacted = _transcript()
-    state = _state(transcription=raw, redacted=redacted)
-    summarize_and_qa_step(state, config=_cfg(), llm_factory=llm_factory)
+    summarize_and_qa_step(_state(transcription=redacted), config=_cfg(), llm_factory=llm_factory)
     sent = "\n".join(str(m.content) for call in llm_factory.sent for m in call)
     assert "Thanks for calling." in sent
-    assert "RAW-SSN" not in sent

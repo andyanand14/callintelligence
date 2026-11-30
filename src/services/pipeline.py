@@ -30,7 +30,7 @@ from src.agents.transcription import (
 )
 from src.database.connection import get_engine, init_db
 from src.graph.state import AudioInput, IntakeResult, PipelineState
-from src.security.audit import AuditLogger, list_actions
+from src.security.audit import list_actions
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
@@ -269,8 +269,8 @@ def _build_call_view(
     intake = state["intake"]
     base = asdict(_build_intake_view(intake, state["audio_input"], None))
     base.pop("error")
-    redacted = state.get("redacted")
     transcription = state.get("transcription")
+    redacted = transcription if state.get("redacted") else None  # redacted copy only (P11)
     failed = state.get("status") == "failed"
     summary = state.get("summary")
     qa = state.get("qa_scores")
@@ -310,7 +310,6 @@ def _run_flow(
     """
     state.update(intake_step({"audio_input": audio}, config=config, db_engine=engine))
     if not _failed(state):
-        AuditLogger(engine).log(state["intake"].call_id, "pipeline_started")
         steps = (
             ("transcription", transcribe_step),
             ("injection_check", injection_check_step),

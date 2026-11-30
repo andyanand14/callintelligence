@@ -33,7 +33,7 @@ from src.graph.state import (
     TranscriptionResult,
     TranscriptionSegment,
 )
-from src.security.audit import AuditLogger
+from src.security.audit import log_best_effort
 from src.security.injection_detector import detect_injection
 from src.security.pii_redactor import REDACTOR_VERSION, redact_pii, redact_transcript
 from src.utils.config import Config, load_config
@@ -404,23 +404,6 @@ NO_SPEECH_ERROR = "No speech detected in the audio."
 TRANSCRIPTION_FAILED_ERROR = "Transcription failed. Please try another file."
 
 
-def _audit(
-    engine: Engine | None, call_id: str, action: str, details: dict[str, Any] | None = None
-) -> None:
-    """Append an audit row when an engine is given. Details hold counts and names only (P11).
-
-    Best-effort (ADR-017): a failed write is logged with the exception class name only and never
-    fails the step. The work it records already happened, and REQ-SEC-03 asks for a row per
-    outcome, not that a lost row aborts the call. `error_step` still writes the terminal row.
-    """
-    if engine is None:
-        return
-    try:
-        AuditLogger(engine).log(call_id, action, details=details)
-    except Exception as exc:  # noqa: BLE001 - best-effort audit; class name only (P11)
-        logger.warning("audit write failed: action=%s error=%s", action, type(exc).__name__)
-
-
 def transcribe_step(
     state: PipelineState, *, config: Config, db_engine: Engine | None = None, **_: object
 ) -> PipelineState:
@@ -436,10 +419,11 @@ def transcribe_step(
     if not result.segments:
         return {**state, "error": NO_SPEECH_ERROR}
     segments = len(result.segments)
+    sid = state.get("session_id")
     if result.cached:
-        _audit(db_engine, intake.call_id, "cache_hit", {"segments": segments})
+        log_best_effort(db_engine, intake.call_id, "cache_hit", {"segments": segments}, sid)
     else:
-        _audit(
+        log_best_effort(
             db_engine,
             intake.call_id,
             "transcription_completed",
@@ -448,14 +432,16 @@ def transcribe_step(
                 "duration_seconds": result.duration,
                 "avg_confidence": result.avg_confidence,
             },
+            sid,
         )
     if result.low_quality:
         weak = sum(s.low_confidence for s in result.segments)
-        _audit(
+        log_best_effort(
             db_engine,
             intake.call_id,
             "low_quality_transcript",
             {"segments": segments, "low_confidence_segments": weak},
+            sid,
         )
     return {**state, "transcription": result}
 
@@ -482,7 +468,13 @@ def injection_check_step(
         logger.error("injection_check_step failed: %s", type(exc).__name__)
         return {**state, "error": INJECTION_CHECK_FAILED_ERROR}
     if names:
-        _audit(db_engine, state["intake"].call_id, "injection_detected", {"patterns": names})
+        log_best_effort(
+            db_engine,
+            state["intake"].call_id,
+            "injection_detected",
+            {"patterns": names},
+            state.get("session_id"),
+        )
     return {**state, "injection_matches": names}
 
 
@@ -506,10 +498,10 @@ def pii_redact_step(
     except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
         logger.error("pii_redact_step failed: %s", type(exc).__name__)
         return {**state, "error": PII_REDACTION_FAILED_ERROR}
-    _audit(db_engine, call_id, "pii_redacted", {"counts": counts})
+    log_best_effort(db_engine, call_id, "pii_redacted", {"counts": counts}, state.get("session_id"))
     if db_engine is not None and not raw.cached:
         try:
             _save_cache(db_engine, redacted, cache_version(config))
         except Exception as exc:  # noqa: BLE001 - best-effort cache write (P6); class name only
             logger.warning("transcription cache save failed: %s", type(exc).__name__)
-    return {**state, "transcription": redacted, "redacted": redacted}
+    return {**state, "transcription": redacted, "redacted": True}

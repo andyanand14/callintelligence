@@ -134,7 +134,7 @@ def test_compile_rejects_mismatched_call_id(over: dict[str, Any]) -> None:
 
 def test_compile_drops_unredacted_transcript() -> None:
     raw = _transcript(RAW_TEXT)
-    report = compile_report(_state(transcription=raw, redacted=None))
+    report = compile_report(_state(transcription=raw, redacted=False))
     assert report.transcription is None
     assert "123-45-6789" not in generate_report_json(report)
 

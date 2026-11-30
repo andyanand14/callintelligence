@@ -65,7 +65,7 @@ def test_duplicate_call_id_rejected(db_engine: Engine) -> None:
 
 def test_persisted_row_has_no_planted_pii(db_engine: Engine) -> None:
     raw = _transcript(RAW_TEXT)
-    report = compile_report(_state(transcription=raw, redacted=None))
+    report = compile_report(_state(transcription=raw, redacted=False))
     persist_report(report, db_engine, audio_filename="jane.doe@example.com-123-45-6789.wav")
     row = _row(db_engine)
     assert row.transcript_text is None
