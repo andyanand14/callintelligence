@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from langgraph.graph.state import CompiledStateGraph
+from langsmith import tracing_context
 from sqlalchemy import Engine
 
 from src.agents.intake import intake_step
@@ -343,15 +344,19 @@ def _run_graph(
     node's duration. If a node raises, `state` still holds the last good state for the caller.
     """
     last = time.perf_counter()
-    for mode, chunk in workflow.stream(dict(state), stream_mode=["updates", "values"]):
-        if mode == "values":
-            state.update(chunk)
-            continue
-        now = time.perf_counter()
-        for node in chunk:
-            if node in _STAGE_NAMES:
-                stages[_STAGE_NAMES[node]] = now - last
-        last = now
+    # P11: tracing is off around the whole graph, whatever the environment says. Graph and node
+    # runs would carry the raw upload and transcript. Only the nodes after `pii_redact_step`
+    # switch it back on, with redacted inputs (`agents.steps`).
+    with tracing_context(enabled=False):
+        for mode, chunk in workflow.stream(dict(state), stream_mode=["updates", "values"]):
+            if mode == "values":
+                state.update(chunk)
+                continue
+            now = time.perf_counter()
+            for node in chunk:
+                if node in _STAGE_NAMES:
+                    stages[_STAGE_NAMES[node]] = now - last
+            last = now
 
 
 def _failure_result(

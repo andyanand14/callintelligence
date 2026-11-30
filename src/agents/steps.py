@@ -11,6 +11,7 @@ falls back to it when no hook is given, so nothing extra is bound here.
 from collections.abc import Callable
 from typing import Any
 
+from langsmith import traceable, tracing_context
 from sqlalchemy import Engine
 
 from src.agents.intake import intake_step
@@ -22,6 +23,63 @@ from src.utils.config import Config
 from src.utils.llm_factory import get_llm
 
 Step = Callable[[PipelineState], PipelineState]
+
+# Tracing boundary (P11, REQ-SEC-05): `process_call` switches tracing off around the whole graph.
+# Only the nodes after `pii_redact_step` switch it back on, and only when the config says so
+# (an environment variable alone never does), with the inputs and outputs cut down to the
+# fields below. `intake`, `transcribe`, `injection_check`, `pii_redact` and `error` are never
+# traced: their inputs hold the raw upload, caller ID, filename and unredacted transcript.
+_TRACED_NODES = ("summarize_and_qa_step", "report_step", "supervisor_step")
+
+
+def _redacted_view(state: object) -> dict[str, Any]:
+    """The fields of a pipeline state that are safe to send to LangSmith.
+
+    The call id, status and fixed error message; the transcript text only once `redacted` is
+    set (so it holds placeholders, not PII); the summary and QA scores. Never the audio bytes,
+    caller ID, department, filename, audio path or session id.
+    """
+    if not isinstance(state, dict):
+        return {}
+    view: dict[str, Any] = {}
+    if (intake := state.get("intake")) is not None:
+        view["call_id"] = intake.call_id
+    for key in ("status", "error", "redacted"):
+        if state.get(key) is not None:
+            view[key] = state[key]
+    if state.get("redacted") and (transcript := state.get("transcription")) is not None:
+        view["transcript"] = transcript.full_text
+    if (summary := state.get("summary")) is not None:
+        view["summary"] = summary.model_dump(mode="json")
+    if (qa := state.get("qa_scores")) is not None:
+        view["qa"] = qa.model_dump(mode="json")
+    return view
+
+
+def _redacted_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
+    """`traceable(process_inputs=...)`: keep only the redacted view of the `state` argument."""
+    return _redacted_view(inputs.get("state"))
+
+
+def _redacted_outputs(outputs: Any) -> dict[str, Any]:
+    """`traceable(process_outputs=...)`: the same redacted view of the returned state."""
+    return _redacted_view(outputs)
+
+
+def _traced(name: str, step: Step, config: Config) -> Step:
+    """Wrap a post-redaction step: traced with redacted fields only, when config enables it."""
+    traced = traceable(
+        name=name,
+        run_type="chain",
+        process_inputs=_redacted_inputs,
+        process_outputs=_redacted_outputs,
+    )(step)
+
+    def run(state: PipelineState) -> PipelineState:
+        with tracing_context(enabled=config.langchain_tracing_v2):
+            return traced(state)
+
+    return run
 
 
 def make_steps(
@@ -60,7 +118,7 @@ def make_steps(
     def error(state: PipelineState) -> PipelineState:
         return error_step(state, config=config, db_engine=db_engine)
 
-    return {
+    steps: dict[str, Step] = {
         "intake_step": intake,
         "transcribe_step": transcribe,
         "injection_check_step": injection_check,
@@ -70,3 +128,6 @@ def make_steps(
         "supervisor_step": supervisor,
         "error_step": error,
     }
+    for name in _TRACED_NODES:
+        steps[name] = _traced(name, steps[name], config)
+    return steps

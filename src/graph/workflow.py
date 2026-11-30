@@ -1,7 +1,9 @@
 """The pipeline StateGraph (SPEC §4.2): nodes, conditional edges, compile.
 
 Wiring only: the steps come from `agents.steps.make_steps`, the routing from `graph.edges`.
-Compiled once at startup, with no checkpointer. Tracing (S5) is added here later.
+Compiled once at startup, with no checkpointer. Tracing (P11): `process_call` runs the graph
+under `tracing_context(enabled=False)`; `make_steps` re-enables it only for the nodes after
+`pii_redact_step`, with redacted inputs. `error_step` is never traced.
 """
 
 from collections.abc import Callable
