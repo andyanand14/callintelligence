@@ -113,3 +113,11 @@ def test_makefile_check_models_target() -> None:
     assert result.returncode == 0, result.stderr
     assert "scripts/eval.py --check-models" in result.stdout
     assert "not yet" not in result.stdout
+
+
+def test_makefile_docker_run_mounts_volume() -> None:
+    recipe = _recipe("docker-run")
+    mount = "-v callintelligence-data:/app/data"
+    assert mount in recipe
+    assert "--env-file" in recipe  # unchanged: only added when the local env file exists
+    assert recipe.index(mount) < recipe.index("callintelligence:local")

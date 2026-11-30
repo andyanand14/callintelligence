@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live smoke checks against a running CallIntelligence page (SPEC §15.1).
 
-Usage: scripts/smoke.py [--url URL] --milestone {M0,M1,M2,M3,M4} [--ref REF] [--gate] [--no-wait]
+Usage: scripts/smoke.py [--url URL] --milestone {M0,M1,M2,M3,M4,M5} [--ref REF] [--gate] [--no-wait]
 
 Checks are cumulative: M0 = page, footer version, tabs; M1 = M0 plus the Analyze live acceptance
 (upload 01_normal.mp3 and bad.ogg through the Gradio API and assert the format and error text);
@@ -12,8 +12,10 @@ label and no raw card digit run for 02_pii_card.mp3, a failed status with an inj
 for 04_injection.mp3, a cached re-upload with a cache_hit audit row, and the timing targets);
 M4 = M3 plus the summary and QA acceptance (the shown overall equals the weighted sum of the shown
 dimension scores, a high or critical flag with an MM:SS reference for 03_compliance_no_id_check.mp3,
-no summary for 04_injection.mp3, and with --gate a status line that is not ``LLM: mock``). M4
-failures never echo the response.
+no summary for 04_injection.mp3, and with --gate a status line that is not ``LLM: mock``);
+M5 = M4 plus the full-graph acceptance (01_normal returns a PDF and a JSON download that open,
+05_critical_violation is flagged_for_review with one retry allowed, text_as.wav fails listing the
+four formats with intake_failed in the audit line). M4 and M5 failures never echo the response.
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
@@ -54,7 +56,7 @@ FIRST_GET_TIMEOUT_S = 120
 HTTP_TIMEOUT_S = 20.0
 PER_CALL_TIMEOUT_S = 300  # one Analyze call; a timeout is exit 4 (EXIT_ASSERT) with no text
 ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
-MILESTONES = {"M0", "M1", "M2", "M3", "M4"}
+MILESTONES = {"M0", "M1", "M2", "M3", "M4", "M5"}
 SAMPLES_DIR = ROOT / "data" / "samples"
 FORMAT_NAMES = ("WAV", "MP3", "FLAC", "M4A")
 
@@ -294,8 +296,8 @@ def make_api_client(url: str, token: str | None) -> Any:
         raise SmokeError(f"Gradio API client failed: {type(exc).__name__}", EXIT_DEPLOY) from None
 
 
-def analyze(api: Any, path: Path, caller_id: str | None = None) -> str:
-    """Upload one audio file to the Analyze endpoint; return the Markdown result."""
+def analyze_outputs(api: Any, path: Path, caller_id: str | None = None) -> tuple[str, list[Any]]:
+    """Upload one audio file to the Analyze endpoint; return (Markdown text, file outputs)."""
     from gradio_client import handle_file
 
     args = (
@@ -309,24 +311,29 @@ def analyze(api: Any, path: Path, caller_id: str | None = None) -> str:
         raise
     if isinstance(result, (tuple, list)):
         # M3+: transcript, status, summary, QA matched as one text; M5 adds two file outputs
-        # (PDF, JSON paths) that are not text.
-        return "\n".join(str(part) for part in result[:4])
-    return str(result)
+        # (PDF, JSON), which the client has already downloaded to local paths.
+        return "\n".join(str(part) for part in result[:4]), list(result[4:6])
+    return str(result), []
+
+
+def analyze(api: Any, path: Path, caller_id: str | None = None) -> str:
+    """Upload one audio file to the Analyze endpoint; return the Markdown result."""
+    return analyze_outputs(api, path, caller_id)[0]
 
 
 def _excerpt(text: str, token: str | None) -> str:
     return scrub(" ".join(text.split())[:160], token)
 
 
-def _analyze_sample(
+def _analyze_sample_outputs(
     api: Any, samples_dir: Path, name: str, token: str | None, caller_id: str | None = None
-) -> str:
+) -> tuple[str, list[Any]]:
     path = samples_dir / name
     if not path.is_file():
         raise SmokeError(f"sample {name} is missing", EXIT_ASSERT)
     started = time.monotonic()
     try:
-        text = analyze(api, path, caller_id)
+        out = analyze_outputs(api, path, caller_id)
     except SmokeError:
         raise
     except Exception as exc:  # noqa: BLE001 - messages may embed request details or the token
@@ -334,7 +341,13 @@ def _analyze_sample(
             f"analyze call failed for {name}: {type(exc).__name__}", EXIT_ASSERT
         ) from None
     logger.info("analyze %s took %.1f s", name, time.monotonic() - started)
-    return text
+    return out
+
+
+def _analyze_sample(
+    api: Any, samples_dir: Path, name: str, token: str | None, caller_id: str | None = None
+) -> str:
+    return _analyze_sample_outputs(api, samples_dir, name, token, caller_id)[0]
 
 
 def check_analyze(api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None) -> None:
@@ -674,12 +687,113 @@ def check_m4_live(
     return label
 
 
+# --- M5: full graph, downloads, flagged and failed calls ----------------------------------------
+
+# SPEC §15.1 budget: M5 adds two LLM journeys (01_normal, 05_critical_violation) and at most one
+# retry of 05 (3 real-LLM calls). text_as.wav fails at intake and never reaches the model.
+M5_LLM_JOURNEYS = 2
+M5_FLAG_RETRIES = 1
+_STATUS_LINE_RE = re.compile(r"\*\*Status:\*\*\s*(\w+)")
+
+
+def _read_download(item: Any) -> bytes | None:
+    """Bytes of a file output the Gradio client downloaded, else None (no path in any message)."""
+    path = item.get("path") if isinstance(item, dict) else item
+    if not isinstance(path, (str, os.PathLike)) or not str(path):
+        return None
+    try:
+        return Path(path).read_bytes()
+    except OSError:
+        return None
+
+
+def _download_problems(files: Sequence[Any]) -> list[str]:
+    pdf = _read_download(files[0]) if len(files) > 0 else None
+    raw = _read_download(files[1]) if len(files) > 1 else None
+    problems = []
+    if pdf is None:
+        problems.append("no PDF download")
+    elif not pdf.startswith(b"%PDF-"):
+        problems.append("PDF download does not start with %PDF-")
+    if raw is None:
+        problems.append("no JSON download")
+    else:
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict):
+            problems.append("JSON download does not parse to an object")
+        else:
+            problems += [
+                f"JSON download has no {key}" for key in ("call_id", "summary") if key not in doc
+            ]
+    return problems
+
+
+def check_m5(
+    api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None, gate: bool = False
+) -> None:
+    """Full-graph live acceptance (SPEC §15 M5, §15.1, UJ3b): invariants, never the response."""
+    normal, files = _analyze_sample_outputs(api, samples_dir, "01_normal.mp3", token)
+    problems = _download_problems(files)
+    if gate and re.search(r"LLM:\W*mock", normal, re.I):
+        problems.append("status says LLM: mock on a live gate (provider secret missing?)")
+    if problems:
+        raise _m4_fail("01_normal.mp3", problems)
+
+    sample = "05_critical_violation.mp3"
+    for attempt in range(M5_FLAG_RETRIES + 1):
+        flagged, flagged_files = _analyze_sample_outputs(api, samples_dir, sample, token)
+        status = _STATUS_LINE_RE.search(flagged)
+        if status and status.group(1) == "flagged_for_review":
+            break
+        logger.warning("05: status is not flagged_for_review (attempt %d)", attempt + 1)
+    else:
+        raise _m4_fail(sample, ["status is not flagged_for_review after one retry"])
+    problems = _download_problems(flagged_files)
+    if problems:
+        raise _m4_fail(sample, [f"{p} (report must still be produced)" for p in problems])
+
+    bad = _analyze_sample(api, samples_dir, "text_as.wav", token)
+    problems = []
+    if not re.search(r"\bfailed\b|Error", bad, re.I):
+        problems.append("status is not failed")
+    missing = [name for name in FORMAT_NAMES if name not in bad]
+    if missing:
+        problems.append(f"reason does not list {', '.join(missing)}")
+    if not re.search(r"Audit:\W*[^\n]*\bintake_failed\b", bad):
+        problems.append("no intake_failed in the audit line")
+    if problems:
+        raise _m4_fail("text_as.wav", problems)
+
+
+def check_m5_live(
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    api_factory: Callable[[str, str | None], Any] | None = None,
+) -> str:
+    """M0 to M4 checks, then the full-graph acceptance. Returns the label."""
+    label = check_m0(client, url, token, expected, gate)
+    api = (api_factory or make_api_client)(url, token)
+    check_analyze(api, SAMPLES_DIR, token)
+    check_m2(api, SAMPLES_DIR, token)
+    check_m3(api, SAMPLES_DIR, token)
+    check_m4(api, SAMPLES_DIR, token, gate)
+    check_m5(api, SAMPLES_DIR, token, gate)
+    return label
+
+
 CHECKS = {
     "M0": check_m0,
     "M1": check_m1,
     "M2": check_m2_live,
     "M3": check_m3_live,
     "M4": check_m4_live,
+    "M5": check_m5_live,
 }
 
 

@@ -144,3 +144,17 @@ def test_local_package_install_leaves_no_build_artefacts() -> None:
     args = _instructions()[i][1]
     assert re.search(r"rm -rf .*\bbuild\b", args)
     assert "*.egg-info" in args
+
+
+def test_dockerfile_data_dir_owned_by_user() -> None:
+    """A named volume mounted on a missing path is created root-owned and uid 1000 could not
+    write the SQLite file; the image must ship /app/data owned by the runtime user (REQ-RPT-06)."""
+    i = _index("RUN", r"mkdir -p /app/data\b.*chown user:user /app/data\b")
+    assert i < _index("USER", r"^(user|1000)")
+
+
+def test_default_db_path_is_under_the_data_dir() -> None:
+    """WORKDIR /app plus the relative default puts the DB in /app/data, the volume mount point."""
+    from src.utils.config import DEFAULT_DB_PATH
+
+    assert Path("/app", DEFAULT_DB_PATH).parent == Path("/app/data")

@@ -58,10 +58,10 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
 
 ## Transcription and security stages (M3)
 
-`services/pipeline.analyze_call` runs the M3 flow and never raises: intake, then three steps from
-`agents/transcription.py` in order, with `agents/report.error_step` run inline once after the first
-failure (the LangGraph graph takes over this wiring at M5). The Analyze tab calls it and renders
-`format_call_view`; the transcript box and the status Markdown are two outputs of one `/analyze`
+`services/pipeline.process_call` runs this flow through the compiled graph (see "The pipeline graph
+(M5)") and never raises: intake, then three steps from `agents/transcription.py` in order, and
+`agents/report.error_step` after the first failure. The Analyze tab calls it and renders
+`format_call_view`; the transcript box and the status Markdown are outputs of one `/analyze`
 endpoint (`api_name="analyze"`).
 
 1. `transcribe_step`: looks the SHA-256 of the audio up in `transcription_cache` first. A hit skips
@@ -86,9 +86,9 @@ call's audit actions. `scripts/smoke.py --milestone M3` checks the path live (se
 ## LLM stage: summary and QA (M4)
 
 `agents/summarization.summarize_and_qa_step` runs after `pii_redact_step` and produces two results
-from the redacted transcript: first the summary, then the QA score. `services/pipeline.analyze_call`
-calls it and `format_call_view` plus the `summary_md` and `qa_md` fields feed the Analyze tab's
-four outputs (transcript, status, summary, QA) from the same `/analyze` endpoint.
+from the redacted transcript: first the summary, then the QA score. `services/pipeline.process_call`
+runs it inside the graph, and `format_call_view` plus the `summary_md` and `qa_md` fields feed the
+Analyze tab's first four outputs (transcript, status, summary, QA) from the same `/analyze` endpoint.
 
 ```
 transcript (redacted) -> summarization -> SummaryResult
@@ -142,3 +142,59 @@ sequenceDiagram
 - **Manual tools.** `make check-models` (one tiny call per provider with a key) and `make eval`
   spend your API quota, so they are never part of CI or the agents' runs.
 - `scripts/smoke.py --milestone M4` checks this live (see the README).
+
+## The pipeline graph (M5)
+
+`services/pipeline.create_runtime(config)` opens the database engine, creates the tables and
+compiles the workflow **once at startup** (`graph/workflow.compile_workflow`, no checkpointer);
+`app.py` passes both into the UI, so nothing is compiled per request (P6). `process_call` then runs
+the compiled graph for each upload and turns the final state into a `PipelineResult`: the view
+fields, and the PDF and JSON paths for `completed` and `flagged_for_review` calls only. The Analyze
+endpoint returns six outputs: transcript, status, summary, QA, PDF file, JSON file (the files are
+empty for a failed call).
+
+```mermaid
+flowchart TD
+    START([start]) --> intake_step
+    intake_step -->|valid| transcribe_step
+    intake_step -->|failed| error_step
+    transcribe_step -->|ok| injection_check_step
+    transcribe_step -->|error| error_step
+    injection_check_step -->|clean| pii_redact_step
+    injection_check_step -->|injection| error_step
+    pii_redact_step -->|ok| summarize_and_qa_step
+    pii_redact_step -->|error| error_step
+    summarize_and_qa_step -->|no critical flag| report_step
+    summarize_and_qa_step -->|critical flag| supervisor_step
+    summarize_and_qa_step -->|error| error_step
+    report_step --> END([end])
+    supervisor_step --> END
+    error_step --> END
+```
+
+- **Eight nodes, five routers.** `graph/edges.py` holds the pure routing functions
+  (`route_after_intake`, `_transcription`, `_injection`, `_pii`, `_qa`). Each sends any error to
+  `error_step`. No path reaches `summarize_and_qa_step` without passing `injection_check_step` and
+  `pii_redact_step`, so P1 and P2 are enforced by the edges as well as by the guards inside the
+  step.
+- **Terminal nodes.** `report_step` (status `completed`), `supervisor_step` (status
+  `flagged_for_review`, report still produced) and `error_step` (status `failed`) each end the
+  graph and write exactly one terminal audit row. `error_step` takes its reason from
+  `state["error"]`, then `intake.validation_error`, then a default message (P6).
+- **Failure isolation.** Each node catches its own exceptions and records an error in the state;
+  the router then sends the call to `error_step`, so one failing node never aborts the run.
+- **Persistence.** `report_step`, `supervisor_step` and `error_step` write the `call_records` row
+  through `persist_report` and `session_scope`; audit rows go through the append-only
+  `AuditLogger` (P8). With a file database the rows survive a process restart
+  (`tests/integration/test_persistence_restart.py`). In Docker the file is `/app/data/calls.db`
+  (the `DB_PATH` default, relative to `/app`) on the `callintelligence-data` volume; the image
+  creates `/app/data` owned by uid 1000 so the volume is writable.
+- **Tracing boundary (P11).** `process_call` runs the graph under `tracing_context(enabled=False)`,
+  so graph and node runs, which carry the raw upload and transcript, are never traced, whatever
+  the environment says. `agents/steps.make_steps` switches tracing back on only for the nodes
+  after `pii_redact_step` (summary and QA, report, supervisor), only when `LANGCHAIN_TRACING_V2`
+  is enabled, and only with redacted inputs and outputs (`process_inputs`, `process_outputs`).
+  `error_step` and every node before redaction are never traced. Reports and records hold
+  redacted text only.
+- `scripts/smoke.py --milestone M5` checks this live: PDF and JSON downloads that open, a
+  `flagged_for_review` call and a failed call with `intake_failed` in its audit line.

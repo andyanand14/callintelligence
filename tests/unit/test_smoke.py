@@ -1216,3 +1216,233 @@ def test_m4_formula_check_accepts_the_real_formatter_and_rejects_a_foreign_overa
     assert smoke._qa_problems(_real_qa_markdown(4.9)) == [
         "overall does not equal the weighted sum of the dimension scores (P3)"
     ]
+
+
+# --- M5: full graph, downloads, flagged and failed calls ---------------------------------------
+
+M5_FORMATS = "WAV, MP3, FLAC, M4A"
+M5_STATUS = (
+    "- **Call ID:** x\n- **Status:** {status}\n- **LLM:** mock (fixtures)\n- **Audit:** {audit}"
+)
+M5_FLAGGED_STATUS = M5_STATUS.format(status="flagged_for_review", audit="pipeline_started, flagged")
+M5_FAILED = (
+    "",
+    f"❌ **Error:** unsupported format; accepted: {M5_FORMATS}\n"
+    "- **Audit:** pipeline_started, intake_failed, pipeline_failed",
+    "",
+    "",
+    None,
+    None,
+)
+
+
+class FakeM5Api(FakeM4Api):
+    """M4 outputs for the first ten calls; the M5 phase returns 6-tuples with file outputs."""
+
+    def __init__(self, tmp_path: Path, **overrides) -> None:
+        super().__init__()
+        pdf = tmp_path / "report.pdf"
+        pdf.write_bytes(b"%PDF-1.4 synthetic")
+        doc = tmp_path / "report.json"
+        doc.write_text(json.dumps({"call_id": "x", "summary": {"purpose": "p"}}))
+        self.files = (str(pdf), str(doc))
+        done = M5_STATUS.format(status="completed", audit="pipeline_started, report_generated")
+        self.m5 = {
+            "normal": (M3_TRANSCRIPT, done, M4_SUMMARY, "qa", *self.files),
+            "flagged": [(M3_TRANSCRIPT, M5_FLAGGED_STATUS, M4_SUMMARY, "qa", *self.files)],
+            "failed": M5_FAILED,
+            **overrides,
+        }
+        self.flagged_calls = 0
+
+    def predict(self, file, *args, api_name: str):
+        name = Path(file["path"] if isinstance(file, dict) else str(file)).name
+        if name == "05_critical_violation.mp3":
+            self.calls.append(name)
+            outs = self.m5["flagged"]
+            out = outs[min(self.flagged_calls, len(outs) - 1)]
+            self.flagged_calls += 1
+            return out
+        if name == "text_as.wav":
+            self.calls.append(name)
+            return self.m5["failed"]
+        if name == "01_normal.mp3" and not args and self.normal_calls == 4:
+            self.normal_calls += 1
+            self.calls.append(name)
+            return self.m5["normal"]
+        return super().predict(file, *args, api_name=api_name)
+
+
+def _m5(monkeypatch: pytest.MonkeyPatch, api: FakeApi, *extra: str, body: str | None = None) -> int:
+    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M5", *extra]
+    return smoke.main(argv, client=client)
+
+
+def test_m5_registered() -> None:
+    assert "M5" in smoke.MILESTONES
+    assert smoke.CHECKS["M5"] is smoke.check_m5_live
+
+
+def test_m5_passes_and_runs_m0_to_m4_first(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    api = FakeM5Api(tmp_path)
+    assert _m5(monkeypatch, api) == 0
+    assert "PASS M5" in capsys.readouterr().out
+    assert api.calls[-3:] == ["01_normal.mp3", "05_critical_violation.mp3", "text_as.wav"]
+    assert len(api.calls) == 13
+
+
+def test_m5_runs_m4_before_m5(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    api = FakeM5Api(tmp_path)
+    api.m4["normal"] = _m4_out(overall=4.9)
+    assert _m5(monkeypatch, api) == 4
+    assert "05_critical_violation.mp3" not in api.calls
+
+
+def test_m5_runs_m0_first_and_skips_api_on_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    api = FakeM5Api(tmp_path)
+    assert _m5(monkeypatch, api, body="<html>no footer</html>") == 4
+    assert api.calls == []
+
+
+def test_m5_missing_download_exit_4_without_echo(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    """Break-check: with the PDF assertion removed this passes and the test fails."""
+    base = FakeM5Api(tmp_path)
+    no_pdf = (M3_TRANSCRIPT, "- **Status:** completed", M4_SUMMARY, "qa", None, base.files[1])
+    api = FakeM5Api(tmp_path, normal=no_pdf)
+    assert _m5(monkeypatch, api) == 4
+    out = capsys.readouterr().out
+    assert "FAIL M5 (exit 4)" in out and "01_normal.mp3: no PDF download" in out
+    assert "Call ID" not in out and str(tmp_path) not in out
+
+
+def test_m5_missing_json_download_exit_4(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    base = FakeM5Api(tmp_path)
+    only_pdf = (M3_TRANSCRIPT, "- **Status:** completed", M4_SUMMARY, "qa", base.files[0])
+    assert _m5(monkeypatch, FakeM5Api(tmp_path, normal=only_pdf)) == 4
+
+
+def test_m5_download_file_gone_exit_4(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    gone = (M3_TRANSCRIPT, "s", M4_SUMMARY, "qa", str(tmp_path / "no.pdf"), {"path": 3})
+    assert _m5(monkeypatch, FakeM5Api(tmp_path, normal=gone)) == 4
+
+
+def test_m5_pdf_must_start_with_magic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    api = FakeM5Api(tmp_path)
+    Path(api.files[0]).write_bytes(b"not a pdf")
+    assert _m5(monkeypatch, api) == 4
+
+
+@pytest.mark.parametrize(
+    "content", ["{not json", "[1, 2]", json.dumps({"summary": 1}), json.dumps({"call_id": "x"})]
+)
+def test_m5_json_must_parse_and_hold_call_id_and_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str
+) -> None:
+    api = FakeM5Api(tmp_path)
+    Path(api.files[1]).write_text(content)
+    assert _m5(monkeypatch, api) == 4
+
+
+def test_m5_accepts_gradio_file_dicts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    base = FakeM5Api(tmp_path)
+    as_dicts = (
+        M3_TRANSCRIPT,
+        "s",
+        M4_SUMMARY,
+        "qa",
+        {"path": base.files[0]},
+        {"path": base.files[1]},
+    )
+    assert _m5(monkeypatch, FakeM5Api(tmp_path, normal=as_dicts)) == 0
+
+
+def test_m5_flag_retried_once_then_passes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    base = FakeM5Api(tmp_path)
+    plain = (M3_TRANSCRIPT, M5_STATUS.format(status="completed", audit="x"), "", "", *base.files)
+    api = FakeM5Api(tmp_path, flagged=[plain, base.m5["flagged"][0]])
+    assert _m5(monkeypatch, api) == 0
+    assert api.calls.count("05_critical_violation.mp3") == 2
+
+
+def test_m5_wrong_status_twice_exit_4_without_echo(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    base = FakeM5Api(tmp_path)
+    plain = (
+        M3_TRANSCRIPT,
+        M5_STATUS.format(status="completed", audit="SECRETAUDIT"),
+        "",
+        "",
+        *base.files,
+    )
+    api = FakeM5Api(tmp_path, flagged=[plain])
+    assert _m5(monkeypatch, api) == 4
+    out = capsys.readouterr().out
+    assert "05_critical_violation.mp3: status is not flagged_for_review" in out
+    assert "SECRETAUDIT" not in out
+    assert api.calls.count("05_critical_violation.mp3") == 2  # at most one retry (§15.1)
+    assert "text_as.wav" not in api.calls
+
+
+def test_m5_flagged_call_must_still_produce_the_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    no_files = (M3_TRANSCRIPT, M5_FLAGGED_STATUS, M4_SUMMARY, "qa", None, None)
+    assert _m5(monkeypatch, FakeM5Api(tmp_path, flagged=[no_files])) == 4
+
+
+@pytest.mark.parametrize("missing", ["WAV", "MP3", "FLAC", "M4A"])
+def test_m5_failed_reason_must_list_every_format(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, missing: str
+) -> None:
+    failed = (M5_FAILED[0], M5_FAILED[1].replace(missing, "xxx"), "", "", None, None)
+    assert _m5(monkeypatch, FakeM5Api(tmp_path, failed=failed)) == 4
+
+
+def test_m5_failed_needs_intake_failed_in_audit(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    failed = (
+        M5_FAILED[0],
+        M5_FAILED[1].replace("intake_failed", "pipeline_failed"),
+        "",
+        "",
+        None,
+        None,
+    )
+    assert _m5(monkeypatch, FakeM5Api(tmp_path, failed=failed)) == 4
+    assert "no intake_failed in the audit line" in capsys.readouterr().out
+
+
+def test_m5_failed_status_must_be_failed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    ok = (M3_TRANSCRIPT, f"{M5_FORMATS}\n- **Audit:** intake_failed", "", "", None, None)
+    assert _m5(monkeypatch, FakeM5Api(tmp_path, failed=ok)) == 4
+
+
+def test_m5_gate_rejects_mock_label(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    assert _m5(monkeypatch, FakeM5Api(tmp_path), "--gate") == 4
+
+
+def test_m5_llm_budget_stays_within_the_contract() -> None:
+    """SPEC §15.1: M5 adds 01 + 05 (one retry on 05) = at most 3 real-LLM calls."""
+    assert smoke.M5_LLM_JOURNEYS == 2
+    assert smoke.M5_LLM_JOURNEYS + smoke.M5_FLAG_RETRIES <= 3
+
+
+def test_analyze_outputs_returns_text_and_file_outputs(tmp_path: Path) -> None:
+    api = FakeM5Api(tmp_path)
+    text, files = smoke.analyze_outputs(api, ROOT / "data" / "samples" / "text_as.wav")
+    assert "intake_failed" in text and files == [None, None]
+    only, none = smoke.analyze_outputs(FakeApi(), ROOT / "data" / "samples" / "bad.ogg")
+    assert "Error" in only and none == []

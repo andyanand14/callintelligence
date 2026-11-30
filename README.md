@@ -5,9 +5,10 @@ Built as a LangGraph pipeline with a Gradio UI.
 
 ## Status
 
-M4: the app transcribes a call into a speaker-labelled, PII-redacted transcript, blocks prompt
-injection, and adds an LLM summary and a five-dimension QA score. Reports and the supervisor
-routing arrive in later milestones.
+M5: the app runs the whole LangGraph pipeline on a call: speaker-labelled, PII-redacted transcript,
+prompt-injection block, LLM summary, five-dimension QA score, supervisor routing for critical
+compliance flags, and a PDF and JSON report you can download. Every call is saved to a SQLite
+database that survives restarts. The History and Observability views arrive in a later milestone.
 
 ## What you can try
 
@@ -116,7 +117,7 @@ make run      # http://localhost:7860
 | `make run` | Run the app on http://localhost:7860 |
 | `make clean` | Remove caches and build artefacts |
 | `make docker-build` | Build the image |
-| `make docker-run` | Run the image on :7860 |
+| `make docker-run` | Run the image on :7860, with call records kept in the `callintelligence-data` volume |
 | `make smoke` | Live smoke checks (manual) |
 | `make check-models` | One tiny structured call per provider with a key (manual, uses your key) |
 | `make eval` | LLM eval harness, writes `docs/eval.md` (manual, uses your key) |
@@ -186,6 +187,47 @@ make eval           # eval harness: asks to confirm, then runs the LLM samples a
 
 ```
 .venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M4
+```
+
+### M5: full pipeline, downloads and saved calls
+
+Analyze now runs the whole graph (intake, transcription, injection check, PII redaction, summary and
+QA, then the report). The tab gets two download buttons.
+
+- **Try it:** pick `01_normal.mp3` and press Analyze. When the call completes, a **PDF** and a
+  **JSON** report appear as downloads. Both hold redacted text only; the JSON has the `call_id`
+  and the summary.
+- **Supervisor review:** `05_critical_violation.mp3` carries a critical compliance flag, so its
+  status is `flagged_for_review`; the report is still produced.
+- **Failed calls:** `text_as.wav` is not audio. The status is `failed`, the reason lists WAV, MP3,
+  FLAC and M4A, and the audit line shows `intake_failed`. A failed call has a saved record but no
+  downloads.
+- **Saved calls:** each call writes one row to `call_records` and its audit rows to `audit_log` in
+  `data/calls.db` (`DB_PATH`). The file survives an app restart.
+
+**Docker volume.** `make docker-run` mounts the named volume `callintelligence-data` on `/app/data`,
+where the container keeps its database. The image creates that folder owned by the app user (uid
+1000), so the volume is writable and the records survive `docker restart` and a fresh `docker run`
+with the same volume:
+
+```
+make docker-build && make docker-run
+docker volume ls                       # callintelligence-data
+docker volume rm callintelligence-data # forget every saved call
+```
+
+**Data at rest.** The SQLite file is **not encrypted** unless you set `DB_ENCRYPTION_KEY` and run an
+SQLCipher build of SQLite (see "Database encryption" above); the standard image ignores the key with a
+warning. What the file holds is redacted text only (P11), but treat the volume as private data and
+do not share it.
+
+Live check: the M5 smoke run does the M0 to M4 checks, then uploads `01_normal.mp3` and asserts that
+the PDF (starts with `%PDF-`) and the JSON (has `call_id` and `summary`) download; `05` must be
+`flagged_for_review` (one retry allowed against a real model); `text_as.wav` must fail with all four
+format names and `intake_failed` in the audit line:
+
+```
+.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M5
 ```
 
 ## Testing

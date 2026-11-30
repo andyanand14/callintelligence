@@ -10,6 +10,9 @@ ENV HOME=/home/user \
     HF_HOME=/home/user/.cache/huggingface
 WORKDIR /app
 RUN chown user:user /app
+# SQLite lives in /app/data (DB_PATH default data/calls.db). Created here, owned by uid 1000, so a named
+# volume mounted on it inherits that ownership; a volume on a missing path would be root-owned.
+RUN mkdir -p /app/data && chown user:user /app/data
 
 # Dependencies stay root-owned in system site-packages.
 COPY requirements.lock ./

@@ -57,8 +57,8 @@ docker-build: ## Build the image
 	printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$$(scripts/version.sh)" "$$(scripts/version.sh --sha)" > BUILD_INFO
 	docker build -t callintelligence:local .
 
-docker-run: ## Run the image on :7860
-	docker run --rm -p 7860:7860 $$( [ -f .env ] && echo --env-file .env ) callintelligence:local
+docker-run: ## Run the image on :7860 (call records persist in the callintelligence-data volume)
+	docker run --rm -p 7860:7860 -v callintelligence-data:/app/data$$( [ -f .env ] && echo --env-file .env ) callintelligence:local
 
 deploy-space: ## Deploy to the HF Space (window rules apply); TAG=<tag> to roll back
 	TAG="$(TAG)" scripts/deploy_space.sh
