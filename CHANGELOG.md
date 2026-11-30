@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+Milestone M4: LLM summary and QA scoring.
+
+### Added
+- `src/utils/llm_factory.py`: `get_llm` for openai, gemini, groq and anthropic, chosen by `LLM_PROVIDER`
+  (models, timeouts and limits from env), and one structured-output retry loop: `min(2**attempt, 10)` s
+  backoff on retryable errors only, the Pydantic error fed back after invalid output, a fail-fast path
+  for auth and 400 errors, and a clear "rate limited" error after repeated 429s, with no provider switch.
+- A deterministic `mock` provider with per-sample fixtures, for CI and Docker smoke tests only.
+- `src/agents/summarization.py`: `SummaryResult` from the redacted transcript, which goes to the model
+  in a delimited block marked as untrusted data; long transcripts are truncated and the truncation is logged.
+- `src/agents/qa_scoring.py`: five-dimension QA scores with `MM:SS` justifications and compliance flags.
+  The summary goes in as context, and `overall_score` is computed in Python from `DIMENSION_WEIGHTS`
+  (the model's value is never used).
+- `summarize_and_qa_step`: refuses unredacted or injection-flagged transcripts before any LLM call,
+  and writes audit rows with counts only.
+- The Analyze tab shows the summary and the QA scorecard.
+- `scripts/eval.py` (`make eval`): eval harness v1 with quota pacing; the first real report is in
+  `docs/eval.md`.
+- `make check-models`: one tiny call per configured provider.
+- `scripts/smoke.py --milestone M4`.
+
+### Changed
+- Default models: `gemini-3.5-flash-lite`, `openai/gpt-oss-120b` (Groq) and `claude-haiku-5-5`
+  (Anthropic); the old Gemini and Llama defaults are retired.
+
+### Fixed
+- `make eval` treats a closed stdin or Ctrl-C at the prompt as "no".
+- Two log-hygiene tests used short substrings that could match timings; they now match whole values.
+
 ## [0.4.0] - 2026-11-28
 
 Milestone M3: transcription and security.
