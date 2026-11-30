@@ -479,7 +479,8 @@ def test_retry_log_has_class_names_only(caplog: pytest.LogCaptureFixture) -> Non
     with caplog.at_level(logging.DEBUG):
         run(llm)
     assert "llm_retry attempt=1 error=ModelTimeoutError wait=1s" in caplog.text
-    assert "4111" not in caplog.text and "CUSTOMER" not in caplog.text
+    # Full planted values, not a bare "4111": short substrings collide with timings and ids (#49).
+    assert "4111 1111 1111 1111" not in caplog.text and "CUSTOMER SAID" not in caplog.text
 
 
 def test_raised_message_never_contains_provider_text() -> None:
