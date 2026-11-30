@@ -88,7 +88,19 @@ def test_audit_log_rows_and_logs_hold_no_pii(
     _assert_clean(dump)
 
 
-# --- the whole M3 flow (analyze_call): caller ID, filename and transcript segments ---
+# --- the whole flow through the compiled graph: caller ID, filename and transcript segments ---
+
+
+def _process(path, caller_id=None, department=None, *, config, db_engine, llm_factory=None):
+    """`process_call` over a workflow compiled for this test (M5 S4)."""
+    from src.graph.workflow import compile_workflow
+    from src.services.pipeline import process_call
+    from src.utils.llm_factory import get_llm
+
+    workflow = compile_workflow(config, db_engine, llm_factory=llm_factory or get_llm)
+    return process_call(
+        path, caller_id, department, workflow=workflow, config=config, db_engine=db_engine
+    )
 
 
 def test_m3_flow_holds_no_pii_in_logs_audit_rows_or_cache(
@@ -97,7 +109,7 @@ def test_m3_flow_holds_no_pii_in_logs_audit_rows_or_cache(
     db_engine: Engine,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from src.services.pipeline import analyze_call, format_call_view
+    from src.services.pipeline import format_call_view
     from src.utils.config import load_config
     from tests.unit.test_transcription import fake_model, seg
 
@@ -113,11 +125,11 @@ def test_m3_flow_holds_no_pii_in_logs_audit_rows_or_cache(
     planted = [*PLANTED, "4242 4242 4242 4242"]
     config = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
     with caplog.at_level(logging.DEBUG):
-        view = analyze_call(
+        view = _process(
             named, PLANTED[0], f"Billing {PLANTED[3]}", config=config, db_engine=db_engine
         )
-        again = analyze_call(named, PLANTED[0], None, config=config, db_engine=db_engine)
-    assert view.status.startswith("analysed")
+        again = _process(named, PLANTED[0], None, config=config, db_engine=db_engine)
+    assert view.status == "completed"
     assert again.cached is True
     with session_scope(db_engine) as s:
         audit = " ".join(
@@ -141,7 +153,6 @@ def test_m3_failed_flow_leaks_nothing(
     db_engine: Engine,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from src.services.pipeline import analyze_call
     from src.utils.config import load_config
     from tests.unit.test_transcription import fake_model, seg
 
@@ -152,7 +163,7 @@ def test_m3_failed_flow_leaks_nothing(
     named = tmp_path / "call.mp3"
     named.write_bytes(source.read_bytes())
     with caplog.at_level(logging.DEBUG):
-        view = analyze_call(
+        view = _process(
             named,
             None,
             None,
@@ -184,7 +195,6 @@ def test_m4_llm_path_with_validation_retry_leaks_nothing(
 
     from src.agents.qa_scoring import QALLMOutput
     from src.agents.summarization import SummaryLLMOutput
-    from src.services.pipeline import analyze_call
     from src.utils.config import load_config
     from tests.unit.test_transcription import fake_model, seg
 
@@ -216,7 +226,7 @@ def test_m4_llm_path_with_validation_retry_leaks_nothing(
     named.write_bytes((root / "data" / "samples" / "01_normal.mp3").read_bytes())
     config = load_config({"LLM_PROVIDER": "groq", "GROQ_API_KEY": "k"}, dotenv=False)
     with caplog.at_level(logging.DEBUG):
-        view = analyze_call(named, config=config, db_engine=db_engine, llm_factory=lambda **kw: llm)
+        view = _process(named, config=config, db_engine=db_engine, llm_factory=lambda **kw: llm)
     assert view.status != "failed", view.reason
     assert "llm_retry" in view.audit_actions
     with session_scope(db_engine) as s:

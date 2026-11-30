@@ -76,10 +76,18 @@ def test_no_env_given_means_defaults_never_os_environ(
 
 
 def test_demo_builds_with_footer_label() -> None:
+    from sqlalchemy import create_engine
+
     from app import build_demo
+    from src.graph.workflow import compile_workflow
 
     config = load_config({}, dotenv=False)
-    demo = build_demo(BuildInfo(version="v9.9.9", sha="abc1234"), config)
+    demo = build_demo(
+        BuildInfo(version="v9.9.9", sha="abc1234"),
+        config,
+        workflow=compile_workflow(config, None),
+        db_engine=create_engine("sqlite://"),
+    )
     texts = [str(getattr(b, "value", "")) for b in demo.blocks.values()]
     assert any("v9.9.9+abc1234" in t for t in texts)
     assert any(getattr(b, "label", None) == "Analyze" for b in demo.blocks.values())

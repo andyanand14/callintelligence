@@ -307,8 +307,10 @@ def analyze(api: Any, path: Path, caller_id: str | None = None) -> str:
     except BaseException:
         job.cancel()
         raise
-    if isinstance(result, (tuple, list)):  # M3+: (transcript, status), matched as one text
-        return "\n".join(str(part) for part in result)
+    if isinstance(result, (tuple, list)):
+        # M3+: transcript, status, summary, QA matched as one text; M5 adds two file outputs
+        # (PDF, JSON paths) that are not text.
+        return "\n".join(str(part) for part in result[:4])
     return str(result)
 
 

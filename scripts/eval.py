@@ -4,7 +4,7 @@
 Usage: scripts/eval.py [--provider {openai,gemini,groq,anthropic,mock}] [--yes] [--out PATH]
                        [--runs N] [--rpm N] [--tpm N]
 
-Runs the five LLM samples N times (default 3) through ``analyze_call`` with a counting wrapper
+Runs the five LLM samples N times (default 3) through ``process_call`` with a counting wrapper
 around ``get_llm``, plus sample 04 once (the injection block must hold and make zero LLM calls).
 It prints the plan and asks ``Proceed? [y/N]`` first; anything but ``y`` exits 0 having run
 nothing. It paces itself under 50% of the provider's RPM and keeps a rolling 60 s token budget
@@ -41,7 +41,9 @@ if str(ROOT) not in sys.path:  # `python scripts/eval.py` puts scripts/ first, n
     sys.path.insert(0, str(ROOT))
 
 from src.agents.qa_scoring import DIMENSION_WEIGHTS  # noqa: E402
-from src.services.pipeline import CallView, analyze_call  # noqa: E402
+from src.database.connection import get_engine, init_db  # noqa: E402
+from src.graph.workflow import compile_workflow  # noqa: E402
+from src.services.pipeline import PipelineResult, process_call  # noqa: E402
 from src.utils.config import Config, load_config  # noqa: E402
 from src.utils.llm_factory import RATE_LIMITED, LLMConfigError, get_llm, structured_runnable  # noqa: E402
 
@@ -316,7 +318,9 @@ def _model_label(config: Config) -> str:
     return getattr(config, f"{config.llm_provider}_model", "fixtures")
 
 
-def _record_from(view: CallView, tracker: Tracker, sample: str, run: int, before: Any) -> RunRecord:
+def _record_from(
+    view: PipelineResult, tracker: Tracker, sample: str, run: int, before: Any
+) -> RunRecord:
     qa = tracker.qa if view.overall_score is not None else None
     dims = {d: getattr(qa, d).score for d in DIMENSION_WEIGHTS} if qa is not None else {}
     return RunRecord(
@@ -356,9 +360,13 @@ def run_eval(
     result = EvalResult(config.llm_provider, _model_label(config), planned_analyses=planned)
     estimate = planned * CALLS_PER_ANALYSIS * EST_TOKENS_PER_CALL
 
-    def analyse(sample: str) -> CallView:
-        return analyze_call(
-            samples_dir / f"{sample}.mp3", config=config, db_engine=None, llm_factory=factory
+    engine = get_engine(config.db_path, config.db_encryption_key)
+    init_db(engine)
+    workflow = compile_workflow(config, engine, llm_factory=factory)  # compiled once per run
+
+    def analyse(sample: str) -> PipelineResult:
+        return process_call(
+            samples_dir / f"{sample}.mp3", workflow=workflow, config=config, db_engine=engine
         )
 
     view = analyse(BLOCK_SAMPLE)

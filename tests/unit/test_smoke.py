@@ -836,6 +836,14 @@ def test_analyze_joins_tuple_output() -> None:
     assert out == "transcript text\nstatus text"
 
 
+def test_analyze_ignores_the_two_m5_file_outputs() -> None:
+    """M5 adds PDF and JSON outputs after the four text parts; they are paths, not text."""
+    api = MagicMock()
+    api.submit.return_value.result.return_value = ("t", "s", "sum", "qa", "/x/r.pdf", None)
+    out = smoke.analyze(api, ROOT / "data" / "samples" / "01_normal.mp3")
+    assert out == "t\ns\nsum\nqa"
+
+
 @pytest.mark.parametrize(
     ("overrides", "problem"),
     [

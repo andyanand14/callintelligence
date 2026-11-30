@@ -4,14 +4,25 @@ from pathlib import Path
 from unittest.mock import create_autospec
 
 import pytest
+from sqlalchemy import create_engine
 
-from src.ui.app_ui import build_demo
+from src.database.connection import init_db
+from src.graph.workflow import compile_workflow
+from src.ui import app_ui
 from src.utils import config as config_module
 from src.utils.build_info import BuildInfo
 from src.utils.config import Config, load_config
 
 SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
 INFO = BuildInfo(version="v9.9.9", sha="abc1234")
+
+
+def build_demo(info: BuildInfo | None = None, config: Config | None = None):
+    """`app_ui.build_demo` with the startup objects `app.py` would pass (compiled once)."""
+    engine = create_engine("sqlite://")
+    init_db(engine)
+    workflow = compile_workflow(config or load_config(), engine)
+    return app_ui.build_demo(info, config, workflow=workflow, db_engine=engine)
 
 
 def _cfg(show: bool, **extra: str) -> Config:
@@ -108,9 +119,12 @@ def test_analyze_tab_components() -> None:
     assert _analyze_dep(demo)["inputs"] == [audios[0]._id, boxes[0]._id, boxes[1]._id]
     outputs = _analyze_dep(demo)["outputs"]
     assert outputs[0] == transcript._id
-    assert len(outputs) == 4
-    assert [type(demo.blocks[i]).__name__ for i in outputs[1:]] == ["Markdown"] * 3
+    assert len(outputs) == 6
+    assert [type(demo.blocks[i]).__name__ for i in outputs[1:]] == ["Markdown"] * 3 + ["File"] * 2
     summary, qa = demo.blocks[outputs[2]], demo.blocks[outputs[3]]
+    files = [demo.blocks[i] for i in outputs[4:]]
+    assert [f.label for f in files] == ["PDF report", "JSON report"]
+    assert all(f.interactive is False for f in files)
     rows = [b for b in demo.blocks.values() if type(b).__name__ == "Row"]
     row = next(r for r in rows if {summary._id, qa._id} <= {c._id for c in r.children})
     assert [c._id for c in row.children] == [summary._id, qa._id]  # side by side
@@ -143,8 +157,10 @@ def _fn(demo):
 
 
 def test_analyze_fn_reports_four_formats_for_bad_ogg() -> None:
-    transcript, status, summary, qa = _fn(_analyze_demo())(str(SAMPLES / "bad.ogg"), None, None)
-    assert (transcript, summary, qa) == ("", "", "")
+    transcript, status, summary, qa, pdf, js = _fn(_analyze_demo())(
+        str(SAMPLES / "bad.ogg"), None, None
+    )
+    assert (transcript, summary, qa, pdf, js) == ("", "", "", None, None)
     for name in ("WAV", "MP3", "FLAC", "M4A"):
         assert name in status
     assert "Traceback" not in status
@@ -159,14 +175,14 @@ def test_analyze_fn_honours_config_limit(tmp_path: Path) -> None:
     assert "exceeds maximum of 1 MB" in _fn(demo)(str(wav), "", "")[1]
 
 
-def test_analyze_fn_returns_transcript_and_status_from_analyze_call(
+def test_analyze_fn_returns_transcript_status_and_downloads_from_process_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from src.services import pipeline
 
-    view = pipeline.CallView(
+    result = pipeline.PipelineResult(
         call_id="0b6f3c9e-5a4d-4e0f-9a7b-2f1d8c3e4a56",
-        status="transcribed (analysis arrives in M4)",
+        status="completed",
         transcript_text="[00:01] Agent: hello [REDACTED_SSN]\n[00:03] Customer: [LOW CONF] hi",
         redaction_counts={"SSN": 1},
         cached=True,
@@ -174,24 +190,51 @@ def test_analyze_fn_returns_transcript_and_status_from_analyze_call(
         stage_seconds={"transcription": 0.2},
         summary_md="### Call purpose\nBalance",
         qa_md="### Overall score\n**3.85** / 5",
+        pdf_path="/tmp/x.pdf",
+        json_path="/tmp/x.json",
     )
-    fake = create_autospec(pipeline.analyze_call, return_value=view)
-    monkeypatch.setattr(pipeline, "analyze_call", fake)
+    fake = create_autospec(pipeline.process_call, return_value=result)
+    monkeypatch.setattr(pipeline, "process_call", fake)
     demo = _analyze_demo()
-    transcript, status, summary, qa = _fn(demo)("a.mp3", "123-45-6789", "Billing")
-    assert (summary, qa) == (view.summary_md, view.qa_md)
-    assert transcript == view.transcript_text
+    transcript, status, summary, qa, pdf, js = _fn(demo)("a.mp3", "123-45-6789", "Billing")
+    assert (summary, qa) == (result.summary_md, result.qa_md)
+    assert (pdf, js) == ("/tmp/x.pdf", "/tmp/x.json")
+    assert transcript == result.transcript_text
     assert "[LOW CONF]" in transcript
     assert "Cached:** yes" in status
     assert "cache_hit" in status
-    assert fake.call_args.args == ("a.mp3", "123-45-6789", "Billing")
-    assert fake.call_args.kwargs["config"] is not None
+    assert fake.call_args.args == ("a.mp3", "123-45-6789", "Billing", None)  # no request: no hash
+    kwargs = fake.call_args.kwargs
+    assert set(kwargs) == {"workflow", "config", "db_engine"}
+    assert kwargs["config"] is not None
+
+
+def test_analyze_fn_passes_the_gradio_session_hash_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from src.services import pipeline
+
+    fake = create_autospec(pipeline.process_call, return_value=pipeline.PipelineResult(error="x"))
+    monkeypatch.setattr(pipeline, "process_call", fake)
+    _fn(_analyze_demo())("a.mp3", None, None, SimpleNamespace(session_hash="sess-1"))
+    assert fake.call_args.args[3] == "sess-1"  # hashed inside process_call, never stored raw
+
+
+def test_analyze_fn_takes_a_gradio_request_by_annotation() -> None:
+    """Gradio injects `gr.Request` only when the handler's annotation says so."""
+    import inspect
+
+    import gradio as gr
+
+    demo = _analyze_demo()
+    hint = inspect.signature(_fn(demo)).parameters["request"].annotation
+    assert hint in (gr.Request | None, gr.Request)
 
 
 def test_analyze_fn_optional_arguments_default_to_none(monkeypatch: pytest.MonkeyPatch) -> None:
     from src.services import pipeline
 
-    fake = create_autospec(pipeline.analyze_call, return_value=pipeline.CallView(error="x"))
-    monkeypatch.setattr(pipeline, "analyze_call", fake)
+    fake = create_autospec(pipeline.process_call, return_value=pipeline.PipelineResult(error="x"))
+    monkeypatch.setattr(pipeline, "process_call", fake)
     _fn(_analyze_demo())("a.mp3")  # the one-argument M1 call shape
-    assert fake.call_args.args == ("a.mp3", None, None)
+    assert fake.call_args.args == ("a.mp3", None, None, None)

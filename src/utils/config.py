@@ -128,6 +128,14 @@ def _file_size_mb(env: Mapping[str, str]) -> int:
     return number
 
 
+def _session_salt(env: Mapping[str, str], app_env: str) -> str | None:
+    """The salt for session ids; required on a Space (SPEC §11). The message never shows it."""
+    salt = _optional(env, "SESSION_ID_SALT")
+    if app_env == "space" and salt is None:
+        raise ConfigError("SESSION_ID_SALT is required when APP_ENV=space")
+    return salt
+
+
 def _app_env(env: Mapping[str, str]) -> str:
     """Explicit APP_ENV wins; otherwise `space` when Hugging Face sets SPACE_ID."""
     default = "space" if _raw(env, "SPACE_ID") else "local"
@@ -226,7 +234,7 @@ def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) ->
         langchain_project=_text(e, "LANGCHAIN_PROJECT", "callintelligence"),
         show_progress_tab=_bool(e, "SHOW_PROGRESS_TAB", True),
         hf_space_id=_optional(e, "HF_SPACE_ID"),
-        session_id_salt=_optional(e, "SESSION_ID_SALT"),
+        session_id_salt=_session_salt(e, app_env),
         app_env=app_env,
         max_file_size_mb=_file_size_mb(e),
         rate_limit_per_min=_int(e, "RATE_LIMIT_PER_MIN", 10),

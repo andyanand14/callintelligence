@@ -1,23 +1,42 @@
-"""Analyze tab (M4 view: transcript, status line, summary and QA side by side). Wiring only."""
+"""Analyze tab (M5: transcript, status line, summary and QA, PDF and JSON downloads).
+
+Wiring only: the compiled workflow and the engine arrive from `app.py` and go straight to
+`process_call`; the Gradio session hash is passed on and hashed there (P11).
+"""
 
 import gradio as gr
+from langgraph.graph.state import CompiledStateGraph
+from sqlalchemy import Engine
 
 from src.services import pipeline
 from src.utils.config import Config
 
 
-def build_analyze_tab(config: Config) -> gr.Tab:
+def build_analyze_tab(config: Config, workflow: CompiledStateGraph, db_engine: Engine) -> gr.Tab:
     samples = pipeline.list_samples(pipeline.SAMPLES_DIR)
 
     def analyze(
-        audio_path: str | None, caller_id: str | None = None, department: str | None = None
-    ) -> tuple[str, str, str, str]:
-        view = pipeline.analyze_call(audio_path, caller_id, department, config=config)
+        audio_path: str | None,
+        caller_id: str | None = None,
+        department: str | None = None,
+        request: gr.Request | None = None,
+    ) -> tuple[str, str, str, str, str | None, str | None]:
+        result = pipeline.process_call(
+            audio_path,
+            caller_id,
+            department,
+            request.session_hash if request is not None else None,
+            workflow=workflow,
+            config=config,
+            db_engine=db_engine,
+        )
         return (
-            view.transcript_text,
-            pipeline.format_call_view(view),
-            view.summary_md,
-            view.qa_md,
+            result.transcript_text,
+            pipeline.format_call_view(result),
+            result.summary_md,
+            result.qa_md,
+            result.pdf_path,
+            result.json_path,
         )
 
     with gr.Tab("Analyze") as tab:
@@ -35,11 +54,14 @@ def build_analyze_tab(config: Config) -> gr.Tab:
         with gr.Row():
             summary = gr.Markdown()
             qa = gr.Markdown()
+        with gr.Row():
+            pdf_file = gr.File(label="PDF report", interactive=False)
+            json_file = gr.File(label="JSON report", interactive=False)
         picker.change(lambda path: path, inputs=picker, outputs=audio, api_name=False)
         button.click(
             analyze,
             inputs=[audio, caller, dept],
-            outputs=[transcript, status, summary, qa],
+            outputs=[transcript, status, summary, qa, pdf_file, json_file],
             api_name="analyze",
         )
     return tab

@@ -229,19 +229,35 @@ def test_frozen() -> None:
         c.llm_provider = "mock"  # type: ignore[misc]
 
 
+SALT = {"SESSION_ID_SALT": "test-salt"}  # required on a Space from M5
+
+
 def test_space_id_selects_space_env() -> None:
-    assert _load({"SPACE_ID": "owner/space"}).app_env == "space"
+    assert _load({"SPACE_ID": "owner/space", **SALT}).app_env == "space"
+
+
+def test_space_requires_the_session_salt_and_never_echoes_it() -> None:
+    for env in (
+        {"APP_ENV": "space"},
+        {"SPACE_ID": "owner/space"},
+        {"APP_ENV": "space", "SESSION_ID_SALT": " "},
+    ):
+        with pytest.raises(ConfigError, match="SESSION_ID_SALT"):
+            _load(env)
+    assert _load({"APP_ENV": "space", **SALT}).session_id_salt == "test-salt"
+    assert "test-salt" not in repr(_load({"APP_ENV": "space", **SALT}))
+    assert _load({"APP_ENV": "docker"}).session_id_salt is None  # only a Space needs it
 
 
 def test_space_db_path_default() -> None:
-    assert _load({"SPACE_ID": "owner/space"}).db_path == Path("/tmp/calls.db")
-    assert _load({"APP_ENV": "space"}).db_path == Path("/tmp/calls.db")
+    assert _load({"SPACE_ID": "owner/space", **SALT}).db_path == Path("/tmp/calls.db")
+    assert _load({"APP_ENV": "space", **SALT}).db_path == Path("/tmp/calls.db")
     assert _load({"APP_ENV": "local"}).db_path == Path("data/calls.db")
     assert _load({"APP_ENV": "docker"}).db_path == Path("data/calls.db")
 
 
 def test_explicit_db_path_beats_space_default() -> None:
-    assert _load({"APP_ENV": "space", "DB_PATH": "x/y.db"}).db_path == Path("x/y.db")
+    assert _load({"APP_ENV": "space", "DB_PATH": "x/y.db", **SALT}).db_path == Path("x/y.db")
 
 
 def test_explicit_app_env_beats_space_id() -> None:

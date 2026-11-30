@@ -1,35 +1,32 @@
 """Pipeline service. M1: `analyze_audio` reports the format and properties of an audio file.
 M2: `analyze_intake` runs the intake step and shows its result (masked metadata only).
-M3: `analyze_call` runs intake, transcription, the injection check and PII redaction, and calls
-`error_step` inline on the first failure or injection match (SPEC §6; the graph takes over at M5).
-M4: the flow continues with `summarize_and_qa_step` (summary and QA score on the redacted text).
+M3-M4: the flow ran the steps in a loop (intake, transcription, injection check, redaction,
+summary and QA score) and called `error_step` inline on the first failure.
+M5: `process_call` only invokes the workflow compiled once at startup (`create_runtime`), writes
+the PDF and JSON downloads and returns a `PipelineResult` (SPEC §6, ADR-020).
 
 Never imports gradio (import rules). Errors are returned as safe messages, never raised (UI-05),
 and logs carry the exception class only: no path, filename, bytes or message (P11).
 """
 
+import hashlib
+import hmac
 import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any
 
+from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 
 from src.agents.intake import intake_step
-from src.agents.report import error_step
-from src.agents.summarization import summarize_and_qa_step
-from src.agents.transcription import (
-    _get_whisper_model,
-    injection_check_step,
-    pii_redact_step,
-    transcribe_step,
-)
+from src.agents.report import error_step, generate_report_json, generate_report_pdf
+from src.agents.transcription import _get_whisper_model
 from src.database.connection import get_engine, init_db
 from src.graph.state import AudioInput, IntakeResult, PipelineState
+from src.graph.workflow import compile_workflow
 from src.security.audit import list_actions
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
@@ -40,7 +37,7 @@ from src.utils.audio import (
 )
 from src.utils.config import Config
 from src.utils.formatters import format_qa, format_summary, format_transcript
-from src.utils.temp_files import cleanup_rolling, default_temp_dir
+from src.utils.temp_files import cleanup_rolling, default_temp_dir, write_temp
 
 logger = logging.getLogger(__name__)
 
@@ -223,17 +220,26 @@ def analyze_intake(
         _sweep_temp_dir(config.temp_file_max)
 
 
-ANALYSED_STATUS = "analysed (report and supervisor routing arrive in M5)"
-CRITICAL_NOTE = "Critical compliance flag — supervisor review arrives in M5"
+CRITICAL_NOTE = "Critical compliance flag — flagged for supervisor review"
 _PLACEHOLDER_RE = re.compile(r"\[REDACTED_([A-Z_]+)\]")
+_TERMINAL = ("completed", "flagged_for_review", "failed")
+_DOWNLOAD_STATUSES = ("completed", "flagged_for_review")
+# Graph node name -> the stage name the view, the smoke check and the eval report use.
+_STAGE_NAMES = {
+    "transcribe_step": "transcription",
+    "injection_check_step": "injection_check",
+    "pii_redact_step": "pii_redaction",
+    "summarize_and_qa_step": "summarize_and_qa",
+}
 
 
 @dataclass(frozen=True)
-class CallView(IntakeView):
-    """What the Analyze tab shows after the M3 flow: the M2 intake fields plus the outcome.
+class PipelineResult(IntakeView):
+    """What `process_call` returns (SPEC §5): the intake fields plus the call's outcome.
 
     Text fields are redacted only (P11). `error` is set when the flow could not run at all
     (no file, unreadable, unexpected failure); `reason` is why a call ended `failed`.
+    `pdf_path` and `json_path` are set for `completed` and `flagged_for_review` only (ADR-020).
     """
 
     status: str = "failed"
@@ -250,6 +256,8 @@ class CallView(IntakeView):
     overall_score: float | None = None
     critical_flag: bool = False
     llm_label: str = ""
+    pdf_path: str | None = None
+    json_path: str | None = None
 
 
 def _llm_label(config: Config) -> str:
@@ -259,24 +267,33 @@ def _llm_label(config: Config) -> str:
     return f"LLM: {config.llm_provider} / {getattr(config, f'{config.llm_provider}_model', '')}"
 
 
-def _failed(state: PipelineState) -> bool:
-    return bool(state.get("error") or state.get("injection_matches"))
+def _session_id(config: Config, session_hash: str | None) -> str | None:
+    """HMAC-SHA256(salt, session_hash) as 32 hex chars; None without a hash or a salt.
+
+    The raw Gradio `session_hash` is never stored or logged (P11, REQ-SEC-06). Without a salt
+    (local or docker) there is no session id, so no session filter or cap applies (SPEC §11).
+    """
+    if not session_hash or not config.session_id_salt:
+        return None
+    digest = hmac.new(config.session_id_salt.encode(), session_hash.encode(), hashlib.sha256)
+    return digest.hexdigest()[:32]
 
 
-def _build_call_view(
+def _build_result(
     state: PipelineState, engine: Engine, stages: dict[str, float], config: Config
-) -> CallView:
+) -> PipelineResult:
     intake = state["intake"]
     base = asdict(_build_intake_view(intake, state["audio_input"], None))
     base.pop("error")
     transcription = state.get("transcription")
     redacted = transcription if state.get("redacted") else None  # redacted copy only (P11)
-    failed = state.get("status") == "failed"
+    status = state.get("status", "failed")
+    failed = status == "failed"
     summary = state.get("summary")
     qa = state.get("qa_scores")
-    return CallView(
+    return PipelineResult(
         **base,
-        status="failed" if failed else ANALYSED_STATUS,
+        status=status,
         reason=state.get("error") if failed else None,
         transcript_text=format_transcript(redacted.segments) if redacted else "",
         redaction_counts=dict(Counter(_PLACEHOLDER_RE.findall(redacted.full_text)))
@@ -295,75 +312,111 @@ def _build_call_view(
     )
 
 
-def _run_flow(
-    state: PipelineState,
-    audio: AudioInput,
-    config: Config,
-    engine: Engine,
-    stages: dict[str, float],
-    llm_factory: Callable[..., Any] | None = None,
-) -> None:
-    """Intake, then each step in order; `error_step` runs once after the first failure.
+def _write_downloads(state: PipelineState) -> tuple[str | None, str | None]:
+    """PDF and JSON temp files for a finished call; (None, None) for `failed` or on a write error.
 
-    `state` is updated in place after every step, so the caller still sees the temp file path
-    and the last good state if a later step raises.
+    The files go under the app temp dir with the rolling cap (REQ-SEC-04, P10). They hold the
+    redacted report only (P11). A failed write is logged by class name and costs only the
+    downloads, never the call's outcome.
     """
-    state.update(intake_step({"audio_input": audio}, config=config, db_engine=engine))
-    if not _failed(state):
-        steps = (
-            ("transcription", transcribe_step),
-            ("injection_check", injection_check_step),
-            ("pii_redaction", pii_redact_step),
-            ("summarize_and_qa", summarize_and_qa_step),
+    report = state.get("report")
+    if state.get("status") not in _DOWNLOAD_STATUSES or report is None:
+        return None, None
+    try:
+        pdf = write_temp(generate_report_pdf(report), f"_call_{report.call_id}.pdf")
+        js = write_temp(
+            generate_report_json(report).encode("utf-8"), f"_call_{report.call_id}.json"
         )
-        for name, step in steps:
-            started = time.perf_counter()
-            state.update(step(state, config=config, db_engine=engine, llm_factory=llm_factory))
-            stages[name] = time.perf_counter() - started
-            if _failed(state):
-                break
-    if _failed(state):
-        state.update(error_step(state, config=config, db_engine=engine))
+    except Exception as exc:  # noqa: BLE001 - the downloads are optional; class name only (P11)
+        logger.warning("report download write failed: %s", type(exc).__name__)
+        return None, None
+    return str(pdf), str(js)
 
 
-def analyze_call(
+def _run_graph(
+    workflow: CompiledStateGraph, state: PipelineState, stages: dict[str, float]
+) -> None:
+    """Run the compiled graph, keeping `state` at the latest full state and timing stage nodes.
+
+    Streams "updates" (a node finished) and "values" (the full state) together: the last
+    "values" chunk is what `invoke` would return, and the gap between "updates" chunks is a
+    node's duration. If a node raises, `state` still holds the last good state for the caller.
+    """
+    last = time.perf_counter()
+    for mode, chunk in workflow.stream(dict(state), stream_mode=["updates", "values"]):
+        if mode == "values":
+            state.update(chunk)
+            continue
+        now = time.perf_counter()
+        for node in chunk:
+            if node in _STAGE_NAMES:
+                stages[_STAGE_NAMES[node]] = now - last
+        last = now
+
+
+def _failure_result(
+    state: PipelineState, config: Config, engine: Engine, stages: dict[str, float]
+) -> PipelineResult:
+    """After an unexpected error: `error_step` once for the audit row, then a generic result.
+
+    A call that already reached a terminal status has its one terminal row, so no second row
+    is written and the result is just the generic error.
+    """
+    generic = PipelineResult(error=GENERIC_ERROR, reason=GENERIC_ERROR)
+    if state.get("status") in _TERMINAL or "intake" not in state:
+        return generic
+    try:
+        failed = error_step({**state, "error": GENERIC_ERROR}, config=config, db_engine=engine)
+        return _build_result(failed, engine, stages, config)
+    except Exception as exc:  # noqa: BLE001 - never raise from the failure path
+        logger.error("process_call failure path failed: %s", type(exc).__name__)
+        return generic
+
+
+def process_call(
     audio_path: str | Path | None,
     caller_id: str | None = None,
     department: str | None = None,
+    session_hash: str | None = None,
     *,
+    workflow: CompiledStateGraph,
     config: Config,
-    db_engine: Engine | None = None,
-    llm_factory: Callable[..., Any] | None = None,
-) -> CallView:
-    """Run the M4 flow on the file at `audio_path`; never raises.
+    db_engine: Engine,
+) -> PipelineResult:
+    """Run one call through the compiled workflow and return the result; never raises.
 
-    `llm_factory` (tests, the M5 seeder) replaces `get_llm` for the summary and QA calls.
-
-    A failed step or an injection match goes to `error_step` inline (status `failed`, one
-    `pipeline_failed` row). The upload's temp file is deleted and the temp dir swept in
-    `finally` (REQ-SEC-04, P10). Without `db_engine`, the engine comes from `config.db_path`.
+    `workflow` is compiled once at startup and passed in (REQ-ARC-05, P6); this function only
+    invokes it. The initial state carries `status="processing"`, a monotonic `started_at` and
+    the salted `session_id`. For `completed` and `flagged_for_review` the PDF and JSON are
+    written as temp files (REQ-RPT-07); a `failed` call has none (ADR-020). The upload's temp
+    file is deleted and the temp dir swept in `finally` (REQ-SEC-04, P10).
     """
     data, problem = _precheck(audio_path, config.max_file_size_bytes)
     if data is None:
-        return CallView(error=problem, reason=problem)
-    state: PipelineState = {}
+        return PipelineResult(error=problem, reason=problem)
     stages: dict[str, float] = {}
-    engine = db_engine
+    state: PipelineState = {}
     try:
-        if engine is None:
-            engine = get_engine(config.db_path, config.db_encryption_key)
-            init_db(engine)
         audio = AudioInput(
             audio_data=data,
             filename=Path(str(audio_path)).name,
             caller_id=_clean(caller_id),
             department=_clean(department),
         )
-        _run_flow(state, audio, config, engine, stages, llm_factory)
-        return _build_call_view(state, engine, stages, config)
+        initial: PipelineState = {
+            "audio_input": audio,
+            "status": "processing",
+            "started_at": time.monotonic(),
+            "session_id": _session_id(config, session_hash),
+        }
+        state.update(initial)
+        _run_graph(workflow, state, stages)
+        pdf_path, json_path = _write_downloads(state)
+        result = _build_result(state, db_engine, stages, config)
+        return replace(result, pdf_path=pdf_path, json_path=json_path)
     except Exception as exc:  # noqa: BLE001 - last line of defence: class name only (P11)
-        logger.error("analyze_call failed: %s", type(exc).__name__)
-        return _failure_view(state, config, engine, stages)
+        logger.error("process_call failed: %s", type(exc).__name__)
+        return _failure_result(state, config, db_engine, stages)
     finally:
         intake = state.get("intake")
         if intake is not None and intake.audio_path:
@@ -371,18 +424,15 @@ def analyze_call(
         _sweep_temp_dir(config.temp_file_max)
 
 
-def _failure_view(
-    state: PipelineState, config: Config, engine: Engine | None, stages: dict[str, float]
-) -> CallView:
-    """After an unexpected error: `error_step` for the audit row, then a generic failed view."""
-    try:
-        if engine is None:
-            raise RuntimeError("no engine")
-        failed = error_step({**state, "error": GENERIC_ERROR}, config=config, db_engine=engine)
-        return _build_call_view(failed, engine, stages, config)
-    except Exception as exc:  # noqa: BLE001 - never raise from the failure path
-        logger.error("analyze_call failure path failed: %s", type(exc).__name__)
-        return CallView(error=GENERIC_ERROR, reason=GENERIC_ERROR)
+def create_runtime(config: Config) -> tuple[CompiledStateGraph, Engine]:
+    """The engine (schema created) and the workflow compiled against it, built once at startup.
+
+    `app.py` calls this once and passes both into the UI, so nothing is compiled per request
+    (REQ-ARC-05, P6). Kept here because the UI layer may not import `database` or `graph`.
+    """
+    engine = get_engine(config.db_path, config.db_encryption_key)
+    init_db(engine)
+    return compile_workflow(config, engine), engine
 
 
 def warm_up(config: Config) -> None:
@@ -438,8 +488,8 @@ def format_intake_view(view: IntakeView) -> str:
     return "\n".join(lines)
 
 
-def format_call_view(view: CallView) -> str:
-    """Render a `CallView` as Markdown (redacted values only). The transcript is shown apart."""
+def format_call_view(view: PipelineResult) -> str:
+    """Render a `PipelineResult` as Markdown (redacted values only); the transcript is apart."""
     if view.status == "failed":
         lines = [f"❌ **Error:** {view.reason or view.error}"]
         if view.call_id:

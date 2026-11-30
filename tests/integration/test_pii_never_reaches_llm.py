@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 import src.agents.transcription as tr
-from src.services.pipeline import analyze_call
+from src.graph.workflow import compile_workflow
+from src.services.pipeline import process_call
 from src.utils.config import load_config
 from tests.conftest import RecordingFactory
 from tests.unit.test_transcription import fake_model, seg
@@ -32,7 +33,8 @@ def _run(monkeypatch: pytest.MonkeyPatch, db_engine, factory: RecordingFactory, 
     model = fake_model([seg(t, i * 3.0, i * 3.0 + 2) for i, t in enumerate(SEGMENTS)])
     monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
     config = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
-    return analyze_call(MP3, config=config, db_engine=db_engine, llm_factory=factory)
+    workflow = compile_workflow(config, db_engine, llm_factory=factory)  # P1 through the graph
+    return process_call(MP3, workflow=workflow, config=config, db_engine=db_engine)
 
 
 def test_no_planted_value_reaches_either_llm_call(
@@ -60,3 +62,31 @@ def test_the_view_shows_only_redacted_text(
     surface = "\n".join([view.transcript_text, view.summary_md, view.qa_md, repr(view)])
     for value in PLANTED:
         assert value not in surface
+
+
+def test_downloads_and_stored_record_hold_only_redacted_text(
+    monkeypatch: pytest.MonkeyPatch, db_engine, llm_factory: RecordingFactory, tmp_path: Path
+) -> None:
+    """P11 through the graph: the PDF, the JSON and the call_records row carry no planted value."""
+    from sqlalchemy import select
+
+    from src.database.connection import session_scope
+    from src.database.models import CallRecord
+
+    view = _run(monkeypatch, db_engine, llm_factory, tmp_path)
+    assert view.pdf_path and view.json_path
+    with session_scope(db_engine) as s:
+        record = s.scalars(select(CallRecord)).one()
+        stored = " ".join(
+            str(v) for v in (record.transcript_text, record.summary_json, record.report_json)
+        )
+    surface = "\n".join(
+        [
+            Path(view.pdf_path).read_bytes().decode("latin-1"),
+            Path(view.json_path).read_text(encoding="utf-8"),
+            stored,
+        ]
+    )
+    for value in PLANTED:
+        assert value not in surface
+    assert "[REDACTED_SSN]" in stored
