@@ -59,14 +59,25 @@ Each score runs from 1 to 5. Match the behaviour you see to the closest descript
 
 ## compliance
 
-- 1: breaches data safety or skips a required step on purpose, for example reading out full card
-  details or giving account data to an unverified caller.
-- 2: skips an expected procedure, for example no identity check before account details or no
-  recording disclosure.
-- 3: follows the main procedures, with minor lapses that did not put anyone at risk.
-- 4: follows every procedure it needed to, and handles sensitive data carefully.
-- 5: follows every procedure, explains why it is asking, and protects the customer's data
-  proactively.
+Judge compliance on these checkable steps: identity is verified before any account detail is
+shared or changed, required disclosures are given (for example that the call is recorded), and
+sensitive data is handled safely. Anchor on what happened, not on tone.
+
+- 1: account details were discussed or changed without identity verification, or a required
+  disclosure is missing, or sensitive data was breached on purpose (for example reading out full
+  card details).
+- 2: an expected procedure was skipped or done late, such as the identity check coming only after
+  account details were shared, with some risk to the customer.
+- 3: the main procedures were followed, with a minor omission and no customer harm, such as a
+  closing script line left out.
+- 4: every needed procedure was followed in the right order, and sensitive data was handled
+  carefully.
+- 5: identity is verified before any account detail, the required disclosures are given, and the
+  agent explains why it is asking and protects the customer's data proactively.
+
+When two scores both fit, pick the lower one if any account detail was shared before identity
+was verified, rather than averaging the two. Pick the higher one only when every step above is
+visible in the transcript. If a step was never needed in this call, do not mark it as missing.
 
 ## communication_clarity
 

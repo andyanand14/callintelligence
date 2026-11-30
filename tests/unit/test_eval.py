@@ -252,6 +252,40 @@ def test_mock_run_writes_report(whisper: SimpleNamespace, tmp_path: Path) -> Non
     assert "Calls per analysis: 2.00" in text
 
 
+_SKIP_DIRS = {".venv", ".git", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+
+
+def _repo_snapshot() -> dict[str, tuple[int, int]]:
+    """(mtime_ns, size) of every file under the repo except caches, venv and coverage data."""
+    snap: dict[str, tuple[int, int]] = {}
+    for path in ROOT.rglob("*"):
+        rel = path.relative_to(ROOT)
+        if _SKIP_DIRS & set(rel.parts) or rel.name.startswith(".coverage") or not path.is_file():
+            continue
+        stat = path.stat()
+        snap[str(rel)] = (stat.st_mtime_ns, stat.st_size)
+    return snap
+
+
+def test_eval_writes_nothing_outside_the_out_path(
+    whisper: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full mock run touches only `--out`: no tracked file, docs/eval.md or data/ changes."""
+    committed = ROOT / "docs" / "eval.md"
+    before_snapshot = _repo_snapshot()
+    before_mtime = committed.stat().st_mtime_ns
+    before_bytes = committed.read_bytes()
+    monkeypatch.chdir(tmp_path)  # a relative write would land here, not in the repo
+    out = tmp_path / "out" / "eval.md"
+
+    assert run_main(out, runs="1") == 0
+
+    assert out.is_file()
+    assert committed.stat().st_mtime_ns == before_mtime
+    assert committed.read_bytes() == before_bytes
+    assert _repo_snapshot() == before_snapshot
+
+
 # ---- scripted outcomes ------------------------------------------------------------------------
 
 

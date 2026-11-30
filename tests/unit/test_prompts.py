@@ -82,5 +82,24 @@ def test_qa_prompt_contains_required_sections() -> None:
     assert "overall" in lowered  # tells the model its overall value is not used
 
 
+def test_qa_prompt_compliance_anchors_are_explicit() -> None:
+    """M5 S7: compliance anchors name the identity check, disclosures and customer harm."""
+    text = load_prompt("qa_scoring")
+    section = text.split("## compliance", 1)[1].split("\n## ", 1)[0]
+    lowered = section.lower()
+    assert "identity is verified before any account detail" in lowered  # the 5 anchor
+    assert "required disclosures" in lowered
+    assert "no customer harm" in lowered  # the 3 anchor: minor omission
+    assert "without identity verification" in lowered  # the 1 anchor
+    assert "disclosure is missing" in lowered
+    level_text = {
+        lvl: ln for ln in section.splitlines() for lvl in (1, 3, 5) if ln.startswith(f"- {lvl}:")
+    }
+    assert "verified" in level_text[5].lower()
+    assert "no customer harm" in level_text[3].lower()
+    assert "without identity verification" in level_text[1].lower()
+    assert "rather than" in lowered  # tie-break rule between adjacent scores
+
+
 def test_both_prompts_ship_in_package() -> None:
     assert (ROOT / "src" / "agents" / "prompts" / "qa_scoring.md").is_file()

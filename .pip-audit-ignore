@@ -5,6 +5,11 @@
 # Review at every milestone gate; delete entries as soon as an upgrade is possible.
 #   gradio, pillow, starlette: fixes need Gradio 6 (pillow>=12, starlette>=1); the requirements fix Gradio 5.x.
 #   cryptography: fixes need >=49, which has no Intel-macOS wheel (same constraint as ADR-003).
+# M5 reachability (ADR-006 addendum; no ID added or removed):
+#   pillow: loaded by reportlab at import, but no code path decodes image bytes (no image input, no image in the PDF).
+#   gradio: file upload and download paths are reachable; the OAuth, gr.load, FileExplorer and proxy classes are not.
+#   starlette: multipart upload parsing is reachable (bounded by max_file_size and the queue); static and Windows classes are not.
+#   cryptography: not reachable (no TLS termination, no PKCS7 or X.509 parsing of user input).
 PYSEC-2026-3552  # cryptography
 PYSEC-2026-3553  # cryptography
 PYSEC-2026-3554  # cryptography

@@ -33,8 +33,10 @@ def _assert_clean(text: str) -> None:
         assert value not in text
 
 
-# A lone card group counts only when standalone, so timings (0.004242…) and hex IDs don't match.
-_CARD_FRAGMENT = re.compile(r"(?<![\w-])4242(?![\w-])")
+# The last card group counts when standalone or chained by hyphens to other 4-digit groups or
+# `[REDACTED_*]` labels, so timings (0.004242...), hex IDs and UUID groups don't match.
+_GROUP = r"(?:\d{4}|\[REDACTED_\w+\])"
+_CARD_FRAGMENT = re.compile(rf"(?<![\w.-])(?:{_GROUP}-)*4242(?:-{_GROUP})*(?![\w-])")
 
 
 def _has_card_fragment(text: str) -> bool:
@@ -47,6 +49,41 @@ def test_card_fragment_check_ignores_timings_and_ids_but_catches_leaks() -> None
     assert not _has_card_fragment("call_id=1f3a4242-0000 session=ab4242cd")
     assert _has_card_fragment("card 4242 ends")
     assert _has_card_fragment("last four: 4242.")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "4242",  # the whole string
+        "4242 is the last group",
+        "ends with 4242",
+        "4111-1111-1111-4242",  # hyphen before
+        "4242-1111-1111-1111",  # hyphen after
+        "4111-4242-1111-1111",  # hyphens on both sides
+        "[REDACTED_CREDIT_CARD]-4242",
+        "4242-[REDACTED_CREDIT_CARD]",
+        "card=4242,",
+        "(4242)",
+    ],
+)
+def test_card_fragment_check_catches_hyphen_and_edge_positions(text: str) -> None:
+    assert _has_card_fragment(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "0.004242",
+        "elapsed 12.4242 s",
+        "ab12-4242-cdef",
+        "a4242",
+        "4242b",
+        "id=1f3a4242-0000",
+        "42424",
+    ],
+)
+def test_card_fragment_check_ignores_timings_and_ids(text: str) -> None:
+    assert not _has_card_fragment(text)
 
 
 def test_redact_and_detect_do_not_log_pii(caplog: pytest.LogCaptureFixture) -> None:
