@@ -6,6 +6,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+Milestone M5: database, reports and the LangGraph pipeline.
+
+### Added
+- `src/graph/workflow.py`: a LangGraph `StateGraph` of eight nodes, compiled once at startup, with conditional
+  routing edges in `src/graph/edges.py`. `make_steps` in `src/agents/steps.py` binds the node implementations.
+- `run_workflow` is the only graph entry point. It runs the graph with LangSmith tracing off, and tracing is
+  re-enabled only for nodes after PII redaction (P11).
+- `compile_report` in `src/agents/report.py` builds a PDF (ReportLab) and a JSON report. The Analyze tab
+  offers both as downloads for completed and flagged calls; failed calls get neither.
+- `persist_report` writes one call record to SQLite. Records survive restarts in Docker through the
+  `callintelligence-data` volume, which `make docker-run` mounts on `/app/data`.
+- Per-node failure isolation: a failing node routes to the error node, and each call writes exactly one
+  terminal audit row. The error node falls back in order: `state["error"]`, then the intake validation error,
+  then a default message (P6).
+- `SESSION_ID_SALT` derives the session id with HMAC-SHA256. It is required on a Space and must be at least
+  32 characters; `make deploy-space` reminds you to set it.
+- Pipeline start, finish and pre-intake rejection log lines (call id, status and duration only).
+- `scripts/smoke.py --milestone M5` runs the full-graph checks against a deployed URL, within a bounded live
+  LLM budget. The CI Docker job runs them with the mock provider and checks that records persist across a
+  restart.
+
+### Changed
+- `process_call` in `src/services/pipeline.py` replaces `analyze_call`. It runs the uploaded call through the
+  compiled graph and returns the transcript, status, summary, QA scores and report files.
+- The QA prompt asks for one severity per compliance issue; a missing recording disclosure is `medium`.
+- Seeding the demo history moves to M6.
+
+### Security
+- Gradio debug tracebacks are turned off on the served app, so route errors do not expose server paths.
+- Requests to `/gradio_api/component_server` are capped at 64 KB and return 413 above that.
+- The application code in the Docker image is root-owned and read-only to the app user. Only `/app/data`
+  and the model cache are writable.
+
+### Fixed
+- `make docker-run` joined the data volume and the env-file option into one argument when an env file existed.
+
 ## [0.5.0] - 2026-11-29
 
 Milestone M4: LLM summary and QA scoring.
