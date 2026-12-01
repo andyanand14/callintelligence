@@ -55,3 +55,22 @@ def test_app_wires_launch_options() -> None:
 
 def test_app_stays_thin() -> None:
     assert len(APP.read_text().splitlines()) < 50
+
+
+def test_app_hardens_the_served_app_then_blocks() -> None:
+    """`launch(prevent_thread_lock=True)`, then `harden_app(demo.app)`, then `block_thread()`."""
+    tree = ast.parse(APP.read_text())
+    calls = [
+        (n.lineno, n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", ""))
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+    ]
+    order = [name for _, name in sorted(calls) if name in {"launch", "harden_app", "block_thread"}]
+    assert order == ["launch", "harden_app", "block_thread"]
+    launch = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "launch"
+    )
+    flags = {k.arg: getattr(k.value, "value", None) for k in launch.keywords if k.arg}
+    assert flags["prevent_thread_lock"] is True

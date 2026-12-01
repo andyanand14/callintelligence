@@ -8,6 +8,7 @@ The one `on_retry` hook (`llm_retry` audit rows) lives inside `summarize_and_qa_
 falls back to it when no hook is given, so nothing extra is bound here.
 """
 
+import functools
 from collections.abc import Callable
 from typing import Any
 
@@ -20,11 +21,11 @@ from src.agents.summarization import summarize_and_qa_step
 from src.agents.transcription import injection_check_step, pii_redact_step, transcribe_step
 from src.graph.state import PipelineState
 from src.utils.config import Config
-from src.utils.llm_factory import get_llm
 
 Step = Callable[[PipelineState], PipelineState]
 
-# Tracing boundary (P11, REQ-SEC-05): `process_call` switches tracing off around the whole graph.
+# Tracing boundary (P11, REQ-SEC-05): `graph.workflow.run_workflow` switches tracing off around
+# the whole graph.
 # Only the nodes after `pii_redact_step` switch it back on, and only when the config says so
 # (an environment variable alone never does), with the inputs and outputs cut down to the
 # fields below. `intake`, `transcribe`, `injection_check`, `pii_redact` and `error` are never
@@ -75,6 +76,7 @@ def _traced(name: str, step: Step, config: Config) -> Step:
         process_outputs=_redacted_outputs,
     )(step)
 
+    @functools.wraps(step)  # `__wrapped__` is the raw closure, so tests can inspect it (ADR-020)
     def run(state: PipelineState) -> PipelineState:
         with tracing_context(enabled=config.langchain_tracing_v2):
             return traced(state)
@@ -89,10 +91,9 @@ def make_steps(
 ) -> dict[str, Step]:
     """The eight node steps keyed by graph node name, each taking only the state.
 
-    `get_llm` (the `compile_workflow` default) is passed on as "no factory": the step then
-    binds it to this `config` itself, so provider and keys match the config given here.
+    Without `llm_factory` the summarise/QA step binds `get_llm` to this `config` itself, so
+    provider and keys match the config given here.
     """
-    factory = None if llm_factory is get_llm else llm_factory
 
     def intake(state: PipelineState) -> PipelineState:
         return intake_step(state, config=config, db_engine=db_engine)
@@ -107,7 +108,9 @@ def make_steps(
         return pii_redact_step(state, config=config, db_engine=db_engine)
 
     def summarize_and_qa(state: PipelineState) -> PipelineState:
-        return summarize_and_qa_step(state, config=config, db_engine=db_engine, llm_factory=factory)
+        return summarize_and_qa_step(
+            state, config=config, db_engine=db_engine, llm_factory=llm_factory
+        )
 
     def report(state: PipelineState) -> PipelineState:
         return report_step(state, config=config, db_engine=db_engine)

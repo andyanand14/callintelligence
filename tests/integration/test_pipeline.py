@@ -6,6 +6,7 @@ graph, the real steps and a real SQLite file run. P6, P10, P11.
 
 import json
 import logging
+import re
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -25,7 +26,7 @@ from tests.unit.test_transcription import fake_model, seg
 SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
 DIALOGUE = ["Thank you for calling.", "I was charged twice.", "Let me check that for you."]
 TERMINAL_ROWS = {"completed", "flagged_for_review", "pipeline_failed"}
-SALT = "unit-test-salt-not-a-secret"
+SALT = "unit-test-salt-not-a-secret-" + "0" * 12  # 39 characters: a Space needs >= 32
 
 
 def _config(**extra: str):
@@ -40,14 +41,8 @@ def _whisper(monkeypatch: pytest.MonkeyPatch, texts: list[str] = DIALOGUE):
 
 def _call(path: Path | None, engine: Engine, *, config=None, llm_factory=None, **kw):
     config = config or _config()
-    workflow = compile_workflow(config, engine, llm_factory=llm_factory or pipeline_get_llm())
+    workflow = compile_workflow(config, engine, llm_factory=llm_factory)
     return process_call(path, workflow=workflow, config=config, db_engine=engine, **kw)
-
-
-def pipeline_get_llm():
-    from src.utils.llm_factory import get_llm
-
-    return get_llm
 
 
 def _terminal_rows(engine: Engine, call_id: str) -> list[str]:
@@ -423,3 +418,41 @@ def test_create_runtime_builds_engine_and_schema(tmp_path: Path) -> None:
             assert s.scalars(select(CallRecord)).all() == []
     finally:
         clear_caches()
+
+
+def test_pipeline_logs_start_and_finish_without_pii(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """P10 events: one start and one finish line (call id, status, seconds); P11: no PII."""
+    planted = ["123-45-6789", "4111 1111 1111 1111", "jane@co.com", "555-123-4567"]
+    _whisper(monkeypatch, [f"my SSN is {planted[0]}, card {planted[1]}, {planted[2]} {planted[3]}"])
+    caplog.set_level(logging.INFO, logger="src.services.pipeline")
+    config = _config(SESSION_ID_SALT=SALT)
+    result = _call(
+        SAMPLES / "01_normal.mp3", db_engine, config=config, caller_id=planted[3],
+        session_hash="raw-session-hash-77",
+    )  # fmt: skip
+    assert result.status == "completed"
+    lines = [r.getMessage() for r in caplog.records if r.name == "src.services.pipeline"]
+    assert lines[0] == "pipeline start"
+    finish = [m for m in lines if m.startswith("pipeline finished:")]
+    assert len(finish) == 1
+    assert re.fullmatch(
+        r"pipeline finished: call_id=[0-9a-f-]{36} status=completed duration=\d+\.\d\ds", finish[0]
+    ), finish[0]
+    assert result.call_id and result.call_id in finish[0]
+    for value in (*planted, "01_normal", "raw-session-hash-77"):
+        assert value not in caplog.text
+
+
+def test_pipeline_logs_a_precheck_rejection_without_the_filename(
+    db_engine: Engine, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """P10: an upload rejected before intake still leaves one log line; P11: no filename in it."""
+    caplog.set_level(logging.INFO, logger="src.services.pipeline")
+    missing = tmp_path / "secret-caller-name.wav"
+    result = _call(missing, db_engine)
+    assert result.error
+    lines = [r.getMessage() for r in caplog.records if r.name == "src.services.pipeline"]
+    assert lines == [f"pipeline rejected before intake: {result.error}"]
+    assert "secret-caller-name" not in caplog.text

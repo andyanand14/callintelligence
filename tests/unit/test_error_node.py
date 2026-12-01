@@ -57,9 +57,15 @@ def details(engine: Engine) -> str:
     [
         ({"intake": intake(), "error": "Whisper blew up."}, "Whisper blew up."),
         (
-            {"intake": intake(), "injection_matches": ["ignore_previous", "dan_mode"]},
+            {
+                "intake": intake(),
+                "error": "injection_detected: ['ignore_previous', 'dan_mode']",
+                "injection_matches": ["ignore_previous", "dan_mode"],
+            },
             "injection_detected: ['ignore_previous', 'dan_mode']",
         ),
+        # P6 has exactly three steps: matches alone (no error) are not a reason of their own.
+        ({"intake": intake(), "injection_matches": ["dan_mode"]}, DEFAULT_ERROR),
         (
             {"intake": failed_intake("Empty file."), "injection_matches": []},
             "Empty file.",
@@ -84,7 +90,11 @@ def test_error_step_error_wins_over_injection_and_intake() -> None:
 
 
 def test_error_step_writes_pipeline_failed_audit_with_reason(db_engine: Engine) -> None:
-    state: PipelineState = {"intake": intake(), "injection_matches": ["ignore_previous"]}
+    state: PipelineState = {
+        "intake": intake(),
+        "injection_matches": ["ignore_previous"],
+        "error": "injection_detected: ['ignore_previous']",
+    }
     error_step(state, config=cfg(), db_engine=db_engine)
     assert list_actions(db_engine, CALL_ID) == ["pipeline_failed"]
     assert "ignore_previous" in details(db_engine)
@@ -113,6 +123,7 @@ def test_unredacted_transcript_not_returned() -> None:
         "intake": intake(),
         "transcription": transcript(),
         "injection_matches": ["ignore_previous"],
+        "error": "injection_detected: ['ignore_previous']",
     }
     out = error_step(state, config=cfg())
     assert SSN not in repr(out)

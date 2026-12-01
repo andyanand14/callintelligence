@@ -1,16 +1,21 @@
 """The pipeline StateGraph (SPEC §4.2): nodes, conditional edges, compile.
 
 Wiring only: the steps come from `agents.steps.make_steps`, the routing from `graph.edges`.
-Compiled once at startup, with no checkpointer. Tracing (P11): `process_call` runs the graph
-under `tracing_context(enabled=False)`; `make_steps` re-enables it only for the nodes after
-`pii_redact_step`, with redacted inputs. `error_step` is never traced.
+Compiled once at startup, with no checkpointer.
+
+Tracing (P11): `run_workflow` runs the graph under `tracing_context(enabled=False)`;
+`make_steps` re-enables it only for the nodes after `pii_redact_step`, with redacted inputs.
+`error_step` is never traced. Callers MUST run the compiled graph through `run_workflow`, never
+`compiled.invoke` / `.stream` directly: the graph and node runs would otherwise carry the raw
+upload and transcript whenever the environment has tracing on.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langsmith import tracing_context
 from sqlalchemy import Engine
 
 from src.agents.steps import make_steps
@@ -23,15 +28,17 @@ from src.graph.edges import (
 )
 from src.graph.state import PipelineState
 from src.utils.config import Config
-from src.utils.llm_factory import get_llm
 
 
 def compile_workflow(
     config: Config,
     db_engine: Engine | None,
-    llm_factory: Callable[..., Any] | None = get_llm,
+    llm_factory: Callable[..., Any] | None = None,
 ) -> CompiledStateGraph:
-    """Build and compile the eight-node graph; the steps are bound by `make_steps`."""
+    """Build and compile the eight-node graph; the steps are bound by `make_steps`.
+
+    Without `llm_factory` the summarise/QA step binds `get_llm` to `config` itself.
+    """
     steps = make_steps(config, db_engine, llm_factory)
     graph = StateGraph(PipelineState)
     for name, step in steps.items():
@@ -69,3 +76,24 @@ def compile_workflow(
     for terminal in ("report_step", "supervisor_step", "error_step"):
         graph.add_edge(terminal, END)
     return graph.compile()
+
+
+def run_workflow(
+    workflow: CompiledStateGraph,
+    state: PipelineState,
+    *,
+    on_update: Callable[[Iterable[str]], None] | None = None,
+) -> PipelineState:
+    """Run the compiled graph with tracing off (P11) and return the final state.
+
+    `state` is updated in place after every node, so if a node raises, the caller's `state`
+    still holds the last good state. `on_update(node_names)` is called each time one or more
+    nodes finish (used for per-stage timing). The result is what `invoke` would return.
+    """
+    with tracing_context(enabled=False):
+        for mode, chunk in workflow.stream(dict(state), stream_mode=["updates", "values"]):
+            if mode == "values":
+                state.update(chunk)
+            elif on_update is not None:
+                on_update(list(chunk))
+    return state

@@ -114,8 +114,23 @@ def test_docker_job_checks_container_contract() -> None:
     assert "--network none" in run and "model.bin" in run
     assert "faster-whisper-tiny" in run
     assert '"^.env$"' in run
-    assert "test -w /app" in run
+    assert "! test -w /app/src" in run  # code is read-only to the app user
     assert "ffmpeg -version" in run
+
+
+def test_docker_job_checks_docker_mode_data_volume_smoke_and_restart_persistence() -> None:
+    job = _ci()["jobs"]["docker"]
+    steps = job["steps"]
+    run = next(s for s in steps if "restart persistence" in s.get("name", ""))["run"]
+    assert "-e APP_ENV=docker" in run and "-e LLM_PROVIDER=mock" in run
+    assert '-v "$vol":/app/data' in run and "test -w /app/data" in run
+    assert "scripts/smoke.py --url http://127.0.0.1:7860 --milestone M5" in run
+    assert run.index("scripts/smoke.py") < run.index("docker restart")
+    assert run.count("count_records") >= 3 and '[ "$before" = "$after" ]' in run
+    assert "call_records" in run
+    cleanup = next(s for s in steps if s.get("if") == "always()" and "Stop" in s["name"])
+    assert "docker rm -f" in cleanup["run"] and "docker volume rm" in cleanup["run"]
+    assert job["needs"] == "test"
 
 
 def test_gitleaks_step_with_full_history() -> None:
@@ -206,3 +221,13 @@ def test_dependabot_pip_ignores_adr003_caps() -> None:
     pip = next(u for u in data["updates"] if u["package-ecosystem"] == "pip")
     ignores = {i["dependency-name"]: i["versions"] for i in pip["ignore"]}
     assert ignores == DEPENDABOT_CAPS
+
+
+def test_docker_job_dumps_container_logs_on_failure_before_cleanup() -> None:
+    steps = _ci()["jobs"]["docker"]["steps"]
+    names = [s.get("name") for s in steps]
+    logs = steps[names.index("Container logs on failure")]
+    assert logs["if"] == "failure()"
+    for container in ("callintelligence-docker", "callintelligence-smoke"):
+        assert f"docker logs {container}" in logs["run"]
+    assert names.index("Container logs on failure") < names.index("Stop containers")

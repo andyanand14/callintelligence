@@ -20,7 +20,6 @@ from src.database.models import AuditLogEntry
 from src.graph.workflow import compile_workflow
 from src.services.pipeline import process_call
 from src.utils.config import load_config
-from src.utils.llm_factory import get_llm
 from tests.unit.test_transcription import fake_model, seg
 
 SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
@@ -73,7 +72,7 @@ def test_node_failure(
     monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
     monkeypatch.setattr(module, attr, _boom)
     config = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
-    workflow = compile_workflow(config, db_engine, llm_factory=get_llm)
+    workflow = compile_workflow(config, db_engine, llm_factory=None)
     caplog.set_level(logging.DEBUG)
 
     result = process_call(SAMPLES / sample, workflow=workflow, config=config, db_engine=db_engine)

@@ -33,7 +33,6 @@ from src.services.pipeline import (
 )
 from src.utils.audio import PROPERTIES_ERROR, size_error
 from src.utils.config import Config, load_config
-from src.utils.llm_factory import get_llm
 from tests.unit.test_transcription import fake_model, seg
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -591,7 +590,7 @@ def _process(
     session_hash: str | None = None,
 ) -> PipelineResult:
     """The service under test: `process_call` over a workflow compiled for this test."""
-    workflow = compile_workflow(config, db_engine, llm_factory=llm_factory or get_llm)
+    workflow = compile_workflow(config, db_engine, llm_factory=llm_factory)
     return process_call(
         path, caller_id, department, session_hash,
         workflow=workflow, config=config, db_engine=db_engine,

@@ -133,9 +133,8 @@ def _process(path, caller_id=None, department=None, *, config, db_engine, llm_fa
     """`process_call` over a workflow compiled for this test (M5 S4)."""
     from src.graph.workflow import compile_workflow
     from src.services.pipeline import process_call
-    from src.utils.llm_factory import get_llm
 
-    workflow = compile_workflow(config, db_engine, llm_factory=llm_factory or get_llm)
+    workflow = compile_workflow(config, db_engine, llm_factory=llm_factory)
     return process_call(
         path, caller_id, department, workflow=workflow, config=config, db_engine=db_engine
     )
@@ -404,6 +403,43 @@ def test_error_step_not_traced(
     assert "error_step" not in _run_names(posted_runs)
     assert not _run_names(posted_runs) & (PRE_REDACTION_NODES | POST_REDACTION_NODES)
     _assert_clean(repr(posted_runs))
+
+
+def test_run_workflow_helper_alone_keeps_traces_clean(
+    monkeypatch: pytest.MonkeyPatch,
+    db_engine: Engine,
+    posted_runs: list[dict],
+) -> None:
+    """The guard lives in the graph layer: calling the helper directly (no `process_call`)
+    with tracing on in the env and the config posts no pre-redaction run and no PII."""
+    from src.graph.state import AudioInput
+    from src.graph.workflow import compile_workflow, run_workflow
+    from src.utils.config import load_config
+    from tests.unit.test_transcription import fake_model, seg
+
+    texts = [f"my SSN is {PLANTED[0]}, card {PLANTED[1]}, mail {PLANTED[2]}, phone {PLANTED[3]}"]
+    model = fake_model([seg(t, i * 3, i * 3 + 2) for i, t in enumerate(texts)])
+    monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
+    config = load_config(
+        {
+            "LLM_PROVIDER": "mock",
+            "LANGCHAIN_TRACING_V2": "true",
+            "LANGCHAIN_API_KEY": "ls-fake-key-for-tests",
+        },
+        dotenv=False,
+    )
+    source = Path(__file__).resolve().parents[2] / "data" / "samples" / "01_normal.mp3"
+    audio = AudioInput(
+        audio_data=source.read_bytes(), filename=f"{PLANTED[2]}.mp3", caller_id=PLANTED[0]
+    )
+    state: dict = {"audio_input": audio, "status": "processing"}
+    final = run_workflow(compile_workflow(config, db_engine), state)  # type: ignore[arg-type]
+    assert final["status"] == "completed"
+    assert POST_REDACTION_NODES & _run_names(posted_runs)  # not vacuous: tracing was live
+    assert not _run_names(posted_runs) & PRE_REDACTION_NODES
+    dump = repr(posted_runs)
+    _assert_clean(dump)
+    assert "audio_data" not in dump
 
 
 def test_redacted_view_keeps_only_safe_fields() -> None:

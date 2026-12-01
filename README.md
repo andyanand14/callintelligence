@@ -69,8 +69,8 @@ The Analyze tab now runs the call through Whisper and shows two things: a **Tran
   it can download at start-up.
 - Known limitation: on the Space (`APP_ENV=space`) the database lives in `/tmp`, so history and
   the transcription cache are lost on a restart or sleep.
-- The sample dropdown works in local Docker only
-  (the samples are not exported to the Space until M5).
+- The sample dropdown works in local Docker only. Samples on the Space and the seeded demo
+  history arrive in M6 (SPEC v1.36, ADR-020).
 - The M3 live check does the M0, M1 and M2 checks, then uploads `01_normal.mp3` (Agent and
   Customer lines), `02_pii_card.mp3` (a redaction label and no raw 13-16 digit run),
   `04_injection.mp3` (`failed` with a pattern name) and `01_normal.mp3` again (cached). It prints the
@@ -238,6 +238,13 @@ Tests need no API keys and no network, run in random order, and must keep line c
 
 All settings come from environment variables; see `.env.example` for the list.
 GPU notes: added at M7.
+
+### Deploying to the Space
+
+`make deploy-space` pushes a clean export to your private Hugging Face Space. From v0.6.0 the
+Space also needs the `SESSION_ID_SALT` secret: at least 32 random characters, set once in the
+Space settings and kept stable (changing it separates earlier sessions). Without it the app does
+not start. The deploy script only reminds you; it never reads or prints secrets.
 
 ## Licence
 

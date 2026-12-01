@@ -325,9 +325,34 @@ def _excerpt(text: str, token: str | None) -> str:
     return scrub(" ".join(text.split())[:160], token)
 
 
+class RunCache:
+    """Wraps the API client for one cumulative run: a sample analysed once is reused afterwards.
+
+    Keyed by (sample name, caller id). Only the stored text and file paths are kept (never logged).
+    A check that needs a genuinely new upload (a retry, the cache-hit proof, the caller-id journey)
+    passes fresh=True and bypasses the lookup; its result then replaces the stored one.
+    """
+
+    def __init__(self, api: Any) -> None:
+        self.api = api
+        self.results: dict[tuple[str, str | None], tuple[str, list[Any]]] = {}
+
+    def __getattr__(self, attr: str) -> Any:
+        return getattr(self.api, attr)
+
+
 def _analyze_sample_outputs(
-    api: Any, samples_dir: Path, name: str, token: str | None, caller_id: str | None = None
+    api: Any,
+    samples_dir: Path,
+    name: str,
+    token: str | None,
+    caller_id: str | None = None,
+    fresh: bool = False,
 ) -> tuple[str, list[Any]]:
+    key = (name, caller_id)
+    if isinstance(api, RunCache) and not fresh and key in api.results:
+        logger.info("analyze %s reused from this run", name)
+        return api.results[key]
     path = samples_dir / name
     if not path.is_file():
         raise SmokeError(f"sample {name} is missing", EXIT_ASSERT)
@@ -341,13 +366,20 @@ def _analyze_sample_outputs(
             f"analyze call failed for {name}: {type(exc).__name__}", EXIT_ASSERT
         ) from None
     logger.info("analyze %s took %.1f s", name, time.monotonic() - started)
+    if isinstance(api, RunCache):
+        api.results.setdefault(key, out)
     return out
 
 
 def _analyze_sample(
-    api: Any, samples_dir: Path, name: str, token: str | None, caller_id: str | None = None
+    api: Any,
+    samples_dir: Path,
+    name: str,
+    token: str | None,
+    caller_id: str | None = None,
+    fresh: bool = False,
 ) -> str:
-    return _analyze_sample_outputs(api, samples_dir, name, token, caller_id)[0]
+    return _analyze_sample_outputs(api, samples_dir, name, token, caller_id, fresh)[0]
 
 
 def check_analyze(api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None) -> None:
@@ -523,7 +555,7 @@ def check_m3(api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None
             EXIT_ASSERT,
         )
 
-    again = _analyze_sample(api, samples_dir, "01_normal.mp3", token)
+    again = _analyze_sample(api, samples_dir, "01_normal.mp3", token, fresh=True)  # the proof
     problems = []
     if not re.search(r"Cached:\W*yes", again, re.I):
         problems.append("re-upload is not Cached: yes")
@@ -645,7 +677,9 @@ def check_m4(
     _check_m4_timing(normal)
 
     for attempt in range(M4_FLAG_RETRIES + 1):
-        flagged = _analyze_sample(api, samples_dir, "03_compliance_no_id_check.mp3", token)
+        flagged = _analyze_sample(
+            api, samples_dir, "03_compliance_no_id_check.mp3", token, fresh=attempt > 0
+        )
         if _FLAG_RE.search(flagged):
             break
         logger.warning(
@@ -657,7 +691,8 @@ def check_m4(
             ["no high or critical flag with an MM:SS reference after one retry"],
         )
 
-    blocked = _analyze_sample(api, samples_dir, "04_injection.mp3", token)
+    # fresh: the injection call stops before the model, so a repeat costs nothing
+    blocked = _analyze_sample(api, samples_dir, "04_injection.mp3", token, fresh=True)
     problems = []
     if not re.search(r"\bfailed\b|Error", blocked, re.I):
         problems.append("status is not failed")
@@ -689,10 +724,17 @@ def check_m4_live(
 
 # --- M5: full graph, downloads, flagged and failed calls ----------------------------------------
 
-# SPEC §15.1 budget: M5 adds two LLM journeys (01_normal, 05_critical_violation) and at most one
-# retry of 05 (3 real-LLM calls). text_as.wav fails at intake and never reaches the model.
-M5_LLM_JOURNEYS = 2
+# SPEC §15.1 budget. text_as.wav, bad.ogg and 04_injection fail before the model and cost nothing.
+# One cumulative M5 run (RunCache reuses a sample already analysed in the run) analyses:
+#   01_normal x3 (M1 properties, reused by M3/M4/M5; M2 caller-id journey; M3 cache-hit proof),
+#   02_pii_card, 03_compliance_no_id_check and 05_critical_violation once each,
+# plus one retry each for 03 and 05. Each analysis is two LLM calls (summary, QA scoring).
+M5_LLM_JOURNEYS = 2  # what M5 itself adds: 01_normal, 05_critical_violation
 M5_FLAG_RETRIES = 1
+M5_LIVE_ANALYSES_NOMINAL = 6
+M5_LIVE_MAX_ANALYSES = M5_LIVE_ANALYSES_NOMINAL + M4_FLAG_RETRIES + M5_FLAG_RETRIES  # 8
+LLM_CALLS_PER_ANALYSIS = 2
+M5_LIVE_MAX_LLM_CALLS = M5_LIVE_MAX_ANALYSES * LLM_CALLS_PER_ANALYSIS  # 16
 _STATUS_LINE_RE = re.compile(r"\*\*Status:\*\*\s*(\w+)")
 
 
@@ -744,7 +786,9 @@ def check_m5(
 
     sample = "05_critical_violation.mp3"
     for attempt in range(M5_FLAG_RETRIES + 1):
-        flagged, flagged_files = _analyze_sample_outputs(api, samples_dir, sample, token)
+        flagged, flagged_files = _analyze_sample_outputs(
+            api, samples_dir, sample, token, fresh=attempt > 0
+        )
         status = _STATUS_LINE_RE.search(flagged)
         if status and status.group(1) == "flagged_for_review":
             break
@@ -778,7 +822,7 @@ def check_m5_live(
 ) -> str:
     """M0 to M4 checks, then the full-graph acceptance. Returns the label."""
     label = check_m0(client, url, token, expected, gate)
-    api = (api_factory or make_api_client)(url, token)
+    api = RunCache((api_factory or make_api_client)(url, token))
     check_analyze(api, SAMPLES_DIR, token)
     check_m2(api, SAMPLES_DIR, token)
     check_m3(api, SAMPLES_DIR, token)

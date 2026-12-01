@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import logging
+import shutil
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, create_autospec
@@ -92,6 +93,8 @@ def test_parse_footer_missing() -> None:
 
 
 def test_expected_version_runs_version_script() -> None:
+    if not (ROOT / ".git").exists() or shutil.which("git") is None:
+        pytest.skip("needs git metadata (a clean export has no .git)")
     version, sha = smoke.expected_version("HEAD", cwd=ROOT)
     assert version.startswith("v")
     assert sha
@@ -1236,8 +1239,17 @@ M5_FAILED = (
 )
 
 
+def _m5_normal(files: tuple, overall: float | None = None, status: str | None = None) -> tuple:
+    """One 01_normal result carrying everything M1, M3, M4 and M5 assert (the run reuses it)."""
+    m4 = _m4_out(overall)
+    text0 = f"{M3_TRANSCRIPT}\n{GOOD_MP3}"
+    state = status or "- **Cached:** no\n" + m4[1]
+    return (text0, state, m4[2], m4[3], *files)
+
+
 class FakeM5Api(FakeM4Api):
-    """M4 outputs for the first ten calls; the M5 phase returns 6-tuples with file outputs."""
+    """The M5 run analyses 01_normal twice (the first result is reused by M3/M4/M5) and returns
+    6-tuples with file outputs."""
 
     def __init__(self, tmp_path: Path, **overrides) -> None:
         super().__init__()
@@ -1246,14 +1258,14 @@ class FakeM5Api(FakeM4Api):
         doc = tmp_path / "report.json"
         doc.write_text(json.dumps({"call_id": "x", "summary": {"purpose": "p"}}))
         self.files = (str(pdf), str(doc))
-        done = M5_STATUS.format(status="completed", audit="pipeline_started, report_generated")
         self.m5 = {
-            "normal": (M3_TRANSCRIPT, done, M4_SUMMARY, "qa", *self.files),
+            "normal": _m5_normal(self.files),
             "flagged": [(M3_TRANSCRIPT, M5_FLAGGED_STATUS, M4_SUMMARY, "qa", *self.files)],
             "failed": M5_FAILED,
             **overrides,
         }
         self.flagged_calls = 0
+        self.m5_normal_calls = 0
 
     def predict(self, file, *args, api_name: str):
         name = Path(file["path"] if isinstance(file, dict) else str(file)).name
@@ -1266,10 +1278,12 @@ class FakeM5Api(FakeM4Api):
         if name == "text_as.wav":
             self.calls.append(name)
             return self.m5["failed"]
-        if name == "01_normal.mp3" and not args and self.normal_calls == 4:
-            self.normal_calls += 1
+        if name == "01_normal.mp3" and not args:
+            self.m5_normal_calls += 1
             self.calls.append(name)
-            return self.m5["normal"]
+            if self.m5_normal_calls == 1:
+                return self.m5["normal"]
+            return tuple(self.m3["again"].split("\n", 1))
         return super().predict(file, *args, api_name=api_name)
 
 
@@ -1294,13 +1308,13 @@ def test_m5_passes_and_runs_m0_to_m4_first(
     api = FakeM5Api(tmp_path)
     assert _m5(monkeypatch, api) == 0
     assert "PASS M5" in capsys.readouterr().out
-    assert api.calls[-3:] == ["01_normal.mp3", "05_critical_violation.mp3", "text_as.wav"]
-    assert len(api.calls) == 13
+    assert api.calls[-3:] == ["04_injection.mp3", "05_critical_violation.mp3", "text_as.wav"]
+    assert len(api.calls) == 10
 
 
 def test_m5_runs_m4_before_m5(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     api = FakeM5Api(tmp_path)
-    api.m4["normal"] = _m4_out(overall=4.9)
+    api.m5["normal"] = _m5_normal(api.files, overall=4.9)
     assert _m5(monkeypatch, api) == 4
     assert "05_critical_violation.mp3" not in api.calls
 
@@ -1318,7 +1332,7 @@ def test_m5_missing_download_exit_4_without_echo(
 ) -> None:
     """Break-check: with the PDF assertion removed this passes and the test fails."""
     base = FakeM5Api(tmp_path)
-    no_pdf = (M3_TRANSCRIPT, "- **Status:** completed", M4_SUMMARY, "qa", None, base.files[1])
+    no_pdf = _m5_normal((None, base.files[1]))
     api = FakeM5Api(tmp_path, normal=no_pdf)
     assert _m5(monkeypatch, api) == 4
     out = capsys.readouterr().out
@@ -1328,12 +1342,12 @@ def test_m5_missing_download_exit_4_without_echo(
 
 def test_m5_missing_json_download_exit_4(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     base = FakeM5Api(tmp_path)
-    only_pdf = (M3_TRANSCRIPT, "- **Status:** completed", M4_SUMMARY, "qa", base.files[0])
+    only_pdf = _m5_normal((base.files[0],))
     assert _m5(monkeypatch, FakeM5Api(tmp_path, normal=only_pdf)) == 4
 
 
 def test_m5_download_file_gone_exit_4(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    gone = (M3_TRANSCRIPT, "s", M4_SUMMARY, "qa", str(tmp_path / "no.pdf"), {"path": 3})
+    gone = _m5_normal((str(tmp_path / "no.pdf"), {"path": 3}))
     assert _m5(monkeypatch, FakeM5Api(tmp_path, normal=gone)) == 4
 
 
@@ -1356,14 +1370,7 @@ def test_m5_json_must_parse_and_hold_call_id_and_summary(
 
 def test_m5_accepts_gradio_file_dicts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     base = FakeM5Api(tmp_path)
-    as_dicts = (
-        M3_TRANSCRIPT,
-        "s",
-        M4_SUMMARY,
-        "qa",
-        {"path": base.files[0]},
-        {"path": base.files[1]},
-    )
+    as_dicts = _m5_normal(({"path": base.files[0]}, {"path": base.files[1]}))
     assert _m5(monkeypatch, FakeM5Api(tmp_path, normal=as_dicts)) == 0
 
 
@@ -1438,6 +1445,45 @@ def test_m5_llm_budget_stays_within_the_contract() -> None:
     """SPEC §15.1: M5 adds 01 + 05 (one retry on 05) = at most 3 real-LLM calls."""
     assert smoke.M5_LLM_JOURNEYS == 2
     assert smoke.M5_LLM_JOURNEYS + smoke.M5_FLAG_RETRIES <= 3
+
+
+LLM_SAMPLES = {"01_normal.mp3", "02_pii_card.mp3", "03_compliance_no_id_check.mp3"} | {
+    "05_critical_violation.mp3"
+}
+
+
+def test_m5_live_run_analyses_each_llm_sample_once_plus_allowed_repeats(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Break-check: without RunCache the run uploads 01_normal five times (not three)."""
+    api = FakeM5Api(tmp_path)
+    assert _m5(monkeypatch, api) == 0
+    reaching_model = [c for c in api.calls if c in LLM_SAMPLES]
+    assert reaching_model.count("01_normal.mp3") == 3  # M1 (reused), M2 caller id, M3 cache proof
+    for name in LLM_SAMPLES - {"01_normal.mp3"}:
+        assert reaching_model.count(name) == 1
+    assert len(reaching_model) == smoke.M5_LIVE_ANALYSES_NOMINAL
+
+
+def test_m5_live_worst_case_budget_constants_and_bound() -> None:
+    """Nominal 6 analyses (12 calls); +1 retry each for 03 and 05 gives 8 (16 calls), under the
+    SPEC §15.1 worst case of 32 calls."""
+    assert smoke.M5_LIVE_ANALYSES_NOMINAL == 6
+    assert smoke.M5_LIVE_MAX_ANALYSES == 6 + smoke.M4_FLAG_RETRIES + smoke.M5_FLAG_RETRIES == 8
+    assert smoke.M5_LIVE_MAX_LLM_CALLS == 16
+    assert smoke.M5_LIVE_MAX_LLM_CALLS <= 32
+
+
+def test_retry_after_a_miss_uploads_again_instead_of_reusing(tmp_path: Path) -> None:
+    api = smoke.RunCache(FakeM5Api(tmp_path))
+    samples = ROOT / "data" / "samples"
+    first = smoke._analyze_sample_outputs(api, samples, "04_injection.mp3", None)
+    again = smoke._analyze_sample_outputs(api, samples, "04_injection.mp3", None)
+    assert again is first and api.api.calls == ["04_injection.mp3"]
+    smoke._analyze_sample_outputs(api, samples, "04_injection.mp3", None, fresh=True)
+    assert api.api.calls == ["04_injection.mp3"] * 2
+    smoke._analyze_sample_outputs(api, samples, "04_injection.mp3", None, caller_id="x")
+    assert len(api.api.calls) == 3  # another caller id is another analysis
 
 
 def test_analyze_outputs_returns_text_and_file_outputs(tmp_path: Path) -> None:

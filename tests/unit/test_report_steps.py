@@ -96,11 +96,15 @@ def test_report_step_audit_counts_flags(db_engine: Engine) -> None:
     assert json.loads(_audit(db_engine)[0].details or "")["flags"] == 2
 
 
-def test_report_step_error_returns_state_unchanged(db_engine: Engine) -> None:
+def test_report_step_error_routes_to_error_step(db_engine: Engine) -> None:
+    """A terminal node with an earlier error still writes exactly one terminal row."""
     state = _state(error="earlier failure")
-    assert report_step(state, config=_cfg(), db_engine=db_engine) == state
-    assert _audit(db_engine) == []
-    assert _records(db_engine) == []
+    out = report_step(state, config=_cfg(), db_engine=db_engine)
+    assert out["status"] == "failed"
+    assert out["error"] == "earlier failure"
+    assert "report" not in out
+    assert _terminal_rows(db_engine) == ["pipeline_failed"]
+    assert [r.status for r in _records(db_engine)] == ["failed"]
 
 
 # --- supervisor_step ---
@@ -117,10 +121,10 @@ def test_supervisor_step_flagged_and_report_built(db_engine: Engine) -> None:
     assert _records(db_engine)[0].status == "flagged_for_review"
 
 
-def test_supervisor_step_error_returns_state_unchanged(db_engine: Engine) -> None:
-    state = _state(error="x")
-    assert supervisor_step(state, config=_cfg(), db_engine=db_engine) == state
-    assert _audit(db_engine) == []
+def test_supervisor_step_error_routes_to_error_step(db_engine: Engine) -> None:
+    out = supervisor_step(_state(error="x"), config=_cfg(), db_engine=db_engine)
+    assert out["status"] == "failed"
+    assert _terminal_rows(db_engine) == ["pipeline_failed"]
 
 
 def test_supervisor_without_qa_counts_zero_critical(db_engine: Engine) -> None:

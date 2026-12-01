@@ -54,7 +54,11 @@ def test_last_user_before_cmd_is_non_root() -> None:
     users = [a for i, (n, a) in enumerate(ins) if n == "USER" and i < cmd]
     assert users, "no USER instruction before CMD"
     assert users[-1] in {"user", "1000", "1000:1000"}
-    assert not any(a.split(":")[0] in {"root", "0"} for a in users)
+    # root only for the code copy and install, after the Whisper bake; the final USER resets it
+    bake = _index("RUN", r"download_model\('tiny'\)")
+    for i, (n, a) in enumerate(ins):
+        if n == "USER" and a.split(":")[0] in {"root", "0"}:
+            assert i > bake
 
 
 def test_hf_home_under_home_user() -> None:
@@ -84,12 +88,24 @@ def test_whisper_baked_before_app_source_copy() -> None:
     assert dl < app
 
 
-def test_workdir_app_is_writable_by_user() -> None:
+def test_workdir_app_is_not_chowned_to_the_runtime_user() -> None:
     _index("WORKDIR", r"^/app$")
-    ins = _instructions()
-    assert any(n == "COPY" and "--chown=user" in a for n, a in ins) or any(
-        n == "RUN" and re.search(r"chown .*user.* /app", a) for n, a in ins
+    assert not any(
+        n == "RUN" and re.search(r"chown\b[^&;]*\s/app(\s|$)", a) for n, a in _instructions()
     )
+
+
+def test_code_is_copied_as_root_not_owned_by_the_app_user() -> None:
+    """The app user must not be able to rewrite its own code (only data is writable)."""
+    ins = _instructions()
+    code = [a for n, a in ins if n == "COPY" and re.search(r"\b(src/|app\.py|pyproject\.toml)", a)]
+    assert len(code) >= 3
+    assert not any("--chown" in a for a in code)
+    assert not any(n == "COPY" and "--chown" in a for n, a in ins)
+    copy_app = _index("COPY", r"app\.py")
+    root = max(i for i, (n, a) in enumerate(ins) if n == "USER" and a in {"root", "0"})
+    final_user = max(i for i, (n, a) in enumerate(ins) if n == "USER")
+    assert root < copy_app < final_user
 
 
 def test_healthcheck_targets_port_7860_root() -> None:
@@ -140,7 +156,7 @@ def test_lock_installed_with_require_hashes() -> None:
 
 
 def test_local_package_install_leaves_no_build_artefacts() -> None:
-    i = _index("RUN", r"pip install .*--no-deps .*--user \.")
+    i = _index("RUN", r"pip install .*--no-deps \.")
     args = _instructions()[i][1]
     assert re.search(r"rm -rf .*\bbuild\b", args)
     assert "*.egg-info" in args

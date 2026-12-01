@@ -165,6 +165,20 @@ def test_real_run_with_malformed_space_id_exit_2_without_network(repo: Path) -> 
     assert "callintelligence-space" not in result.stdout
 
 
+def test_real_run_reminds_about_the_session_salt_secret_without_reading_secrets(
+    repo: Path,
+) -> None:
+    result = _run(repo, env={"HF_SPACE_ID": "not-a-space-id", "SESSION_ID_SALT": "x" * 40})
+    assert (
+        "SESSION_ID_SALT" in result.stderr and "32" in result.stderr and "v0.6.0" in result.stderr
+    )
+    assert "x" * 40 not in result.stdout + result.stderr  # the value is never read or printed
+
+
+def test_dry_run_does_not_print_the_salt_reminder(repo: Path) -> None:
+    assert "SESSION_ID_SALT" not in _run(repo, "--dry-run").stderr
+
+
 def test_progress_json_with_home_path_blocks_deploy(repo: Path) -> None:
     _write(repo, "docs/progress/progress.json", '{"n": "' + "/Users" + "/alice" + '/x"}\n')
     result = _run(repo, "--dry-run")

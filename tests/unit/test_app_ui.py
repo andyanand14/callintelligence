@@ -238,3 +238,92 @@ def test_analyze_fn_optional_arguments_default_to_none(monkeypatch: pytest.Monke
     monkeypatch.setattr(pipeline, "process_call", fake)
     _fn(_analyze_demo())("a.mp3")  # the one-argument M1 call shape
     assert fake.call_args.args == ("a.mp3", None, None, None)
+
+
+# --- served-app hardening (security): no debug tracebacks, bounded component-server bodies ---
+
+
+def _served_client(*, harden: bool, config: Config | None = None):
+    """A TestClient over a Gradio app built as `launch` builds it (same `app_kwargs`)."""
+    from gradio.routes import App
+    from starlette.testclient import TestClient
+
+    cfg = config or load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
+    demo = build_demo(INFO, cfg)
+    app = App.create_app(demo, app_kwargs=dict(app_ui.launch_options(cfg)["app_kwargs"]))  # type: ignore[arg-type]
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.get("/").status_code == 200  # builds the middleware stack, as launch does
+    if harden:
+        app_ui.harden_app(app)
+    return client
+
+
+def _crashing_post(client):
+    """A multipart body with no fields: Gradio's route raises KeyError (an unhandled 500)."""
+    return client.post(
+        "/gradio_api/component_server",
+        files={"file": ("a.txt", b"x")},
+    )
+
+
+def test_gradio_debug_tracebacks_are_on_until_hardened() -> None:
+    """Pins the upstream behaviour the fix is for: if Gradio stops doing this, drop the fix."""
+    assert "Traceback" in _crashing_post(_served_client(harden=False)).text
+
+
+def test_hardened_app_returns_no_traceback_on_an_unhandled_error() -> None:
+    response = _crashing_post(_served_client(harden=True))
+    assert response.status_code == 500
+    assert "Traceback" not in response.text
+    assert "site-packages" not in response.text
+
+
+def test_component_server_rejects_oversized_bodies_with_413() -> None:
+    client = _served_client(harden=True)
+    big = client.post(
+        "/gradio_api/component_server",
+        content=b"x" * 2_000_000,
+        headers={"content-type": "application/json"},
+    )
+    assert big.status_code == 413
+    assert client.post("/gradio_api/component_server/", content=b"x" * 70_000).status_code == 413
+
+
+def test_component_server_rejects_a_post_without_content_length() -> None:
+    client = _served_client(harden=True)
+
+    def chunks():
+        yield b'{"data": 1}'
+
+    response = client.post(
+        "/gradio_api/component_server", content=chunks(), headers={"content-type": "x/y"}
+    )
+    assert response.status_code == 413
+
+
+def test_component_server_small_bodies_still_reach_gradio() -> None:
+    response = _served_client(harden=True).post(
+        "/gradio_api/component_server",
+        json={"data": 1},  # malformed for Gradio: its own 400
+    )
+    assert response.status_code == 400
+
+
+def test_body_limit_leaves_other_routes_and_methods_alone() -> None:
+    client = _served_client(harden=True)
+    assert client.get("/").status_code == 200
+    assert client.get("/gradio_api/info").status_code == 200
+    assert client.post("/gradio_api/queue/join", content=b"x" * 100_000).status_code != 413
+    assert client.get("/gradio_api/component_server").status_code != 413
+
+
+def test_body_limit_ignores_non_http_scopes() -> None:
+    import asyncio
+
+    seen: list[str] = []
+
+    async def inner(scope, receive, send):  # noqa: ANN001, ANN202
+        seen.append(scope["type"])
+
+    asyncio.run(app_ui.ComponentServerBodyLimit(inner)({"type": "lifespan"}, None, None))
+    assert seen == ["lifespan"]

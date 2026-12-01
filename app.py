@@ -7,7 +7,7 @@ import os
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 
 from src.services.pipeline import create_runtime, warm_up  # noqa: E402
-from src.ui.app_ui import build_demo, launch_options, queue_options  # noqa: E402
+from src.ui.app_ui import build_demo, harden_app, launch_options, queue_options  # noqa: E402
 from src.utils.config import load_config  # noqa: E402
 
 if __name__ == "__main__":
@@ -16,4 +16,6 @@ if __name__ == "__main__":
     warm_up(config)
     workflow, engine = create_runtime(config)  # compiled once, shared by every request
     demo = build_demo(config=config, workflow=workflow, db_engine=engine)
-    demo.queue(**queue_options(config)).launch(**launch_options(config))
+    demo.queue(**queue_options(config)).launch(**launch_options(config), prevent_thread_lock=True)
+    harden_app(demo.app)  # no debug tracebacks (security)
+    demo.block_thread()

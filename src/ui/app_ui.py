@@ -3,6 +3,10 @@
 import gradio as gr
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
+from starlette.datastructures import Headers
+from starlette.middleware import Middleware
+from starlette.responses import PlainTextResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from src.ui.analyze import build_analyze_tab
 from src.ui.history import build_history_tab
@@ -15,9 +19,52 @@ QUEUE_CONCURRENCY = 1  # the pipeline is CPU-bound: one analysis at a time
 QUEUE_MAX_SIZE = 20  # bounded waiting room protects the free Space from pile-ups
 
 
+# Gradio's `/gradio_api/component_server` route parses `request.form()` with no size limit and
+# serves only components with server functions, which this app has none of. Its JSON bodies are
+# tiny, so anything larger (or of unknown length) is refused before Gradio reads it.
+COMPONENT_SERVER_PATH = "/gradio_api/component_server"
+MAX_COMPONENT_BODY_BYTES = 64 * 1024
+
+
+class ComponentServerBodyLimit:
+    """ASGI middleware: 413 for a POST to the component server without a small `Content-Length`."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] == "http"
+            and scope["method"] == "POST"
+            and scope["path"].rstrip("/").endswith(COMPONENT_SERVER_PATH)
+        ):
+            length = Headers(scope=scope).get("content-length", "")
+            if not length.isdigit() or int(length) > MAX_COMPONENT_BODY_BYTES:
+                response = PlainTextResponse("Request body too large.", status_code=413)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def launch_options(config: Config) -> dict[str, object]:
     """Server-side launch limits. Host and port come from GRADIO_SERVER_* env vars (Gradio)."""
-    return {"max_file_size": f"{config.max_file_size_mb}mb", "show_error": False}
+    return {
+        "max_file_size": f"{config.max_file_size_mb}mb",
+        "show_error": False,
+        "app_kwargs": {"middleware": [Middleware(ComponentServerBodyLimit)]},
+    }
+
+
+def harden_app(app: object) -> None:
+    """Turn off Starlette's debug tracebacks on the served app (security).
+
+    Gradio builds its app with `debug=True`, so an unhandled route error would return a
+    plain-text traceback with server paths. Starlette reads `debug` only when it builds the
+    middleware stack, and the stack already exists after launch, so it is dropped to be rebuilt
+    on the next request.
+    """
+    app.debug = False  # type: ignore[attr-defined]
+    app.middleware_stack = None  # type: ignore[attr-defined]
 
 
 def queue_options(config: Config) -> dict[str, int]:

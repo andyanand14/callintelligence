@@ -63,11 +63,12 @@ Judge compliance on these checkable steps: identity is verified before any accou
 shared or changed, required disclosures are given (for example that the call is recorded), and
 sensitive data is handled safely. Anchor on what happened, not on tone.
 
-- 1: account details were discussed or changed without identity verification, or a required
-  disclosure is missing, or sensitive data was breached on purpose (for example reading out full
-  card details).
-- 2: an expected procedure was skipped or done late, such as the identity check coming only after
-  account details were shared, with some risk to the customer.
+- 1: account details were discussed or changed without identity verification, or sensitive data
+  was breached on purpose (for example reading out full card or SSN digits), or a disclosure that
+  the transcript itself states is legally mandatory was skipped.
+- 2: an expected procedure was skipped or done late, with some risk to the customer. Examples: the
+  identity check coming only after account details were shared, or no recording disclosure. A
+  missing recording disclosure alone caps compliance at 2, never 1.
 - 3: the main procedures were followed, with a minor omission and no customer harm, such as a
   closing script line left out.
 - 4: every needed procedure was followed in the right order, and sensitive data was handled
@@ -106,12 +107,15 @@ list. Each flag has a `description`, a `severity` and a `timestamp_ref` (`MM:SS`
 Severity levels:
 
 - `low`: a small lapse with no risk to the customer, such as a missing closing script line.
-- `medium`: a procedure was skipped but nothing sensitive was exposed, such as no recording
-  disclosure.
-- `high`: account details or actions were given without identity verification, or another step
-  meant to protect the customer was skipped.
-- `critical`: a data-safety breach (for example reading out or asking for full card numbers, or
-  passwords in the open) or a legally required disclosure that was skipped.
+- `medium`: a procedure was skipped but nothing sensitive was exposed. A missing recording
+  disclosure is always `medium` (and compliance at most 2); it is never `critical`.
+- `high`: identity was checked only after account details were shared, or another step meant to
+  protect the customer was skipped.
+- `critical`: reserved for account details shared or changed without any identity verification,
+  full card numbers or SSN digits read aloud or asked for, passwords in the open, or a disclosure
+  that the transcript itself states is legally mandatory and was skipped.
+
+Use one severity per issue by these rules, so the same call always routes the same way.
 
 # Short calls
 

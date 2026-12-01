@@ -4,12 +4,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# Non-root user, Hugging Face Spaces convention (uid 1000). WORKDIR is owned by it so the app can write.
+# Non-root user, Hugging Face Spaces convention (uid 1000). Code stays root-owned (read-only to the
+# app user); only /app/data (SQLite) and $HOME (model cache) are writable by it.
 RUN useradd -m -u 1000 user
 ENV HOME=/home/user \
     HF_HOME=/home/user/.cache/huggingface
 WORKDIR /app
-RUN chown user:user /app
 # SQLite lives in /app/data (DB_PATH default data/calls.db). Created here, owned by uid 1000, so a named
 # volume mounted on it inherits that ownership; a volume on a missing path would be root-owned.
 RUN mkdir -p /app/data && chown user:user /app/data
@@ -27,18 +27,22 @@ RUN python -c "from faster_whisper import download_model; print(download_model('
 # Baked: from here on the Hub is never contacted at runtime (works with --network none).
 ENV HF_HUB_OFFLINE=1
 
-COPY --chown=user pyproject.toml ./
-COPY --chown=user src/ ./src/
-RUN pip install --no-cache-dir --no-deps --user . && rm -rf build *.egg-info
+# Application code is copied and installed as root: no --chown, so the runtime user cannot rewrite it.
+USER root
+COPY pyproject.toml ./
+COPY src/ ./src/
+RUN pip install --no-cache-dir --no-deps . && rm -rf build *.egg-info
 
 # Wildcard next to a file that always exists: a plain `docker build .` without BUILD_INFO must
 # still succeed (footer: dev+unknown), including with the legacy builder.
-COPY --chown=user app.py BUILD_INFO* /app/
+COPY app.py BUILD_INFO* /app/
 
 # Build Progress data (git-ignored, copied into the context when present). Same wildcard trick:
 # pyproject.toml always exists, so a missing progress.json does not fail the build. The wildcard sits in
 # the first segment (doc[s]) because BuildKit rejects a missing fixed folder (clean clone: docs/ is ignored).
-COPY --chown=user pyproject.toml doc[s]/progress/progress.json* /app/docs/progress/
+COPY pyproject.toml doc[s]/progress/progress.json* /app/docs/progress/
+
+USER user
 
 ENV GRADIO_SERVER_NAME=0.0.0.0 \
     GRADIO_SERVER_PORT=7860

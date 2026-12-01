@@ -15,11 +15,11 @@ import logging
 import re
 import time
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from langgraph.graph.state import CompiledStateGraph
-from langsmith import tracing_context
 from sqlalchemy import Engine
 
 from src.agents.intake import intake_step
@@ -27,7 +27,7 @@ from src.agents.report import error_step, generate_report_json, generate_report_
 from src.agents.transcription import _get_whisper_model
 from src.database.connection import get_engine, init_db
 from src.graph.state import AudioInput, IntakeResult, PipelineState
-from src.graph.workflow import compile_workflow
+from src.graph.workflow import compile_workflow, run_workflow
 from src.security.audit import list_actions
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
@@ -337,26 +337,22 @@ def _write_downloads(state: PipelineState) -> tuple[str | None, str | None]:
 def _run_graph(
     workflow: CompiledStateGraph, state: PipelineState, stages: dict[str, float]
 ) -> None:
-    """Run the compiled graph, keeping `state` at the latest full state and timing stage nodes.
+    """Run the compiled graph through `run_workflow` (tracing off, P11), timing stage nodes.
 
-    Streams "updates" (a node finished) and "values" (the full state) together: the last
-    "values" chunk is what `invoke` would return, and the gap between "updates" chunks is a
-    node's duration. If a node raises, `state` still holds the last good state for the caller.
+    `state` is kept at the latest full state; the gap between node completions is a node's
+    duration. If a node raises, `state` still holds the last good state for the caller.
     """
     last = time.perf_counter()
-    # P11: tracing is off around the whole graph, whatever the environment says. Graph and node
-    # runs would carry the raw upload and transcript. Only the nodes after `pii_redact_step`
-    # switch it back on, with redacted inputs (`agents.steps`).
-    with tracing_context(enabled=False):
-        for mode, chunk in workflow.stream(dict(state), stream_mode=["updates", "values"]):
-            if mode == "values":
-                state.update(chunk)
-                continue
-            now = time.perf_counter()
-            for node in chunk:
-                if node in _STAGE_NAMES:
-                    stages[_STAGE_NAMES[node]] = now - last
-            last = now
+
+    def on_update(nodes: Iterable[str]) -> None:
+        nonlocal last
+        now = time.perf_counter()
+        for node in nodes:
+            if node in _STAGE_NAMES:
+                stages[_STAGE_NAMES[node]] = now - last
+        last = now
+
+    run_workflow(workflow, state, on_update=on_update)
 
 
 def _failure_result(
@@ -398,9 +394,13 @@ def process_call(
     """
     data, problem = _precheck(audio_path, config.max_file_size_bytes)
     if data is None:
+        # P10: rejected uploads are logged too; a fixed message, never the filename (P11).
+        logger.info("pipeline rejected before intake: %s", problem)
         return PipelineResult(error=problem, reason=problem)
     stages: dict[str, float] = {}
     state: PipelineState = {}
+    started = time.monotonic()
+    logger.info("pipeline start")  # no call id yet; nothing about the upload (P11)
     try:
         audio = AudioInput(
             audio_data=data,
@@ -424,6 +424,13 @@ def process_call(
         return _failure_result(state, config, db_engine, stages)
     finally:
         intake = state.get("intake")
+        # P10: id, status and duration only; never the filename, caller, transcript or session.
+        logger.info(
+            "pipeline finished: call_id=%s status=%s duration=%.2fs",
+            intake.call_id if intake is not None else "none",
+            state.get("status", "unknown"),
+            time.monotonic() - started,
+        )
         if intake is not None and intake.audio_path:
             Path(intake.audio_path).unlink(missing_ok=True)
         _sweep_temp_dir(config.temp_file_max)

@@ -455,8 +455,9 @@ def injection_check_step(
 ) -> PipelineState:
     """Scan the full transcript for injection before any redaction or LLM call (P2).
 
-    Runs on cache hits too. Records pattern names only; `error_step` turns a match into a
-    failed call. An unexpected failure sets a fixed error (P6, P11): no exception text.
+    Runs on cache hits too. Records pattern names only; on a match it also sets `error` to
+    `injection_detected: [names]`, which `error_step` reports. An unexpected failure sets a
+    fixed error (P6, P11): no exception text.
     """
     if state.get("error"):
         return state
@@ -475,6 +476,8 @@ def injection_check_step(
             {"patterns": names},
             state.get("session_id"),
         )
+        # P6: the reason travels in `error` (pattern names only, P11); routing also checks matches.
+        return {**state, "injection_matches": names, "error": f"injection_detected: {names}"}
     return {**state, "injection_matches": names}
 
 

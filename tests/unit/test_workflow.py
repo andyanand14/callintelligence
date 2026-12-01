@@ -17,7 +17,7 @@ from sqlalchemy import Engine
 import src.agents.steps as steps_mod
 from src.agents.steps import make_steps
 from src.graph.state import AudioInput
-from src.graph.workflow import compile_workflow
+from src.graph.workflow import compile_workflow, run_workflow
 from src.utils.config import Config, load_config
 from tests.conftest import RecordingFactory
 from tests.unit.test_cache import patch_model
@@ -132,12 +132,54 @@ def test_partial_steps_would_warn() -> None:
             graph.add_node("report_step", functools.partial(report_step, config=_cfg()))
 
 
+def _assert_plain_closure(name: str, step: Any) -> None:
+    """ADR-020: every layer (the traced wrapper and the raw closure under it) is a plain
+    `(state)` function, never a `functools.partial` (which would expose `config`)."""
+    seen = 0
+    while step is not None:
+        assert not isinstance(step, functools.partial), f"{name}: partial at layer {seen}"
+        params = list(inspect.signature(step, follow_wrapped=False).parameters)
+        assert params == ["state"], f"{name}: layer {seen} has {params}"
+        step = getattr(step, "__wrapped__", None)
+        seen += 1
+        assert seen < 5, name
+
+
 def test_make_steps_exposes_only_state() -> None:
     steps = make_steps(_cfg(), None, None)
     assert set(steps) == NODES
     for name, step in steps.items():
-        assert not isinstance(step, functools.partial), name
-        assert list(inspect.signature(step).parameters) == ["state"], name
+        _assert_plain_closure(name, step)
+
+
+def test_traced_nodes_expose_the_raw_closure() -> None:
+    steps = make_steps(_cfg(), None, None)
+    for name in ("summarize_and_qa_step", "report_step", "supervisor_step"):
+        assert hasattr(steps[name], "__wrapped__"), name
+    assert not hasattr(steps["intake_step"], "__wrapped__")
+
+
+def test_closure_check_sees_a_partial_under_the_traced_wrapper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Break-check for the guard above: a partial hidden behind `_traced` is still caught."""
+    from src.agents.report import report_step
+
+    # Swap the closure for a partial under the wrapper (what a careless refactor would do).
+    real = steps_mod._traced
+    monkeypatch.setattr(
+        steps_mod,
+        "_traced",
+        lambda name, step, config: real(
+            name,
+            functools.partial(report_step, config=config) if name == "report_step" else step,
+            config,
+        ),
+    )
+    steps = make_steps(_cfg(), None, None)
+    with pytest.raises(AssertionError, match="report_step"):
+        _assert_plain_closure("report_step", steps["report_step"])
+    _assert_plain_closure("supervisor_step", steps["supervisor_step"])
 
 
 def test_make_steps_no_module_globals(db_engine: Engine) -> None:
@@ -156,10 +198,9 @@ def test_make_steps_no_module_globals(db_engine: Engine) -> None:
     assert mine["error_step"]({"error": "x"})["status"] == "failed"  # type: ignore[typeddict-item]
 
 
-def test_get_llm_default_is_not_passed_to_the_step(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`get_llm` (the compile default) becomes "no factory" so the step binds it to the config."""
-    from src.utils.llm_factory import get_llm
-
+def test_no_factory_is_passed_on_as_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No factory (the `compile_workflow` default) reaches the step as None: it binds `get_llm`
+    to the config itself. A given factory is passed through untouched."""
     seen: list[Any] = []
 
     def fake_step(state: Any, **kwargs: Any) -> Any:
@@ -167,10 +208,14 @@ def test_get_llm_default_is_not_passed_to_the_step(monkeypatch: pytest.MonkeyPat
         return state
 
     monkeypatch.setattr(steps_mod, "summarize_and_qa_step", fake_step)
-    make_steps(_cfg(), None, get_llm)["summarize_and_qa_step"]({})
+    make_steps(_cfg(), None)["summarize_and_qa_step"]({})
     custom = RecordingFactory()
     make_steps(_cfg(), None, custom)["summarize_and_qa_step"]({})
     assert seen == [None, custom]
+
+
+def test_compile_workflow_default_factory_is_none() -> None:
+    assert inspect.signature(compile_workflow).parameters["llm_factory"].default is None
 
 
 # --- one small end-to-end run (the full suite is S4) ---
@@ -215,6 +260,41 @@ def test_invoke_injection_goes_to_error_without_llm(
     assert final["status"] == "failed"
     assert final["injection_matches"]
     assert factory.calls == []
+
+
+def test_run_workflow_returns_state_updates_in_place_and_reports_nodes(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine
+) -> None:
+    patch_model(monkeypatch, fake_model([seg("Hello.")]))
+    workflow = compile_workflow(_cfg(), db_engine, RecordingFactory())
+    audio = AudioInput(audio_data=(SAMPLES / "01_normal.mp3").read_bytes(), filename="a.mp3")
+    state: Any = {"audio_input": audio, "status": "processing"}
+    nodes: list[str] = []
+    out = run_workflow(workflow, state, on_update=lambda n: nodes.extend(n))
+    assert out is state
+    assert state["status"] == "completed"
+    assert nodes[0] == "intake_step"
+    assert nodes[-1] == "report_step"
+
+
+def test_run_workflow_without_hook_and_keeps_last_state_on_a_raise(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine
+) -> None:
+    patch_model(monkeypatch, fake_model([seg("Hello.")]))
+    workflow = compile_workflow(_cfg(), db_engine, RecordingFactory())
+    audio = AudioInput(audio_data=(SAMPLES / "01_normal.mp3").read_bytes(), filename="a.mp3")
+    state: Any = {"audio_input": audio, "status": "processing"}
+    assert run_workflow(workflow, state)["status"] == "completed"
+
+    class Boom:
+        def stream(self, *_: Any, **__: Any) -> Any:
+            yield "values", {"status": "processing", "marker": 1}
+            raise RuntimeError("node blew up")
+
+    partial_state: Any = {}
+    with pytest.raises(RuntimeError):
+        run_workflow(Boom(), partial_state)  # type: ignore[arg-type]
+    assert partial_state["marker"] == 1
 
 
 def test_invoke_invalid_audio_goes_to_error(

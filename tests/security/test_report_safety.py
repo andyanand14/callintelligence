@@ -19,7 +19,6 @@ from src.agents.report import generate_report_json, generate_report_pdf
 from src.graph.workflow import compile_workflow
 from src.services.pipeline import PipelineResult, process_call
 from src.utils.config import load_config
-from src.utils.llm_factory import get_llm
 from src.utils.temp_files import APP_TEMP_DIR_NAME
 from tests.unit.test_report import _report
 from tests.unit.test_transcription import fake_model, seg
@@ -103,7 +102,7 @@ def _run(monkeypatch: pytest.MonkeyPatch, db_engine, upload: Path) -> PipelineRe
     )
     monkeypatch.setattr(tr_module, "_get_whisper_model", lambda config=None: model)
     config = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
-    workflow = compile_workflow(config, db_engine, llm_factory=get_llm)
+    workflow = compile_workflow(config, db_engine, llm_factory=None)
     return process_call(
         upload, "agent-7", "Billing", None, workflow=workflow, config=config, db_engine=db_engine
     )

@@ -1,5 +1,6 @@
 """Makefile contract tests (REQ-DEP-04)."""
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -115,9 +116,36 @@ def test_makefile_check_models_target() -> None:
     assert "not yet" not in result.stdout
 
 
-def test_makefile_docker_run_mounts_volume() -> None:
-    recipe = _recipe("docker-run")
-    mount = "-v callintelligence-data:/app/data"
-    assert mount in recipe
-    assert "--env-file" in recipe  # unchanged: only added when the local env file exists
-    assert recipe.index(mount) < recipe.index("callintelligence:local")
+def _docker_run_argv(tmp_path: Path, with_env_file: bool) -> list[str]:
+    """Expand the docker-run recipe with `docker` stubbed to print one argument per line."""
+    (tmp_path / "Makefile").write_text((ROOT / "Makefile").read_text())
+    if with_env_file:
+        (tmp_path / (".en" + "v")).write_text("")
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    stub = stub_dir / "docker"
+    stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    stub.chmod(0o755)
+    env = {**os.environ, "PATH": f"{stub_dir}:{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["make", "docker-run"], cwd=tmp_path, capture_output=True, text=True, check=False, env=env
+    )
+    assert result.returncode == 0, result.stderr
+    return [x for x in result.stdout.splitlines() if x and not x.startswith("make")]
+
+
+def test_docker_run_without_env_file_has_clean_argument_tokens(tmp_path: Path) -> None:
+    argv = _docker_run_argv(tmp_path, with_env_file=False)
+    assert argv[-3:] == ["-v", "callintelligence-data:/app/data", "callintelligence:local"]
+    assert "--env-file" not in argv
+
+
+def test_docker_run_with_env_file_keeps_mount_and_env_file_separate(tmp_path: Path) -> None:
+    argv = _docker_run_argv(tmp_path, with_env_file=True)
+    assert argv[-5:] == [
+        "-v",
+        "callintelligence-data:/app/data",
+        "--env-file",
+        ".en" + "v",
+        "callintelligence:local",
+    ]

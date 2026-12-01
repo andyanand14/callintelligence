@@ -110,11 +110,64 @@ jobs:
           leaked=$(docker run --rm "$img" sh -c 'ls -a /app | grep -c "^.env$" || true')
           [ "$leaked" = "0" ] || { echo "env file present in image"; exit 1; }
           docker run --rm --network none "$img" sh -c 'ls "$HF_HOME"/hub/models--Systran--faster-whisper-tiny/snapshots/*/model.bin'
-          docker run --rm "$img" sh -c 'test -w /app'
+          docker run --rm "$img" sh -c '! test -w /app/src && ! test -w /app/app.py'
           docker run --rm "$img" ffmpeg -version | head -1
-      - name: Stop container
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.lock
+      - name: Install smoke dependencies
+        run: make install
+      - name: Docker mode, writable data volume, smoke M5, restart persistence
+        run: |
+          img=callintelligence:local
+          vol=callintelligence-ci-data
+          name=callintelligence-docker
+          docker rm -f callintelligence-smoke >/dev/null 2>&1 || true
+          docker volume create "$vol" >/dev/null
+          salt=$(openssl rand -hex 32)
+          docker run -d --name "$name" -p 7860:7860 -v "$vol":/app/data \
+            -e LLM_PROVIDER=mock -e APP_ENV=docker -e SESSION_ID_SALT="$salt" \
+            -e SHOW_PROGRESS_TAB=false "$img"
+          wait_ready() {
+            code=000
+            for _ in $(seq 1 45); do
+              code=$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:7860/ || true)
+              [ "$code" = "200" ] && return 0
+              sleep 2
+            done
+            echo "container not ready, last status: $code"
+            docker logs "$name"
+            return 1
+          }
+          count_records() {
+            docker exec "$name" python -c "import sqlite3; print(sqlite3.connect('/app/data/calls.db').execute('select count(*) from call_records').fetchone()[0])"
+          }
+          wait_ready
+          docker exec "$name" sh -c 'test -w /app/data && touch /app/data/.write-check && rm /app/data/.write-check' \
+            || { echo "/app/data is not writable by the runtime user"; exit 1; }
+          # the CI checkout has no local progress.json, so the Build Progress tab is off on both sides
+          SHOW_PROGRESS_TAB=false python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M5
+          before=$(count_records)
+          [ "$before" -gt 0 ] || { echo "no call records after the smoke run"; exit 1; }
+          docker restart "$name" >/dev/null
+          wait_ready
+          after=$(count_records)
+          [ "$before" = "$after" ] || { echo "call_records changed across restart: $before -> $after"; exit 1; }
+          echo "call_records persisted across restart: $after"
+      - name: Container logs on failure
+        if: failure()
+        run: |
+          docker logs callintelligence-docker 2>&1 | tail -n 200 || true
+          docker logs callintelligence-smoke 2>&1 | tail -n 200 || true
+      - name: Stop containers
         if: always()
-        run: docker rm -f callintelligence-smoke || true
+        run: |
+          docker rm -f callintelligence-smoke callintelligence-docker || true
+          docker volume rm callintelligence-ci-data || true
 
   gitleaks:
     runs-on: ubuntu-latest

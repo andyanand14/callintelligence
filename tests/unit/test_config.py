@@ -229,7 +229,7 @@ def test_frozen() -> None:
         c.llm_provider = "mock"  # type: ignore[misc]
 
 
-SALT = {"SESSION_ID_SALT": "test-salt"}  # required on a Space from M5
+SALT = {"SESSION_ID_SALT": "test-salt-" + "x" * 30}  # required on a Space from M5
 
 
 def test_space_id_selects_space_env() -> None:
@@ -244,9 +244,21 @@ def test_space_requires_the_session_salt_and_never_echoes_it() -> None:
     ):
         with pytest.raises(ConfigError, match="SESSION_ID_SALT"):
             _load(env)
-    assert _load({"APP_ENV": "space", **SALT}).session_id_salt == "test-salt"
-    assert "test-salt" not in repr(_load({"APP_ENV": "space", **SALT}))
+    assert _load({"APP_ENV": "space", **SALT}).session_id_salt == SALT["SESSION_ID_SALT"]
+    assert SALT["SESSION_ID_SALT"] not in repr(_load({"APP_ENV": "space", **SALT}))
     assert _load({"APP_ENV": "docker"}).session_id_salt is None  # only a Space needs it
+
+
+def test_space_salt_needs_32_characters_and_the_error_never_shows_it() -> None:
+    short = "s3cret-" + "a" * 24  # 31 characters
+    assert len(short) == 31
+    with pytest.raises(ConfigError, match=r"SESSION_ID_SALT.*32") as caught:
+        _load({"APP_ENV": "space", "SESSION_ID_SALT": f"  {short}  "})  # strip first
+    assert short not in str(caught.value)
+    ok = _load({"APP_ENV": "space", "SESSION_ID_SALT": " " + "a" * 32 + " "})
+    assert ok.session_id_salt == "a" * 32
+    # Outside a Space any non-empty salt is accepted.
+    assert _load({"APP_ENV": "docker", "SESSION_ID_SALT": "short"}).session_id_salt == "short"
 
 
 def test_space_db_path_default() -> None:

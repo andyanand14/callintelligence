@@ -149,7 +149,9 @@ def test_injection_check_match_records_names_and_audit(
     state = run_to_transcription(monkeypatch, db_engine, INJECTION)
     out = injection_check_step(state, config=cfg(), db_engine=db_engine)
     assert "ignore_previous" in out["injection_matches"]
-    assert "error" not in out  # routing uses injection_matches; error_step sets the reason
+    # P6: the reason travels in state["error"] (pattern names only, never the matched text).
+    assert out["error"] == f"injection_detected: {out['injection_matches']}"
+    assert "reveal" not in out["error"]
     assert list_actions(db_engine, CALL_ID)[-1] == "injection_detected"
     details = audit_rows(db_engine)[-1].details or ""
     assert "ignore_previous" in details
@@ -416,7 +418,7 @@ def test_injection_step_continues_when_audit_fails(
     monkeypatch.setattr(AuditLogger, "log", lambda *a, **k: 1 / 0)
     with caplog.at_level(logging.DEBUG):
         out = injection_check_step(state, config=cfg(), db_engine=db_engine)
-    assert "error" not in out
+    assert out["error"].startswith("injection_detected: ")  # the audit loss changes nothing
     assert out["injection_matches"]
     assert "ZeroDivisionError" in caplog.text
 

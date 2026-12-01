@@ -40,6 +40,7 @@ _PROVIDERS = ("openai", "gemini", "groq", "anthropic", "mock")
 _WHISPER_SIZES = ("tiny", "base", "small", "large-v3")
 _WHISPER_DEVICES = ("auto", "cpu", "cuda")
 _APP_ENVS = ("local", "docker", "space")
+MIN_SPACE_SALT_LENGTH = 32  # a Space salt is generated (e.g. 64 hex characters), not typed
 
 
 class ConfigError(ValueError):
@@ -133,6 +134,11 @@ def _session_salt(env: Mapping[str, str], app_env: str) -> str | None:
     salt = _optional(env, "SESSION_ID_SALT")
     if app_env == "space" and salt is None:
         raise ConfigError("SESSION_ID_SALT is required when APP_ENV=space")
+    if app_env == "space" and salt is not None and len(salt) < MIN_SPACE_SALT_LENGTH:
+        raise ConfigError(
+            f"SESSION_ID_SALT must be at least {MIN_SPACE_SALT_LENGTH} characters "
+            "when APP_ENV=space"
+        )
     return salt
 
 

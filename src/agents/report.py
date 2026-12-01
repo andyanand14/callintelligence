@@ -1,7 +1,8 @@
 """Report agent: `compile_report`, PDF and JSON output, `persist_report`, and `error_step`.
 
 `compile_report` is a pure function of the pipeline state (SPEC §6). The transcript goes into
-the report only when redaction has run (P11), and the report never carries the temp audio path.
+the report only when redaction has run (P11), and the report never carries the temp audio
+path or the audio hash.
 Every dynamic string is XML-escaped before ReportLab parses it as markup (SPEC §17).
 `persist_report` writes the first `call_records` rows through `session_scope` (P8).
 `report_step` and `supervisor_step` are the success terminals and `error_step` the failure one:
@@ -39,14 +40,13 @@ REPORT_FAILED_ERROR = "The report could not be built."
 
 
 def _reason(state: PipelineState) -> str:
-    """P6 fallback order: `state["error"]`, an injection match, `intake.validation_error`, default.
+    """P6 fallback order, exactly three steps: `state["error"]`, `intake.validation_error`, default.
 
-    Only pattern names are used for an injection, never the matched text (P11).
+    An injection match arrives as `state["error"]` (set by `injection_check_step`, pattern
+    names only, never the matched text: P11).
     """
     if error := state.get("error"):
         return error
-    if matches := state.get("injection_matches"):
-        return f"injection_detected: {matches}"
     intake = state.get("intake")
     if intake is not None and intake.validation_error:
         return intake.validation_error
@@ -118,7 +118,8 @@ def compile_report(state: PipelineState) -> CallReport:
     """Build the `CallReport` from state (SPEC §6).
 
     Raises `ValueError` when an upstream result carries a different `call_id`. The transcript is
-    included only when `state["redacted"]` is truthy (P11); `intake.audio_path` is cleared.
+    included only when `state["redacted"]` is truthy (P11); `intake.audio_path` and
+    `intake.audio_hash` are cleared.
     `processing_seconds` comes from `state["started_at"]` (`time.monotonic()`), else 0.0.
     """
     intake = state["intake"]
@@ -128,7 +129,7 @@ def compile_report(state: PipelineState) -> CallReport:
     return CallReport(
         call_id=intake.call_id,
         status=state.get("status", "failed"),
-        intake=intake.model_copy(update={"audio_path": None}),
+        intake=intake.model_copy(update={"audio_path": None, "audio_hash": None}),
         transcription=state.get("transcription") if state.get("redacted") else None,
         summary=state.get("summary"),
         qa=state.get("qa_scores"),
@@ -245,12 +246,12 @@ def _finalise(
 ) -> PipelineState:
     """Shared success terminal: set `status`, build and store the report, write one audit row.
 
-    An earlier error returns the state unchanged (the error node handles it). If the report
-    cannot be built, the call fails through `error_step` instead, which writes the one terminal
-    row. A lost persist or audit write never changes the status.
+    An earlier error goes through `error_step`, so every terminal node writes exactly one
+    terminal row. If the report cannot be built, the call fails through `error_step` instead,
+    which writes the one terminal row. A lost persist or audit write never changes the status.
     """
     if state.get("error"):
-        return state
+        return error_step(state, config=config, db_engine=db_engine)
     out: PipelineState = {**state, "status": status}
     report = _persist_best_effort(out, db_engine)
     if report is None:

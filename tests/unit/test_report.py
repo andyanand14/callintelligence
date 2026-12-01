@@ -149,6 +149,13 @@ def test_compile_clears_audio_path() -> None:
     assert "call-secret-path" not in generate_report_json(report)
 
 
+def test_compile_clears_audio_hash() -> None:
+    """The downloaded report carries no content hash; the cache keeps its own copy."""
+    report = _report()
+    assert report.intake.audio_hash is None
+    assert json.loads(generate_report_json(report))["intake"]["audio_hash"] is None
+
+
 def test_compile_status_error_and_processing_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.agents.report.time.monotonic", lambda: 107.5)
     report = _report(status="flagged_for_review", error="boom")

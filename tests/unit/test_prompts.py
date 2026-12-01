@@ -91,7 +91,7 @@ def test_qa_prompt_compliance_anchors_are_explicit() -> None:
     assert "required disclosures" in lowered
     assert "no customer harm" in lowered  # the 3 anchor: minor omission
     assert "without identity verification" in lowered  # the 1 anchor
-    assert "disclosure is missing" in lowered
+    assert "legally mandatory" in lowered  # the 1 anchor: only a mandatory disclosure
     level_text = {
         lvl: ln for ln in section.splitlines() for lvl in (1, 3, 5) if ln.startswith(f"- {lvl}:")
     }
@@ -99,6 +99,27 @@ def test_qa_prompt_compliance_anchors_are_explicit() -> None:
     assert "no customer harm" in level_text[3].lower()
     assert "without identity verification" in level_text[1].lower()
     assert "rather than" in lowered  # tie-break rule between adjacent scores
+
+
+def test_qa_prompt_disclosure_rules_agree_between_anchors_and_severities() -> None:
+    """A missing recording disclosure is medium + compliance <= 2; critical is reserved."""
+    text = load_prompt("qa_scoring")
+    anchors = text.split("## compliance", 1)[1].split("\n## ", 1)[0]
+    one = " ".join(anchors.split("- 1:", 1)[1].split("- 2:", 1)[0].lower().split())
+    two = " ".join(anchors.split("- 2:", 1)[1].split("- 3:", 1)[0].lower().split())
+    assert "required disclosure" not in one  # the old overlapping wording
+    assert "legally mandatory" in one and "without identity verification" in one
+    assert "recording disclosure" in two and "caps compliance at 2" in two
+    severities = text.split("Severity levels:", 1)[1].split("# Short calls", 1)[0]
+    flat = " ".join(severities.lower().split())
+    levels = {
+        n: flat.split(f"- `{n}`:", 1)[1].split(" - `", 1)[0] for n in ("medium", "high", "critical")
+    }
+    assert "recording disclosure" in levels["medium"] and "never `critical`" in levels["medium"]
+    assert "recording" not in levels["critical"]
+    assert "legally mandatory" in levels["critical"]
+    assert "without any identity verification" in levels["critical"]
+    assert "identity" not in levels["high"].replace("identity was checked only after", "")
 
 
 def test_both_prompts_ship_in_package() -> None:

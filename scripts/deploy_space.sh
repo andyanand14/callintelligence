@@ -63,6 +63,12 @@ if [[ "$dry_run" == "1" ]]; then
   exit 0
 fi
 
+# Reminder only: this script never reads, checks or prints any secret value.
+cat >&2 <<'MSG'
+REMINDER: from v0.6.0 the Space needs the SESSION_ID_SALT secret (at least 32 random characters,
+set once in the Space settings and kept stable) or the app will not start. Set it before this push.
+MSG
+
 # 3. confirm the Space is private (creating it if needed), then force-push a throwaway repo
 rc=0
 prepared="$("$PY" "$SCRIPT_DIR/smoke.py" --prepare-deploy)" || rc=$?
