@@ -1005,3 +1005,15 @@ def test_call_real_provider_label_and_single_llm_call_made_row(
     view = _process(MP3, config=config, db_engine=db_engine, llm_factory=llm_factory)
     assert view.llm_label == "LLM: groq / m-1"
     assert view.audit_actions.count("llm_call_made") == 1
+
+
+def test_viewer_session_id_is_the_hmac_wrapper() -> None:
+    from src.services.pipeline import _session_id, viewer_session_id
+    from src.utils.config import load_config
+
+    salted = load_config({"SESSION_ID_SALT": "s" * 32, "LLM_PROVIDER": "mock"}, dotenv=False)
+    assert viewer_session_id(salted, "abc") == _session_id(salted, "abc")
+    assert viewer_session_id(salted, "abc") not in (None, "abc")
+    assert viewer_session_id(salted, None) is None
+    unsalted = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
+    assert viewer_session_id(unsalted, "abc") is None

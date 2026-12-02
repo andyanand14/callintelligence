@@ -106,8 +106,8 @@ def test_analyze_tab_components() -> None:
     assert audios[0].type == "filepath"
     assert list(audios[0].sources) == ["upload", "microphone"]
     buttons = [b for b in demo.blocks.values() if type(b).__name__ == "Button"]
-    assert [(b.value, b.variant) for b in buttons] == [("Analyze Call", "primary")]
-    boxes = [b for b in demo.blocks.values() if type(b).__name__ == "Textbox"]
+    assert [(b.value, b.variant) for b in buttons][0] == ("Analyze Call", "primary")
+    boxes = [b for b in demo.blocks.values() if type(b).__name__ == "Textbox"][:3]
     assert [b.label for b in boxes] == [
         "Caller ID (optional)",
         "Department (optional)",
@@ -327,3 +327,84 @@ def test_body_limit_ignores_non_http_scopes() -> None:
 
     asyncio.run(app_ui.ComponentServerBodyLimit(inner)({"type": "lifespan"}, None, None))
     assert seen == ["lifespan"]
+
+
+# --- M6 S2: History and Observability wiring (REQ-UI-02/03, SPEC §12.2/§12.3) ---
+
+
+def _by_label(demo, label: str):
+    return next(b for b in demo.blocks.values() if getattr(b, "label", None) == label)
+
+
+def _deps(demo) -> list[dict]:
+    return demo.get_config_file()["dependencies"]
+
+
+def _targeting(demo, block, event: str) -> list[dict]:
+    return [d for d in _deps(demo) if [block._id, event] in [list(t) for t in d["targets"]]]
+
+
+def _fires_into(demo, deps: list[dict]) -> list[dict]:
+    """Dependencies that run `.then` after any of `deps`."""
+    ids = {d["id"] for d in deps}
+    return [d for d in _deps(demo) if d.get("trigger_after") in ids]
+
+
+def test_history_tab_components() -> None:
+    demo = build_demo(INFO, _cfg(False))
+    table = _by_label(demo, "Past calls")
+    assert type(table).__name__ == "Dataframe"
+    assert table.headers == ["Time", "File", "Status", "Score", "Flags"]
+    assert table.interactive is False
+    transcript = _by_label(demo, "Transcript (PII redacted, selected call)")
+    assert transcript.lines == 15
+    files = [b for b in demo.blocks.values() if type(b).__name__ == "File"]
+    assert {f.label for f in files} >= {"PDF report (selected call)", "JSON report (selected call)"}
+    assert any(type(b).__name__ == "State" for b in demo.blocks.values())
+
+
+def test_observability_tab_select_and_refresh_wired() -> None:
+    demo = build_demo(INFO, _cfg(False))
+    tab = _by_label(demo, "Observability")
+    events = _by_label(demo, "Recent audit events")
+    button = next(
+        b for b in demo.blocks.values() if getattr(b, "value", None) == "Refresh dashboard"
+    )
+    on_select = _targeting(demo, tab, "select")
+    on_click = _targeting(demo, button, "click")
+    assert len(on_select) == 1 and len(on_click) == 1
+    for dep in (*on_select, *on_click):
+        assert events._id in dep["outputs"] and dep["api_name"] is False
+
+
+def test_history_row_select_wired() -> None:
+    demo = build_demo(INFO, _cfg(False))
+    table = _by_label(demo, "Past calls")
+    transcript = _by_label(demo, "Transcript (PII redacted, selected call)")
+    (dep,) = _targeting(demo, table, "select")
+    assert transcript._id in dep["outputs"] and dep["api_name"] is False
+    assert len(dep["outputs"]) == 6
+
+
+def test_history_refreshes_on_tab_select_button_and_after_analyze() -> None:
+    demo = build_demo(INFO, _cfg(False))
+    table = _by_label(demo, "Past calls")
+    tab = _by_label(demo, "All MP3 History")
+    analyze = [d for d in _deps(demo) if d["api_name"] == "analyze"]
+    assert len(analyze) == 1
+    after = _fires_into(demo, analyze)
+    assert len(after) == 1 and table._id in after[0]["outputs"]
+    assert after[0]["api_name"] is False
+    assert len(_targeting(demo, tab, "select")) == 1
+
+
+def _markdown_values(demo) -> list[str]:
+    return [str(b.value) for b in demo.blocks.values() if type(b).__name__ == "Markdown"]
+
+
+def test_banner_only_on_space() -> None:
+    banner = "Demo storage resets on restart."
+    local = build_demo(INFO, _cfg(False))
+    assert not any(banner in v for v in _markdown_values(local))
+    space = build_demo(INFO, _cfg(False, APP_ENV="space", SESSION_ID_SALT="s" * 32))
+    assert any(banner in v for v in _markdown_values(space))

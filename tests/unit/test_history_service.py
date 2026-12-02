@@ -258,3 +258,58 @@ def test_no_raw_pii_in_dashboard_or_history(db_engine: Engine) -> None:
     blob = json.dumps(rows) + detail.transcript_text
     assert "jane.doe@example.com" not in blob and "123-45-6789" not in blob
     assert "[REDACTED_" in blob
+
+
+def test_history_refresh_hides_call_id_column(db_engine: Engine) -> None:
+    _add(db_engine, "a", minutes=1)
+    table, full = history.history_refresh(db_engine, None, config=_cfg())
+    assert history.HISTORY_HEADERS == ["Time", "File", "Status", "Score", "Flags"]
+    assert [len(r) for r in table] == [5] and [len(r) for r in full] == [6]
+    assert full[0][5] == _uid("a") and _uid("a") not in str(table)
+
+
+def test_open_call_maps_row_index_to_detail(db_engine: Engine) -> None:
+    _add(db_engine, "old", minutes=0)
+    _add(db_engine, "new", minutes=5, flags=1)
+    _, full = history.history_refresh(db_engine, None, config=_cfg())
+    out = history.open_call(db_engine, full, 0, None, config=_cfg())
+    transcript, summary, qa, flags, pdf, js = out
+    assert transcript == "hello [REDACTED_SSN]"
+    assert "Billing question" in summary and "Overall score" in qa
+    assert "No ID check" in flags and pdf and js
+    assert json.loads(Path(js).read_text())["call_id"] == _uid("new")
+
+
+def test_open_call_prefers_the_shown_row_value_over_the_index(db_engine: Engine) -> None:
+    """A sorted table can make the event index disagree with the stored rows; the shown
+    values pick the call, the index is only the fallback."""
+    _add(db_engine, "old", minutes=0)
+    _add(db_engine, "new", minutes=5, flags=1)
+    _, full = history.history_refresh(db_engine, None, config=_cfg())
+    shown_old = full[1][:5]
+    out = history.open_call(db_engine, full, 0, None, config=_cfg(), row_value=shown_old)
+    assert json.loads(Path(out[5]).read_text())["call_id"] == _uid("old")
+    unknown = history.open_call(db_engine, full, 0, None, config=_cfg(), row_value=["x"] * 5)
+    assert json.loads(Path(unknown[5]).read_text())["call_id"] == _uid("new")
+
+
+def test_open_call_bad_index_or_hidden_row(db_engine: Engine) -> None:
+    _add(db_engine, "mine", session_id="s1")
+    cfg = _cfg("space")
+    empty = history.open_call(db_engine, [], 0, None, config=cfg)
+    assert empty == ("", "", "", "", None, None)
+    assert history.open_call(db_engine, [["t"] * 5 + [_uid("mine")]], -1, None, config=cfg) == empty
+    stale = [["t"] * 5 + [_uid("mine")]]  # row from another viewer's stale state
+    assert history.open_call(db_engine, stale, 0, "other", config=cfg) == empty
+
+
+def test_open_call_no_flags_text(db_engine: Engine) -> None:
+    _add(db_engine, "clean")
+    _, full = history.history_refresh(db_engine, None, config=_cfg())
+    assert history.open_call(db_engine, full, 0, None, config=_cfg())[3] == "No compliance flags."
+
+
+def test_space_banner() -> None:
+    assert history.SPACE_BANNER == "Demo storage resets on restart."
+    assert history.banner_for(_cfg("space")) == history.SPACE_BANNER
+    assert history.banner_for(_cfg("local")) == ""

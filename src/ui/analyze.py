@@ -5,6 +5,7 @@ Wiring only: the compiled workflow and the engine arrive from `app.py` and go st
 """
 
 import gradio as gr
+from gradio.events import Dependency
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 
@@ -12,7 +13,10 @@ from src.services import pipeline
 from src.utils.config import Config
 
 
-def build_analyze_tab(config: Config, workflow: CompiledStateGraph, db_engine: Engine) -> gr.Tab:
+def build_analyze_tab(
+    config: Config, workflow: CompiledStateGraph, db_engine: Engine
+) -> tuple[gr.Tab, Dependency]:
+    """The tab and its Analyze event, so History can refresh with `.then` once it completes."""
     samples = pipeline.list_samples(pipeline.SAMPLES_DIR)
 
     def analyze(
@@ -58,10 +62,10 @@ def build_analyze_tab(config: Config, workflow: CompiledStateGraph, db_engine: E
             pdf_file = gr.File(label="PDF report", interactive=False)
             json_file = gr.File(label="JSON report", interactive=False)
         picker.change(lambda path: path, inputs=picker, outputs=audio, api_name=False)
-        button.click(
+        analyzed = button.click(
             analyze,
             inputs=[audio, caller, dept],
             outputs=[transcript, status, summary, qa, pdf_file, json_file],
             api_name="analyze",
         )
-    return tab
+    return tab, analyzed

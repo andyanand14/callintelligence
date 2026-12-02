@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 
 SPACE_ENV = "space"
 _NONE = "-"
+HISTORY_HEADERS = ["Time", "File", "Status", "Score", "Flags"]
+SPACE_BANNER = "Demo storage resets on restart."
+_NO_FLAGS = "No compliance flags."
+_EMPTY_DETAIL: tuple[str, str, str, str, str | None, str | None] = ("", "", "", "", None, None)
 _TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
@@ -140,4 +144,60 @@ def get_call_detail(
         ],
         pdf_path=pdf_path,
         json_path=json_path,
+    )
+
+
+def banner_for(config: Config) -> str:
+    """The Space storage banner (SPEC §12.2); empty elsewhere."""
+    return SPACE_BANNER if config.app_env == SPACE_ENV else ""
+
+
+def history_refresh(
+    engine: Engine, session_id: str | None, *, config: Config
+) -> tuple[list[list[Any]], list[list[Any]]]:
+    """``(table, rows)``: the five shown columns, and the full rows kept for row selection."""
+    rows = list_calls(engine, session_id, config=config)
+    return [row[: len(HISTORY_HEADERS)] for row in rows], rows
+
+
+def _match(rows: list[list[Any]], row_value: list[Any] | None) -> int | None:
+    """Index of the stored row whose shown columns equal ``row_value`` (compared as text)."""
+    if not row_value:
+        return None
+    wanted = [str(v) for v in row_value]
+    for i, row in enumerate(rows):
+        if [str(v) for v in row[: len(HISTORY_HEADERS)]] == wanted:
+            return i
+    return None
+
+
+def open_call(
+    engine: Engine,
+    rows: list[list[Any]],
+    index: int,
+    session_id: str | None,
+    *,
+    config: Config,
+    row_value: list[Any] | None = None,
+) -> tuple[str, str, str, str, str | None, str | None]:
+    """Detail for the selected row: ``(transcript, summary, qa, flags, pdf, json)``.
+
+    The shown ``row_value`` picks the row (a sorted table can shift the event index); the
+    index is the fallback. A bad index or a call hidden from this viewer gives empty values.
+    """
+    matched = _match(rows, row_value)
+    index = matched if matched is not None else index
+    if not 0 <= index < len(rows):
+        return _EMPTY_DETAIL
+    detail = get_call_detail(engine, rows[index][-1], session_id, config=config)
+    if detail is None:
+        return _EMPTY_DETAIL
+    flags = "\n".join(f"- {f}" for f in detail.flags) or _NO_FLAGS
+    return (
+        detail.transcript_text,
+        detail.summary_md or "",
+        detail.qa_md or "",
+        flags,
+        detail.pdf_path,
+        detail.json_path,
     )

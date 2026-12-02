@@ -90,9 +90,9 @@ def build_demo(
     clean = config.gradio_cache_clean_seconds
     with gr.Blocks(title="CallIntelligence", delete_cache=(clean, clean)) as demo:
         with gr.Tabs():
-            build_analyze_tab(config, workflow, db_engine)
-            build_history_tab()
-            build_observability_tab()
+            _, analyzed = build_analyze_tab(config, workflow, db_engine)
+            build_history_tab(config, db_engine, analyzed)
+            build_observability_tab(config, db_engine)
             if config.show_progress_tab:
                 build_progress_tab(config.progress_file)
         gr.Markdown(f"CallIntelligence · {info.label}", elem_id="build-footer")

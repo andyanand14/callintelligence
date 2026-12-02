@@ -280,6 +280,11 @@ def _session_id(config: Config, session_hash: str | None) -> str | None:
     return digest.hexdigest()[:32]
 
 
+def viewer_session_id(config: Config, session_hash: str | None) -> str | None:
+    """Public form of the session HMAC, so the UI never hashes (P11, REQ-SEC-06)."""
+    return _session_id(config, session_hash)
+
+
 def _build_result(
     state: PipelineState, engine: Engine, stages: dict[str, float], config: Config
 ) -> PipelineResult:
