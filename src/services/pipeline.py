@@ -334,9 +334,13 @@ def _rate_limited(session_id: str, limit: int) -> bool:
     """Record this attempt in the session's one-minute window; True when over the limit."""
     now = _clock()
     with _rate_lock:
+        for sid in list(_rate_windows):  # drop sessions whose window has fully expired
+            stale = _rate_windows[sid]
+            while stale and now - stale[0] >= _RATE_WINDOW_SECONDS:
+                stale.popleft()
+            if not stale:
+                del _rate_windows[sid]
         window = _rate_windows.setdefault(session_id, deque())
-        while window and now - window[0] >= _RATE_WINDOW_SECONDS:
-            window.popleft()
         if len(window) >= limit:
             return True
         window.append(now)

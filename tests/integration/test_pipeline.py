@@ -51,7 +51,7 @@ def _terminal_rows(engine: Engine, call_id: str) -> list[str]:
     return [r for r in rows if r in TERMINAL_ROWS]
 
 
-def test_mf_8_valid_wav_completed(
+def test_invoke_valid_wav_completed(
     monkeypatch: pytest.MonkeyPatch, db_engine: Engine, tmp_path: Path
 ) -> None:
     """[MF] 8: a valid WAV through the compiled graph, Whisper and the LLM mocked, completes."""
@@ -70,7 +70,7 @@ def test_mf_8_valid_wav_completed(
     }
 
 
-def test_not_audio_failed(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> None:
+def test_invoke_not_audio_failed(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> None:
     model = _whisper(monkeypatch)
     result = _call(SAMPLES / "text_as.wav", db_engine)
     assert result.status == "failed"
@@ -108,7 +108,7 @@ CASES = {
 
 
 @pytest.mark.parametrize("case", list(CASES))
-def test_terminal_status(
+def test_invoke_terminal_status(
     case: str, monkeypatch: pytest.MonkeyPatch, db_engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     sample, texts, factory, status, terminal = CASES[case]

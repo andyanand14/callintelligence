@@ -198,3 +198,30 @@ flowchart TD
   redacted text only.
 - `scripts/smoke.py --milestone M5` checks this live: PDF and JSON downloads that open, a
   `flagged_for_review` call and a failed call with `intake_failed` in its audit line.
+
+## UI, history and the public demo (M6)
+
+- **UI layer.** `ui/app_ui.py` builds the tabs (Analyze, All MP3 History, Observability, and Build
+  Progress when enabled); each tab module only wires components to a service function, so the UI
+  holds no logic and never imports `agents` or `database`. Event handlers that are not part of the
+  public API use `api_name=False`; `/analyze` is the one endpoint the smoke script drives.
+- **Read services.** `services/history.py` and `services/observability.py` read `call_records` and
+  the audit log inside one `session_scope`. Both apply the same `viewer_filter` (SEC-06): outside a
+  Space there is no filter; on a Space a viewer sees seeded rows (no session id) plus their own.
+  Text is rebuilt from the redacted report and passed through the PII patterns again, so the raw
+  transcript is never read (P11).
+- **Session ids.** `process_call` derives `session_id` from Gradio's `session_hash` and
+  `SESSION_ID_SALT` (never the raw hash, never the client IP) and stores it on records and audit
+  rows. Without a Space and a salt it is `None` and the limits below are off.
+- **Demo limits (SEC-06).** `pipeline.demo_limits` runs before the graph. A per-session sliding
+  window (`RATE_LIMIT_PER_MIN`, in memory, expired entries pruned on each call) and a global daily
+  cap (`DAILY_CALL_CAP`) counted from `llm_call_made` audit rows that have a session id and a
+  non-mock provider. A refusal writes `rate_limited` or `cap_reached` with counts only.
+- **Request body cap.** `ui/app_ui.py` adds a middleware that refuses POST bodies over 1 MB on
+  every route except `/gradio_api/upload`, which has its own `max_file_size`.
+- **Seeding.** On `APP_ENV=space` with an empty `call_records`, `services/seed.py` runs the six
+  bundled samples through the real graph with the mock LLM in a background thread (under the same
+  pipeline lock as visitors), with no session id so everyone sees them. No `llm_call_made` rows
+  are written, so the cap never counts them.
+- **Run id.** Each run logs `pipeline start: run_id=...` and a matching finish line; the intake
+  step logs the same id, so one call's log lines can be correlated (OBS-04).

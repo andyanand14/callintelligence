@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, create_autospec
 
 import httpx
 import pytest
+from gradio_client import Client as GradioClient
 from huggingface_hub import HfApi, SpaceInfo, SpaceRuntime
 
 from src.agents.qa_scoring import DIMENSION_WEIGHTS
@@ -535,11 +536,29 @@ class FakeApi:
         return self.m2 if args else self.outputs[name]
 
 
+def _autospec_client(fake: FakeApi) -> MagicMock:
+    """The canned fake behind a `create_autospec(Client)` shell: the shell rejects any call whose
+    method name or keyword the real gradio_client.Client does not have, so a drifted call fails here
+    instead of live. The fake only supplies the canned replies."""
+    client = create_autospec(GradioClient, instance=True)
+    client.submit.side_effect = fake.submit
+    client.predict.side_effect = fake.predict
+    return client
+
+
+def test_autospec_client_rejects_a_renamed_keyword_or_method() -> None:
+    client = _autospec_client(FakeApi())
+    with pytest.raises(TypeError):
+        client.submit("f", api_nam="/analyze")  # a typo'd kwarg is not in Client.submit
+    with pytest.raises(AttributeError):
+        client.submitt("f")  # nor is a misspelled method
+
+
 def _m1(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) -> int:
     monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
-    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
     client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
     argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M1"]
     return smoke.main(argv, client=client)
@@ -582,7 +601,7 @@ def test_m1_ogg_without_error_word_exit_4(monkeypatch: pytest.MonkeyPatch) -> No
 def test_m1_failure_excerpt_is_scrubbed(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
     api = FakeApi(mp3=f"nothing useful {FAKE_TOKEN}")
-    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
     err = smoke.SmokeError
     with pytest.raises(err) as exc:
         smoke.check_analyze(api, smoke.SAMPLES_DIR, FAKE_TOKEN)
@@ -697,7 +716,7 @@ def _m2(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) 
     monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
-    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
     client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
     argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M2"]
     return smoke.main(argv, client=client)
@@ -821,7 +840,7 @@ def _m3(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) 
     monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
-    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
     client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
     argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M3"]
     return smoke.main(argv, client=client)
@@ -1080,7 +1099,7 @@ def _m4(monkeypatch: pytest.MonkeyPatch, api: FakeApi, *extra: str, body: str | 
     monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
-    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
     client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
     argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M4", *extra]
     return smoke.main(argv, client=client)
@@ -1319,7 +1338,7 @@ def _m5(monkeypatch: pytest.MonkeyPatch, api: FakeApi, *extra: str, body: str | 
     monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
-    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: api)
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
     client = _client(lambda r: httpx.Response(200, text=body or _tabs_config()))
     argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M5", *extra]
     return smoke.main(argv, client=client)

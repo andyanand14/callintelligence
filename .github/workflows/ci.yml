@@ -120,7 +120,9 @@ jobs:
             pyproject.toml
             requirements.lock
       - name: Install smoke dependencies
-        run: make install
+        # scripts/smoke.py needs the HTTP/HF/Gradio clients and, for shared constants, the
+        # pydantic/langchain-core/dotenv imports of src.*; versions are pinned by the lock.
+        run: pip install -c requirements.lock httpx gradio-client huggingface-hub pydantic langchain-core python-dotenv
       - name: Docker mode, writable data volume, smoke M5, restart persistence
         run: |
           img=callintelligence:local

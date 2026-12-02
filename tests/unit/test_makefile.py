@@ -117,21 +117,22 @@ def test_makefile_check_models_target() -> None:
 
 
 def _docker_run_argv(tmp_path: Path, with_env_file: bool) -> list[str]:
-    """Expand the docker-run recipe with `docker` stubbed to print one argument per line."""
+    """Expand the docker-run recipe with `docker` stubbed to print sentinel-prefixed arguments."""
     (tmp_path / "Makefile").write_text((ROOT / "Makefile").read_text())
     if with_env_file:
         (tmp_path / (".en" + "v")).write_text("")
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
     stub = stub_dir / "docker"
-    stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    stub.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s%s\\n" "ARG:" "$a"; done\n')
     stub.chmod(0o755)
     env = {**os.environ, "PATH": f"{stub_dir}:{os.environ['PATH']}"}
     result = subprocess.run(
         ["make", "docker-run"], cwd=tmp_path, capture_output=True, text=True, check=False, env=env
     )
     assert result.returncode == 0, result.stderr
-    return [x for x in result.stdout.splitlines() if x and not x.startswith("make")]
+    # Only lines the stub printed carry the sentinel; make's own chatter is never mistaken for args.
+    return [x.removeprefix("ARG:") for x in result.stdout.splitlines() if x.startswith("ARG:")]
 
 
 def test_docker_run_without_env_file_has_clean_argument_tokens(tmp_path: Path) -> None:

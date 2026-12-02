@@ -231,3 +231,32 @@ def test_docker_job_dumps_container_logs_on_failure_before_cleanup() -> None:
     for container in ("callintelligence-docker", "callintelligence-smoke"):
         assert f"docker logs {container}" in logs["run"]
     assert names.index("Container logs on failure") < names.index("Stop containers")
+
+
+def _docker_run_text() -> str:
+    return "\n".join(s.get("run", "") for s in _ci()["jobs"]["docker"]["steps"])
+
+
+def test_ci_docker_job_does_not_make_install() -> None:
+    """The docker job only needs the smoke client, not the whole dev stack (REQ-DEP-01)."""
+    assert "make install" not in _docker_run_text()
+
+
+def test_ci_docker_job_installs_the_smoke_client_pinned_by_the_lock() -> None:
+    """smoke.py imports httpx, huggingface_hub and gradio_client, plus src.* (pydantic,
+    langchain-core, python-dotenv) for the shared constants; versions come from the lock."""
+    installs = [
+        s["run"] for s in _ci()["jobs"]["docker"]["steps"] if "pip install" in s.get("run", "")
+    ]
+    assert len(installs) == 1
+    cmd = installs[0]
+    assert "-c requirements.lock" in cmd
+    for pkg in [
+        "httpx",
+        "gradio-client",
+        "huggingface-hub",
+        "pydantic",
+        "langchain-core",
+        "python-dotenv",
+    ]:
+        assert pkg in cmd, pkg

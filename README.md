@@ -5,12 +5,158 @@ Built as a LangGraph pipeline with a Gradio UI.
 
 ## Status
 
-M5: the app runs the whole LangGraph pipeline on a call: speaker-labelled, PII-redacted transcript,
-prompt-injection block, LLM summary, five-dimension QA score, supervisor routing for critical
-compliance flags, and a PDF and JSON report you can download. Every call is saved to a SQLite
-database that survives restarts. The History and Observability views arrive in a later milestone.
+M6: the demo is feature-complete. Besides the whole LangGraph pipeline (speaker-labelled,
+PII-redacted transcript, prompt-injection block, LLM summary, five-dimension QA score, supervisor
+routing for critical compliance flags, PDF and JSON reports), the app has a History tab (past
+calls, each with its redacted transcript and downloads), an Observability tab (counts, scores,
+recent audit events, LangSmith status), the public-demo limits (per-session rate limit and a daily
+cap) and demo seeding on the Space. Every call is saved to a SQLite database. Screenshots and the
+demo link arrive at M7.
 
-## What you can try
+## Architecture
+
+Audio goes in; a report comes out. One LangGraph workflow, compiled once at startup, runs eight
+nodes: intake, transcription, injection check, PII redaction, summary and QA scoring, then one of
+three terminal nodes (report, supervisor, error). PII is redacted and the transcript is screened
+for prompt injection before any LLM call, and the QA `overall_score` is computed in Python from
+the five dimension scores.
+
+```
+app.py          # thin entrypoint
+src/ui/         # Gradio tabs (wiring only)
+src/services/   # logic the UI calls: pipeline, history, observability, seed
+src/graph/      # state contracts, routing edges, the workflow
+src/agents/     # intake, transcription, summarization, QA scoring, report, prompts/*.md
+src/security/   # injection detector, PII redactor, append-only audit log
+src/database/   # SQLAlchemy models and sessions
+src/utils/      # config, audio, formatters, LLM factory, shared helpers
+tests/          # unit, integration and security suites
+scripts/        # version, smoke, samples, public check, deploy, eval
+data/samples/   # synthetic sample calls
+```
+
+See [docs/architecture.md](docs/architecture.md) and SPEC §21 in [docs/spec/SPEC.md](docs/spec/SPEC.md)
+for the layers, the graph diagram and the full layout.
+
+## Setup
+
+### Requirements
+
+- Python 3.11
+- Docker (to build and run the image)
+- ffmpeg (to generate the sample calls locally; the Docker image already includes it)
+
+### Install
+
+```
+make install
+```
+
+Put the key for your provider in a local, git-ignored environment file (copy `.env.example`, which
+lists every setting) and set `LLM_PROVIDER` to `openai`, `gemini`, `groq` or `anthropic`.
+`LLM_PROVIDER=mock` runs offline with canned model answers (used by CI and the Docker smoke test).
+
+## Run
+
+```
+make run           # http://localhost:7860
+make docker-build  # image with the Whisper tiny model baked in
+make docker-run    # http://localhost:7860, records kept in the callintelligence-data volume
+```
+
+The Whisper model is loaded once at startup and shared by every call. See
+[Usage](#usage) for what each tab does and [Configuration](#configuration) for the settings.
+
+## Make targets
+
+| Target | What it does |
+|---|---|
+| `make install` | Install the hashed lock, then the package with dev extras and pre-commit hooks |
+| `make test` | Unit and security tests |
+| `make test-integration` | Integration tests (if the suite exists) |
+| `make test-all` | All suites with coverage (fails under 90%) |
+| `make lint` | Ruff check and format check |
+| `make format` | Auto-format and fix |
+| `make run` | Run the app on http://localhost:7860 |
+| `make clean` | Remove caches and build artefacts |
+| `make docker-build` | Build the image |
+| `make docker-run` | Run the image on :7860, with call records kept in the `callintelligence-data` volume |
+| `make smoke` | Live smoke checks (manual) |
+| `make check-models` | One tiny structured call per provider with a key (manual, uses your key) |
+| `make eval` | LLM eval harness, writes `docs/eval.md` (manual, uses your key) |
+| `make mutation` | Mutation tests on `src/security` in a temp copy of the repo (slow, manual) |
+| `make public-check` | Scan for secrets, personal details, course text |
+| `make lock` | Regenerate `requirements.lock` with hashes (needs network) |
+
+`make check-models` and `make eval` are manual: they call your provider with your key and spend
+quota, so CI and agents never run them.
+
+## Configuration
+
+All settings come from environment variables; `.env.example` lists every one with its default.
+The ones you will touch first:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `LLM_PROVIDER` | see `.env.example` | `openai`, `gemini`, `groq`, `anthropic` or `mock` |
+| `WHISPER_MODEL_SIZE` | `tiny` | `tiny`, `base`, `small` or `large-v3` |
+| `WHISPER_DEVICE` | `auto` | `auto`, `cpu` or `cuda` |
+| `DB_PATH` | `data/calls.db` (`/tmp/calls.db` on a Space) | where call records are stored |
+| `APP_ENV` | `local` | `space` turns on the demo limits, the banner and seeding |
+| `RATE_LIMIT_PER_MIN` | `10` | analyses per session per minute (on the Space) |
+| `DAILY_CALL_CAP` | `100` | real-provider calls per day (on the Space) |
+
+### Database encryption (optional)
+
+If `DB_ENCRYPTION_KEY` is set, the app sends `PRAGMA key` on each SQLite connection. That only
+encrypts the file with an SQLCipher build of SQLite. The standard `sqlite3` in the Docker image is
+not SQLCipher, so there the key is **ignored with a warning** and the database stays unencrypted.
+The database holds redacted text only (P11).
+
+
+### Deploying to the Space
+
+`make deploy-space` pushes a clean export to your private Hugging Face Space (`<owner>/<space>`).
+From v0.6.0 the Space also needs the `SESSION_ID_SALT` secret: at least 32 random characters, set
+once in the Space settings and kept stable (changing it separates earlier sessions). Without it
+the app does not start. The deploy script prints this reminder the first time only (it records
+that in a local marker file) and never reads or prints secrets.
+
+## GPU deployment notes
+
+Transcription uses faster-whisper on CTranslate2. The device is picked once, at startup:
+
+- `WHISPER_DEVICE=auto` (the default) uses CUDA when it is available and the CPU otherwise.
+  CUDA runs with `float16`; the CPU runs with `int8`. There is no setting for the compute type:
+  it follows the device.
+- `WHISPER_DEVICE=cuda` or `cpu` forces the device.
+- `WHISPER_MODEL_SIZE` picks the model: `tiny` (the default, and the one baked into the Docker
+  image), `base`, `small` or `large-v3`. Use `large-v3` only on a GPU; on a CPU it is far too slow
+  for a demo. Running locally, a model other than `tiny` is downloaded on first use. The Docker
+  image sets `HF_HUB_OFFLINE=1` and only bakes in `tiny`, so a bigger model there must be baked in
+  at build time, or the image run with `HF_HUB_OFFLINE=0`.
+- CTranslate2 has no Apple MPS backend, so on a Mac the app runs on the CPU with `int8`.
+
+To run on a GPU (for example a T4 Space), use hardware with an NVIDIA GPU and a CUDA 12 runtime
+with cuDNN that CTranslate2 can load, then set `WHISPER_MODEL_SIZE=large-v3`. The Dockerfile in
+this repository is CPU-only (`python:3.11-slim`), so a GPU deployment needs a CUDA base image or
+the CUDA libraries added to it. The startup log line `whisper model loaded` reports the size,
+device and compute type that were chosen.
+
+## Usage
+
+Open the app and use the tabs. Upload an audio file or pick a bundled sample (WAV, MP3, FLAC or
+M4A, up to 50 MB and 60 minutes). On the public Space a banner reminds you not to upload real
+calls; analyses are limited per session and per day, and the six bundled samples are already
+analysed so History and Observability are not empty.
+
+- **Analyze:** run a call through the pipeline and read the transcript, status, summary and QA
+  score; download the PDF and JSON reports.
+- **All MP3 History:** the past calls (time, file, status, score, flags). Select a row to see the
+  PII-redacted transcript, the summary and QA, and to download that call's reports. On the Space
+  you see only your own session's calls plus the seeded samples.
+- **Observability:** call counts, status and score figures, the recent audit events and whether
+  LangSmith tracing is on (off by default; when on, only nodes after PII redaction are traced).
 
 ### M1: the Analyze tab
 
@@ -82,66 +228,6 @@ The Analyze tab now runs the call through Whisper and shows two things: a **Tran
 
 - Mutation testing on the security package (manual, slow): `.venv/bin/mutmut run`, then
   `.venv/bin/mutmut results`.
-
-### Database encryption (optional)
-
-If `DB_ENCRYPTION_KEY` is set, the app sends `PRAGMA key` on each SQLite connection. That only
-encrypts the file with an SQLCipher build of SQLite. The standard `sqlite3` in the Docker image is
-not SQLCipher, so there the key is **ignored with a warning** and the database stays unencrypted.
-The database holds redacted text only (P11).
-
-## Requirements
-
-- Python 3.11
-- Docker (to build and run the image)
-- ffmpeg (to generate the sample calls locally; the Docker image already includes it)
-
-## Quick start
-
-```
-make install
-make test
-make run      # http://localhost:7860
-```
-
-## Make targets
-
-| Target | What it does |
-|---|---|
-| `make install` | Install the hashed lock, then the package with dev extras and pre-commit hooks |
-| `make test` | Unit and security tests |
-| `make test-integration` | Integration tests (if the suite exists) |
-| `make test-all` | All suites with coverage (fails under 90%) |
-| `make lint` | Ruff check and format check |
-| `make format` | Auto-format and fix |
-| `make run` | Run the app on http://localhost:7860 |
-| `make clean` | Remove caches and build artefacts |
-| `make docker-build` | Build the image |
-| `make docker-run` | Run the image on :7860, with call records kept in the `callintelligence-data` volume |
-| `make smoke` | Live smoke checks (manual) |
-| `make check-models` | One tiny structured call per provider with a key (manual, uses your key) |
-| `make eval` | LLM eval harness, writes `docs/eval.md` (manual, uses your key) |
-| `make mutation` | Mutation tests on `src/security` in a temp copy of the repo (slow, manual) |
-| `make public-check` | Scan for secrets, personal details, course text |
-| `make lock` | Regenerate `requirements.lock` with hashes (needs network) |
-
-`make check-models` and `make eval` are manual: they call your provider with your key and spend
-quota, so CI and agents never run them.
-
-## Project layout
-
-```
-app.py          # thin entrypoint
-src/ui/         # Gradio tabs (wiring only)
-src/services/   # logic the UI calls
-src/utils/      # shared helpers
-tests/          # unit tests
-scripts/        # version, smoke, samples, public check
-data/samples/   # synthetic sample calls
-```
-
-See [docs/architecture.md](docs/architecture.md) and SPEC §21 in [docs/spec/SPEC.md](docs/spec/SPEC.md)
-for the full layout.
 
 ### M4: summary and QA score
 
@@ -230,21 +316,17 @@ format names and `intake_failed` in the audit line:
 .venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M5
 ```
 
-## Testing
+## Tests
 
-Tests need no API keys and no network, run in random order, and must keep line coverage at or above 90%.
+```
+make test              # unit + security
+make test-integration  # integration
+make test-all          # all suites with coverage (fails under 90%)
+```
 
-## Configuration
-
-All settings come from environment variables; see `.env.example` for the list.
-GPU notes: added at M7.
-
-### Deploying to the Space
-
-`make deploy-space` pushes a clean export to your private Hugging Face Space. From v0.6.0 the
-Space also needs the `SESSION_ID_SALT` secret: at least 32 random characters, set once in the
-Space settings and kept stable (changing it separates earlier sessions). Without it the app does
-not start. The deploy script only reminds you; it never reads or prints secrets.
+Tests need no API keys and no network, run in random order, and must keep line coverage at or
+above 90%. Any warning that is not listed (with a reason) in `pyproject.toml` fails the run, so
+the suite reports none.
 
 ## Licence
 

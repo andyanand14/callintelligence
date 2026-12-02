@@ -41,6 +41,13 @@ PROVIDERS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _no_socket_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """langchain-openai probes TCP keepalive support by opening a socket at construction, which
+    pytest-socket reports as a warning. Turning keepalive off skips the probe (no network)."""
+    monkeypatch.setenv("LANGCHAIN_OPENAI_TCP_KEEPALIVE", "0")
+
+
 def _cfg(**extra: str) -> Config:
     """Config from a dict env only (never the real environment or a dotenv file)."""
     return load_config({**KEYS, **extra}, dotenv=False)

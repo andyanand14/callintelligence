@@ -432,3 +432,102 @@ def test_report_full() -> None:
         trace_id="t1",
     )
     assert CallReport.model_validate_json(r.model_dump_json()) == r
+
+
+# ---- REQ-TST-04: every one of the 14 models, one valid and one invalid construction ------------
+
+_UUID = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+_PROPS = {"duration_seconds": 1.5, "sample_rate": 16000, "channels": 1, "format": "wav"}
+_SEGMENT = {
+    "start": 0.0,
+    "end": 1.0,
+    "speaker": "Agent",
+    "text": "Hello",
+    "confidence": 0.9,
+    "low_confidence": False,
+}
+_TRANSCRIPT = {
+    "call_id": _UUID,
+    "audio_hash": "h",
+    "segments": [_SEGMENT],
+    "full_text": "Hello",
+    "language": "en",
+    "duration": 1.0,
+    "avg_confidence": 0.9,
+    "low_quality": False,
+    "cached": False,
+}
+_INTAKE = {
+    "call_id": _UUID,
+    "validation_passed": True,
+    "properties": _PROPS,
+    "pii_scan": {"pii_detected": False, "fields": []},
+}
+_SUMMARY = {
+    "call_id": _UUID,
+    "call_purpose": "billing",
+    "key_discussion_points": ["a", "b", "c"],
+    "action_items": [{"description": "call back", "owner": "Agent"}],
+    "resolution_status": "resolved",
+    "sentiment_trajectory": "improving",
+    "entities": [{"name": "Acme", "type": "org"}],
+}
+_DIM = {"score": 4, "justification": "Clear at 00:10"}
+_QA = {
+    "call_id": _UUID,
+    "professionalism": _DIM,
+    "empathy": _DIM,
+    "problem_resolution": _DIM,
+    "compliance": _DIM,
+    "communication_clarity": _DIM,
+    "compliance_flags": [{"description": "d", "severity": "low", "timestamp_ref": "00:10"}],
+    "overall_score": 4.0,
+}
+_REPORT = {
+    "call_id": _UUID,
+    "status": "completed",
+    "intake": _INTAKE,
+    "processing_seconds": 1.0,
+    "created_at": "2026-01-01T00:00:00",
+}
+# model -> (valid kwargs, invalid kwargs)
+_MODEL_CASES: dict[type[BaseModel], tuple[dict[str, Any], dict[str, Any]]] = {
+    AudioProperties: (_PROPS, {**_PROPS, "format": "ogg"}),
+    AudioInput: ({"audio_data": b"x", "filename": "a.wav"}, {"audio_data": "text"}),
+    PIIScanResult: ({"pii_detected": True, "fields": ["SSN"]}, {"pii_detected": True}),
+    IntakeResult: (_INTAKE, {**_INTAKE, "call_id": "not-a-uuid"}),
+    state.TranscriptionSegment: (_SEGMENT, {**_SEGMENT, "speaker": "Robot"}),
+    state.TranscriptionResult: (_TRANSCRIPT, {**_TRANSCRIPT, "segments": "none"}),
+    ActionItem: ({"description": "d", "owner": "o"}, {"description": "d"}),
+    Entity: ({"name": "n", "type": "t"}, {"name": "n"}),
+    SummaryResult: (_SUMMARY, {**_SUMMARY, "key_discussion_points": ["a"]}),
+    QADimensionScore: (_DIM, {"score": 5, "justification": "no timestamp"}),
+    ComplianceFlag: (
+        {"description": "d", "severity": "high", "timestamp_ref": "00:10"},
+        {"description": "d", "severity": "huge", "timestamp_ref": "01:00"},
+    ),
+    InjectionResult: (
+        {"injection_detected": False, "matched_patterns": []},
+        {"injection_detected": "maybe", "matched_patterns": []},
+    ),
+    QAScoreResult: (_QA, {**_QA, "overall_score": 9.0}),
+    CallReport: (_REPORT, {**_REPORT, "status": "unknown"}),
+}
+
+
+def test_the_case_table_covers_all_fourteen_models() -> None:
+    declared = {
+        obj
+        for obj in vars(state).values()
+        if isinstance(obj, type) and issubclass(obj, BaseModel) and obj.__module__ == state.__name__
+    }
+    assert set(_MODEL_CASES) == declared
+    assert len(_MODEL_CASES) == 14
+
+
+@pytest.mark.parametrize("model", list(_MODEL_CASES), ids=lambda m: m.__name__)
+def test_every_model_valid_and_invalid(model: type[BaseModel]) -> None:
+    valid, invalid = _MODEL_CASES[model]
+    assert isinstance(model(**valid), model)
+    with pytest.raises(ValidationError):
+        model(**invalid)

@@ -175,6 +175,19 @@ def test_real_run_reminds_about_the_session_salt_secret_without_reading_secrets(
     assert "x" * 40 not in result.stdout + result.stderr  # the value is never read or printed
 
 
+def test_salt_reminder_is_shown_once_then_a_local_marker_silences_it(repo: Path) -> None:
+    env = {"HF_SPACE_ID": "not-a-space-id"}
+    marker = repo / ".queue" / "salt-reminder-shown"
+    assert not marker.exists()
+    first = _run(repo, env=env)
+    assert "SESSION_ID_SALT" in first.stderr
+    assert marker.is_file() and marker.read_text() == ""  # a bare marker: no secret, no content
+    second = _run(repo, env=env)
+    assert "SESSION_ID_SALT" not in second.stderr
+    marker.unlink()
+    assert "SESSION_ID_SALT" in _run(repo, env=env).stderr  # deleting the marker re-arms it
+
+
 def test_dry_run_does_not_print_the_salt_reminder(repo: Path) -> None:
     assert "SESSION_ID_SALT" not in _run(repo, "--dry-run").stderr
 

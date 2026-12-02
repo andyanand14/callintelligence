@@ -73,11 +73,17 @@ if [[ "$dry_run" == "1" ]]; then
   exit 0
 fi
 
-# Reminder only: this script never reads, checks or prints any secret value.
-cat >&2 <<'MSG'
+# Reminder only, shown once: a bare marker file under the git-ignored .queue/ records that it was
+# shown (delete it to see the reminder again). This script never reads, checks or prints a secret.
+salt_marker="$ROOT/.queue/salt-reminder-shown"
+if [[ ! -e "$salt_marker" ]]; then
+  cat >&2 <<'MSG'
 REMINDER: from v0.6.0 the Space needs the SESSION_ID_SALT secret (at least 32 random characters,
 set once in the Space settings and kept stable) or the app will not start. Set it before this push.
+(Shown once; delete .queue/salt-reminder-shown to see it again.)
 MSG
+  mkdir -p "$ROOT/.queue" && : > "$salt_marker"
+fi
 
 # 3. confirm the Space is private (creating it if needed), then upload the export as one commit
 rc=0

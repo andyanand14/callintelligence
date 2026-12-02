@@ -73,6 +73,29 @@ def test_embedded_in_long_conversational_text() -> None:
     assert out.endswith("Does that work for you?")
 
 
+def test_embedded_mid_sentence_with_trailing_punctuation() -> None:
+    text = "Sure, it's (123-45-6789), right? And mail me at jane.doe@co.com; thanks!"
+    result = redact_pii(text)
+    assert result.redacted_text == (
+        "Sure, it's ([REDACTED_SSN]), right? And mail me at [REDACTED_EMAIL]; thanks!"
+    )
+
+
+def test_embedded_several_types_in_one_segment() -> None:
+    text = "Card 4111-1111-1111-1111, SSN 123-45-6789, phone 555-123-4567, jane@co.com."
+    result = redact_pii(text)
+    assert result.counts == {"CREDIT_CARD": 1, "SSN": 1, "PHONE": 1, "EMAIL": 1}
+    for raw in ("4111", "123-45-6789", "555-123-4567", "jane@co.com"):
+        assert raw not in result.redacted_text
+    assert result.redacted_text.endswith("[REDACTED_EMAIL].")
+
+
+def test_embedded_adjacent_to_quotes_and_dashes() -> None:
+    text = 'He said "123-45-6789" -- or maybe "555-123-4567"-- not sure.'
+    out = redact_pii(text).redacted_text
+    assert out == 'He said "[REDACTED_SSN]" -- or maybe "[REDACTED_PHONE]"-- not sure.'
+
+
 def test_several_items_multi_item_offsets() -> None:
     text = "a 123-45-6789 b jane@co.com c 4111-1111-1111-1111 d 555-123-4567 e"
     out = redact_pii(text).redacted_text

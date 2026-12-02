@@ -66,6 +66,19 @@ def test_refused_attempts_do_not_extend_the_window(db_engine: Engine, clock: lis
     assert demo_limits(db_engine, config, "s") is None
 
 
+def test_expired_session_windows_are_pruned(db_engine: Engine, clock: list[float]) -> None:
+    """A session that never returns must not keep an entry (memory bound for a long-lived Space)."""
+    config = _config(RATE_LIMIT_PER_MIN="10", DAILY_CALL_CAP="1000")
+    assert demo_limits(db_engine, config, "gone") is None
+    assert demo_limits(db_engine, config, "recent") is None
+    clock[0] += 30
+    assert demo_limits(db_engine, config, "other") is None
+    assert set(pipeline._rate_windows) == {"gone", "recent", "other"}  # nothing expired yet
+    clock[0] += 31  # "gone" and "recent" are now 61 s old, "other" is 31 s old
+    assert demo_limits(db_engine, config, "other") is None
+    assert set(pipeline._rate_windows) == {"other"}
+
+
 def test_daily_cap(db_engine: Engine) -> None:
     config = _config(DAILY_CALL_CAP="2")
     _log(db_engine, "llm_call_made", "sess-a", details={"provider": "groq", "model": "m"})

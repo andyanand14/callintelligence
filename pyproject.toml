@@ -53,9 +53,22 @@ include = ["src*"]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --disable-socket --allow-unix-socket"
 filterwarnings = [
+    # REQ-TST-04: a warning of these categories that is not listed below fails the run, so the
+    # suite's summary shows none. (ResourceWarning stays at Python's default: it is ignored.)
+    "error::DeprecationWarning",
+    "error::PendingDeprecationWarning",
+    "error::FutureWarning",
+    "error::UserWarning",
+    "error::RuntimeWarning",
     # Gradio 5.50 deprecates api_name=False for 6.0, but its replacement raises on 5.x.
     # Remove with the Gradio 6 migration (decided by M6, ADR-006).
     "ignore:Setting 'api_name=False' in event listeners will be removed in Gradio 6.0:DeprecationWarning",
+    # Gradio 5.50 kept (ADR-021 Q3): show_copy_button is the 5.x API and `buttons=["copy"]` does not
+    # exist there. Remove with the Gradio 6 migration.
+    "ignore:The 'show_copy_button' parameter will be removed in Gradio 6.0:DeprecationWarning",
+    # Starlette's TestClient (via Gradio) touches the old anyio.abc.BlockingPortal alias. Third-party
+    # code, only in the tests that drive the ASGI app; remove when Starlette updates its import.
+    "ignore:The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.:DeprecationWarning",
 ]
 
 [tool.mutmut]
