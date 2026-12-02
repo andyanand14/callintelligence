@@ -132,7 +132,8 @@ def test_analyze_tab_components() -> None:
 
 def test_analyze_endpoint_is_single_and_named() -> None:
     demo = _analyze_demo()
-    assert [d["api_name"] for d in demo.config["dependencies"] if d.get("api_name")] == ["analyze"]
+    names = [d["api_name"] for d in demo.config["dependencies"] if d.get("api_name")]
+    assert "analyze" in names and names.count("analyze") == 1
 
 
 def test_sample_dropdown_visible_with_samples() -> None:
@@ -401,8 +402,9 @@ def test_observability_tab_select_and_refresh_wired() -> None:
     on_select = _targeting(demo, tab, "select")
     on_click = _targeting(demo, button, "click")
     assert len(on_select) == 1 and len(on_click) == 1
-    for dep in (*on_select, *on_click):
+    for dep in on_select:
         assert events._id in dep["outputs"] and dep["api_name"] is False
+    assert events._id in on_click[0]["outputs"] and on_click[0]["api_name"] == "observability"
 
 
 def test_history_row_select_wired() -> None:
@@ -480,3 +482,26 @@ def test_analyze_demo_banner_only_on_space() -> None:
     assert not any(text in v for v in _markdown_values(build_demo(INFO, _cfg(False))))
     space = build_demo(INFO, _cfg(False, APP_ENV="space", SESSION_ID_SALT="s" * 32))
     assert any(text in v for v in _markdown_values(space))
+
+
+def test_named_api_endpoints_are_exactly_the_intended_set() -> None:
+    """Only Analyze plus the two read-only refresh handlers are public API names (M6 S7).
+
+    Smoke reads History and Observability through them; the services filter per viewer session
+    (REQ-SEC-06) and return redacted data only. Every other event stays `api_name=False`.
+    """
+    demo = build_demo(INFO, _cfg(True))
+    named = sorted(d["api_name"] for d in _deps(demo) if d["api_name"] is not False)
+    assert named == ["analyze", "history", "observability"]
+    hidden = [d for d in _deps(demo) if d["api_name"] is False]
+    assert hidden  # the row-select, tab-select, picker and show/hide events stay internal
+    info = demo.get_api_info()["named_endpoints"]
+    assert sorted(info) == ["/analyze", "/history", "/observability"]
+
+
+def test_history_and_observability_endpoints_are_the_refresh_buttons() -> None:
+    demo = build_demo(INFO, _cfg(False))
+    for text, name in (("Refresh history", "history"), ("Refresh dashboard", "observability")):
+        button = next(b for b in demo.blocks.values() if getattr(b, "value", None) == text)
+        (dep,) = [d for d in _targeting(demo, button, "click") if d["api_name"] == name]
+        assert dep["api_name"] == name

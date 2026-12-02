@@ -122,11 +122,19 @@ def test_docker_job_checks_docker_mode_data_volume_smoke_and_restart_persistence
     job = _ci()["jobs"]["docker"]
     steps = job["steps"]
     run = next(s for s in steps if "restart persistence" in s.get("name", ""))["run"]
-    assert "-e APP_ENV=docker" in run and "-e LLM_PROVIDER=mock" in run
+    assert "-e APP_ENV=space" in run and "-e LLM_PROVIDER=mock" in run
+    # space mode defaults the DB to /tmp; the restart check needs it on the mounted volume
+    assert "-e DB_PATH=/app/data/calls.db" in run
+    assert "/app/data/calls.db" in run.split("count_records")[1]
+    assert "openssl rand -hex 32" in run and '-e SESSION_ID_SALT="$salt"' in run  # throwaway salt
     assert '-v "$vol":/app/data' in run and "test -w /app/data" in run
-    assert "scripts/smoke.py --url http://127.0.0.1:7860 --milestone M5" in run
+    assert "scripts/smoke.py --url http://127.0.0.1:7860 --milestone M6" in run
+    assert "APP_ENV=space SHOW_PROGRESS_TAB=false python scripts/smoke.py" in run
     assert run.index("scripts/smoke.py") < run.index("docker restart")
-    assert run.count("count_records") >= 3 and '[ "$before" = "$after" ]' in run
+    assert run.count("count_records") >= 4 and '[ "$before" = "$after" ]' in run
+    # a Space start seeds 6 rows: the check waits for them and needs the smoke run to add more
+    assert '[ "$seeded" -ge 6 ]' in run and '[ "$before" -gt "$seeded" ]' in run
+    assert run.index("-ge 6") < run.index("scripts/smoke.py")
     assert "call_records" in run
     cleanup = next(s for s in steps if s.get("if") == "always()" and "Stop" in s["name"])
     assert "docker rm -f" in cleanup["run"] and "docker volume rm" in cleanup["run"]

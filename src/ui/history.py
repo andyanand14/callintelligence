@@ -59,6 +59,7 @@ def build_history_tab(config: Config, db_engine: Engine, analyzed: Dependency) -
         detail = [transcript, summary, qa, flags, pdf_file, json_file]
         table.select(open_row, inputs=rows_state, outputs=detail, api_name=False)
         tab.select(refresh, outputs=[table, rows_state], api_name=False)
-        refresh_button.click(refresh, outputs=[table, rows_state], api_name=False)
+        # Named for smoke: the service filters per viewer session (REQ-SEC-06), redacted data only.
+        refresh_button.click(refresh, outputs=[table, rows_state], api_name="history")
         analyzed.then(refresh, outputs=[table, rows_state], api_name=False)
     return tab

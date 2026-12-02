@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.42 · 2026-12-01 |
+| **Version** | 1.43 · 2026-12-01 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -579,7 +579,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 - **Exit codes:** 0 pass · 2 build or deploy failure · 3 version mismatch with `BUILD_INFO` · 4 assertion failure.
 - **Deterministic first:** the same checks run locally and in Docker with `LLM_PROVIDER=mock` at every gate, and must pass every time.
 - **Live LLM checks** assert structure and invariants: the overall score equals the formula; flags have an `MM:SS` reference. For severity outcomes (UJ3, UJ3b) it allows **1 retry**. A second failure blocks the gate and is shown to the learner, who decides (fix the prompt, or accept with a note).
-- **LLM budget per run:** only the LLM journeys of the current milestone plus UJ1 run against the real model: at most 4 journeys, ≤ 8 calls (≤ 12 on M6 with the cap check; ≤ 32 worst case with retries). The M5 cumulative live run (it still includes the M2 and M3 journeys) is ≤ 6 real-LLM analyses nominal (12 calls) and ≤ 8 with the two allowed severity retries (16 calls): a sample repeated within one run reuses its result, except the cache-hit proof, the caller-id journey and retries (`scripts/smoke.py` `M5_LIVE_*` constants). The real-LLM live check runs **once per gate**; debugging reruns use `LLM_PROVIDER=mock` locally. Earlier non-LLM checks always run.
+- **LLM budget per run:** only the LLM journeys of the current milestone plus UJ1 run against the real model: at most 4 journeys, ≤ 8 calls (≤ 32 worst case with retries). The M5 cumulative live run (it still includes the M2 and M3 journeys) is ≤ 6 real-LLM analyses nominal (12 calls) and ≤ 8 with the two allowed severity retries (16 calls): a sample repeated within one run reuses its result, except the cache-hit proof, the caller-id journey and retries (`scripts/smoke.py` `M5_LIVE_*` constants). M6 adds no live analysis (its journeys reuse the run's results and read History/Observability) plus the cap check's 2 analyses: ≤ 14 calls nominal, ≤ 18 with the retries (`M6_*` constants). A rate-limit refusal is retried once after one window; it is refused before the graph, so it costs no LLM call. The real-LLM live check runs **once per gate**; debugging reruns use `LLM_PROVIDER=mock` locally. Earlier non-LLM checks always run.
 - **Mock provider:** deterministic fixture outputs per sample (§6 `llm_factory`), so UJ3/UJ3b outcomes are exact in mock runs.
 
 **Sizing.** M3, M5 and M6 are the heaviest milestones: plan 6–7 slices each and split at plan time if a card exceeds 2 h. M4 slice order: `llm_factory` + scripted-fake tests → hand-written mock fixtures in `src/utils/mock_fixtures/`, built through the real Pydantic models (PII-free) → summarization/QA → eval v1, which checks the fixtures against real output.
@@ -657,6 +657,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | Raw text persisted on failure paths | `error_step` stores no transcript unless redaction ran (REQ-SEC-05) |
 | Server details in error pages | Gradio's hard-coded `debug=True` is turned off after launch (`harden_app`), so an unhandled route error returns a plain 500 with no traceback (M5) |
 | Download links not bound to a session | Accepted (ADR-021): Gradio serves outputs from `cache/<sha256(per-install random seed + file bytes)>/<name>`, so URLs are unguessable; content is redacted; files expire via `delete_cache` (`GRADIO_CACHE_CLEAN_SECONDS`). `tests/security/test_report_safety.py::test_download_dir_is_unguessable_hash` guards it; re-checked in the M7 public check |
+| Named read API endpoints (`/history`, `/observability`) | Read-only; the services apply the REQ-SEC-06 viewer filter to the caller's own `session_hash`, so a client sees seeded rows plus its own calls only, redacted. Every other event is `api_name=False`; `tests/unit/test_app_ui.py::test_named_api_endpoints_are_exactly_the_intended_set` pins the set (`/analyze`, `/history`, `/observability`) |
 | Oversized request bodies | Uploads are capped by `MAX_FILE_SIZE_MB`; `/gradio_api/component_server`, which parses forms without a limit and is unused by the app, returns 413 above 64 KB or without `Content-Length` (M5); from M6 every other non-upload POST route is capped at 1 MB (`/gradio_api/upload` keeps its own `max_file_size`) |
 
 ---
@@ -738,6 +739,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.40 | 2026-11-30 | M6 plan decisions: §6 rows for `services/seed.py`, `demo_limits`/`estimate_message`, history/observability return shapes; §9.2 Python severity clamp for recording-disclosure flags; §11 `LANGSMITH_UI_URL` (documented in `.env.example`), rate limit as in-memory sliding window; §12 Gradio 5.50 kept with the warning filtered, status message and LangSmith link; §13 seeding in a background thread and deploy via `HfApi.upload_folder(..., delete_patterns="*")` with `data/samples/*.mp3`; §17 download links accepted risk and 1 MB POST cap | Learner "go" on the M6 plan (defaults Q1–Q8), ADR-021, ADR-009 addendum |
 | 1.41 | 2026-12-01 | M6 S1: §6 history/observability services take `config` as a keyword (viewer filter needs `app_env`; detail downloads need `temp_file_max`); `list_calls` rows end with `call_id` (6th field, not displayed) so the UI can open the detail | Orchestrator sync under the learner's M6 "go" (implementation detail, no behaviour change) |
 | 1.42 | 2026-12-01 | M6 S5: §5 `run_id` state key (12 hex chars per `process_call`, on the pipeline start/finish and intake log lines; never a filename or caller, P11) | Orchestrator sync under the learner's M6 "go" (implementation detail) |
+| 1.43 | 2026-12-01 | M6 S7: §15.1 M6 live budget (≤ 14 calls nominal with the cap check, ≤ 18 worst case; replaces "≤ 12 on M6"), smoke retries a rate-limit refusal once; named read-only API endpoints `/history` and `/observability` (viewer-filtered, REQ-SEC-06) | Orchestrator sync under the learner's M6 "go" |
 
 ---
 

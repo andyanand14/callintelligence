@@ -44,8 +44,8 @@ clean: ## Remove caches and build artefacts
 	find . -name __pycache__ -type d -not -path "./.venv/*" -prune -exec rm -rf {} +
 
 M ?= M0
-smoke: ## Live smoke checks (manual); URL=<url> M=M<n>
-	$(PY) scripts/smoke.py --milestone $(M) $(if $(URL),--url $(URL))
+smoke: ## Live smoke checks (manual); URL=<url> M=M<n> (M6 = 7 journeys + isolation); CAP=1 cap check
+	$(PY) scripts/smoke.py --milestone $(M) $(if $(URL),--url $(URL)) $(if $(CAP),--cap-check)
 
 eval: ## Eval harness (manual, spends your API quota)
 	$(PY) scripts/eval.py

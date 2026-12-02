@@ -166,3 +166,14 @@ def test_seed_states_carry_started_at_and_rows_are_real_results(
     seed.seed_demo_data(_space_config(), db_engine, SAMPLES)
     assert len(starts) == 6 and all(isinstance(s, float) for s in starts)
     assert {r.status for r in _records(db_engine)} <= {"completed", "flagged_for_review"}
+
+
+def test_seed_completion_is_logged_with_a_count_only(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """REQ-OBS-04: the seeding pipeline event is logged (count only, no file names)."""
+    _whisper(monkeypatch)
+    with caplog.at_level("INFO", logger="src.services.seed"):
+        seed.seed_demo_data(_space_config(), db_engine, SAMPLES)
+    assert "seeded 6 demo calls" in caplog.text
+    assert "01_normal" not in caplog.text

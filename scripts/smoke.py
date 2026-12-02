@@ -16,6 +16,11 @@ no summary for 04_injection.mp3, and with --gate a status line that is not ``LLM
 M5 = M4 plus the full-graph acceptance (01_normal returns a PDF and a JSON download that open,
 05_critical_violation is flagged_for_review with one retry allowed, text_as.wav fails listing the
 four formats with intake_failed in the audit line). M4 and M5 failures never echo the response.
+M6 = M5 plus the public-demo acceptance (UJ6 through the Observability endpoint, the History
+endpoint, the demo banner on a Space, and a second Gradio client, which has its own session, that
+sees the seeded rows but none of the first client's calls). ``--cap-check`` is a separate run
+(2 Analyzes: the quota message and a ``cap_reached`` audit row); start the app with
+``DAILY_CALL_CAP=1`` for it.
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
@@ -55,7 +60,7 @@ FIRST_GET_TIMEOUT_S = 120
 HTTP_TIMEOUT_S = 20.0
 PER_CALL_TIMEOUT_S = 300  # one Analyze call; a timeout is exit 4 (EXIT_ASSERT) with no text
 ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
-MILESTONES = {"M0", "M1", "M2", "M3", "M4", "M5"}
+MILESTONES = {"M0", "M1", "M2", "M3", "M4", "M5", "M6"}
 SAMPLES_DIR = ROOT / "data" / "samples"
 FORMAT_NAMES = ("WAV", "MP3", "FLAC", "M4A")
 
@@ -295,7 +300,23 @@ def make_api_client(url: str, token: str | None) -> Any:
         raise SmokeError(f"Gradio API client failed: {type(exc).__name__}", EXIT_DEPLOY) from None
 
 
+# The per-session rate-limit refusal (services.pipeline.RATE_LIMIT_MESSAGE). It is returned before
+# the graph runs, so waiting one window and retrying costs no LLM call.
+RATE_LIMITED_TEXT = "Too many analyses in a minute"
+RATE_LIMIT_WAIT_S = 61
+
+
 def analyze_outputs(api: Any, path: Path, caller_id: str | None = None) -> tuple[str, list[Any]]:
+    """Upload one audio file to Analyze; on a rate-limit refusal wait one window, retry once."""
+    text, files = _analyze_once(api, path, caller_id)
+    if RATE_LIMITED_TEXT in text:
+        logger.info("rate limited by the app; waiting %d s and retrying once", RATE_LIMIT_WAIT_S)
+        time.sleep(RATE_LIMIT_WAIT_S)
+        text, files = _analyze_once(api, path, caller_id)
+    return text, files
+
+
+def _analyze_once(api: Any, path: Path, caller_id: str | None) -> tuple[str, list[Any]]:
     """Upload one audio file to the Analyze endpoint; return (Markdown text, file outputs)."""
     from gradio_client import handle_file
 
@@ -830,6 +851,208 @@ def check_m5_live(
     return label
 
 
+# --- M6: History, Observability, banner, isolation, cap check (SPEC §3.2, §15 M6) ---------
+
+DEMO_BANNER = "Demo — do not upload real calls; storage resets on restart"  # = pipeline.DEMO_BANNER
+CAP_MESSAGE = "Demo quota reached, try tomorrow"  # = pipeline.CAP_MESSAGE (a unit test pins both)
+DEFAULT_RATE_LIMIT_PER_MIN = 10  # config default; the M5 cumulative run makes exactly 10 analyses
+M6_SEED_ROWS = 6  # the six bundled samples the Space seeds on an empty database
+M6_SEED_TIMEOUT_S = 120
+M6_SEED_INTERVAL_S = 5
+M6_JOURNEY_FILES = (
+    "01_normal.mp3",
+    "02_pii_card.mp3",
+    "03_compliance_no_id_check.mp3",
+    "05_critical_violation.mp3",
+)  # UJ1, UJ2, UJ3, UJ3b: each leaves a call record
+OBSERVABILITY_MAX_EVENTS = 20
+# SPEC §15.1 budget. M6 adds no analysis to the M5 cumulative run (UJ1-UJ3b reuse RunCache
+# results; UJ4-UJ6 do not reach the model), so the gate run keeps M5's 6 nominal / 8 worst case.
+# The cap check is its own run: 2 Analyzes, of which only the first reaches the model.
+M6_LIVE_ANALYSES_NOMINAL = M5_LIVE_ANALYSES_NOMINAL
+M6_LIVE_MAX_ANALYSES = M5_LIVE_MAX_ANALYSES
+M6_LIVE_MAX_LLM_CALLS = M6_LIVE_MAX_ANALYSES * LLM_CALLS_PER_ANALYSIS  # 16
+M6_CAP_CHECK_ANALYSES = 2
+M6_CAP_CHECK_LLM_CALLS = LLM_CALLS_PER_ANALYSIS  # the refused second Analyze makes no call
+M6_LIVE_TOTAL_NOMINAL_CALLS = (
+    M6_LIVE_ANALYSES_NOMINAL * LLM_CALLS_PER_ANALYSIS + M6_CAP_CHECK_LLM_CALLS
+)  # 14
+M6_LIVE_TOTAL_MAX_CALLS = M6_LIVE_MAX_LLM_CALLS + M6_CAP_CHECK_LLM_CALLS  # 18
+_TOTAL_CALLS_RE = re.compile(r"Total calls:\W*(\d+)")
+
+
+def space_mode(url: str, env: Mapping[str, str] | None = None) -> bool:
+    """True when the app under test runs with APP_ENV=space (banner, isolation, seeding)."""
+    env = os.environ if env is None else env
+    explicit = env.get("APP_ENV", "").strip().lower()
+    return explicit == "space" or (not explicit and is_hf_host(url))
+
+
+def _fail_m6(problems: Sequence[str]) -> SmokeError:
+    return _m4_fail("M6", problems)
+
+
+def _read_view(api: Any, name: str) -> Any:
+    """One read-only refresh endpoint; a failure names the exception class only."""
+    try:
+        return api.predict(api_name=name)
+    except Exception as exc:  # noqa: BLE001 - messages may embed request details or the token
+        raise _fail_m6([f"{name} call failed: {type(exc).__name__}"]) from None
+
+
+def _table_rows(value: Any) -> list[list[Any]]:
+    data = value.get("data") if isinstance(value, dict) else value
+    return [list(r) for r in data if isinstance(r, (list, tuple))] if isinstance(data, list) else []
+
+
+def read_history(api: Any) -> list[list[Any]]:
+    """The viewer's History rows [time, file, status, score, flags]."""
+    value = _read_view(api, "/history")
+    if isinstance(value, (tuple, list)) and value and not isinstance(value[0], (list, tuple)):
+        value = value[0]
+    return _table_rows(value)
+
+
+def read_observability(api: Any) -> tuple[int | None, list[list[Any]], str]:
+    """(Total calls, audit rows, metrics text) from the Observability endpoint."""
+    value = _read_view(api, "/observability")
+    if not isinstance(value, (tuple, list)) or len(value) < 3:
+        raise _fail_m6(["/observability returned an unexpected shape"])
+    metrics = str(value[0])
+    match = _TOTAL_CALLS_RE.search(metrics)
+    return (int(match.group(1)) if match else None), _table_rows(value[2]), metrics
+
+
+def _banner_problems(client: httpx.Client, url: str, token: str | None) -> list[str]:
+    try:
+        tabs = _tab_texts(json.loads(fetch(client, url.rstrip("/") + "/config", token)))
+    except (ValueError, TypeError, AttributeError, KeyError):
+        return ["/config is not valid Gradio config JSON"]
+    # The History tab carries its own storage banner (SPEC §12.2); REQ-SEC-06's is on Analyze.
+    return [] if DEMO_BANNER in tabs.get("Analyze", "") else ["demo banner missing in Analyze tab"]
+
+
+def _wait_for_seed(api: Any) -> list[list[Any]]:
+    """Seeding runs in a thread after the server binds: poll the second session's History."""
+    rows = read_history(api)
+    for _ in range(M6_SEED_TIMEOUT_S // M6_SEED_INTERVAL_S):
+        if len(rows) >= M6_SEED_ROWS:
+            break
+        time.sleep(M6_SEED_INTERVAL_S)
+        rows = read_history(api)
+    return rows
+
+
+def _known_call_ids(api: Any) -> set[str]:
+    if not isinstance(api, RunCache):
+        return set()
+    return {
+        m.group(1).lower() for text, _ in api.results.values() for m in _CALL_ID_RE.finditer(text)
+    }
+
+
+def check_m6(
+    client: httpx.Client,
+    url: str,
+    api: Any,
+    new_session: Callable[[], Any],
+    token: str | None = None,
+    on_space: bool = False,
+) -> None:
+    """UJ1-UJ6 + UJ3b closing checks: banner, History, Observability, two-session isolation."""
+    problems: list[str] = []
+    if on_space:
+        problems += _banner_problems(client, url, token)
+
+    other = new_session()  # a new gradio_client.Client: its own session_hash (client.py:198)
+    other_rows = _wait_for_seed(other) if on_space else read_history(other)
+    other_total, other_events, _ = read_observability(other)
+    rows = read_history(api)
+    total, events, metrics = read_observability(api)
+
+    if total is None:
+        problems.append("Observability shows no 'Total calls' count")
+    else:
+        if total != len(rows):
+            problems.append("Observability total does not match the History rows")
+        if total < len(M6_JOURNEY_FILES):
+            problems.append("Observability total is below the calls this run made")
+    for label in ("Success rate", "Average QA score"):
+        if label not in metrics:
+            problems.append(f"Observability metrics lack '{label}'")
+    if not 0 < len(events) <= OBSERVABILITY_MAX_EVENTS:
+        problems.append("Observability does not show 1 to 20 audit events")
+    files = {str(r[1]) for r in rows if len(r) > 1}
+    missing = [f for f in M6_JOURNEY_FILES if f not in files]
+    if missing:
+        problems.append(f"History does not list {', '.join(missing)}")
+
+    if on_space:
+        if not other_rows:
+            problems.append("second session sees no seeded rows (seeding did not run?)")
+        if other_total != len(other_rows):
+            problems.append("second session: Observability total does not match History rows")
+        if total is not None and len(rows) < len(other_rows) + len(M6_JOURNEY_FILES):
+            problems.append("isolation: first session's History lacks its own calls")
+        if other_total is not None and total is not None and other_total >= total:
+            problems.append("isolation: second session sees the first session's calls")
+        leaked = _known_call_ids(api) & {str(e[1]).lower() for e in other_events if len(e) > 1}
+        if leaked:
+            problems.append("isolation: second session's audit events carry the first one's calls")
+    else:
+        logger.info("isolation and banner checks skipped: app is not in APP_ENV=space")
+    if problems:
+        raise _fail_m6(problems)
+
+
+def check_m6_live(
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    api_factory: Callable[[str, str | None], Any] | None = None,
+) -> str:
+    """M0 to M5 checks, then the M6 acceptance. Returns the label."""
+    factory = api_factory or make_api_client
+    label = check_m0(client, url, token, expected, gate)
+    api = RunCache(factory(url, token))
+    check_analyze(api, SAMPLES_DIR, token)
+    check_m2(api, SAMPLES_DIR, token)
+    check_m3(api, SAMPLES_DIR, token)
+    check_m4(api, SAMPLES_DIR, token, gate)
+    check_m5(api, SAMPLES_DIR, token, gate)
+    check_m6(client, url, api, lambda: factory(url, token), token, space_mode(url))
+    return label
+
+
+def check_cap(api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None) -> None:
+    """Cap check (SPEC §15 M6): with DAILY_CALL_CAP=1 the second Analyze is refused."""
+    first = _analyze_sample(api, samples_dir, "01_normal.mp3", token, fresh=True)
+    if CAP_MESSAGE in first:
+        raise _fail_m6(["the first Analyze is already refused: run on a fresh UTC day"])
+    second = _analyze_sample(api, samples_dir, "01_normal.mp3", token, fresh=True)
+    problems = [] if CAP_MESSAGE in second else ["second Analyze did not show the quota message"]
+    _, events, _ = read_observability(api)
+    if not any(len(e) > 2 and e[2] == "cap_reached" for e in events):
+        problems.append("no cap_reached row in the Observability audit events")
+    if problems:
+        raise _fail_m6(problems)
+
+
+def check_cap_live(
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    api_factory: Callable[[str, str | None], Any] | None = None,
+) -> str:
+    label = check_m0(client, url, token, expected, gate)
+    check_cap((api_factory or make_api_client)(url, token), SAMPLES_DIR, token)
+    return label
+
+
 CHECKS = {
     "M0": check_m0,
     "M1": check_m1,
@@ -837,6 +1060,7 @@ CHECKS = {
     "M3": check_m3_live,
     "M4": check_m4_live,
     "M5": check_m5_live,
+    "M6": check_m6_live,
 }
 
 
@@ -847,6 +1071,9 @@ def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) 
     parser.add_argument("--ref", default="HEAD")
     parser.add_argument("--gate", action="store_true", help="require an exact tag match")
     parser.add_argument("--no-wait", action="store_true")
+    parser.add_argument(
+        "--cap-check", action="store_true", help="2 Analyzes: quota message and cap_reached row"
+    )
     parser.add_argument("--upload-deploy", metavar="DIR", help=argparse.SUPPRESS)
     parser.add_argument("--message", default="deploy", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -871,11 +1098,14 @@ def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) 
         if not (local or args.no_wait):
             space_id = space_id or read_space_id(os.environ)
             wait_for_running(HfApi(token=token), space_id)
-        if args.milestone not in CHECKS:
+        if args.cap_check:
+            args.milestone = "cap-check"
+        elif args.milestone not in CHECKS:
             raise SmokeError(f"unknown milestone {args.milestone!r}", EXIT_ASSERT)
         expected = expected_version(args.ref)
         own = client or httpx.Client()
-        label = CHECKS[args.milestone](own, url, token, expected, args.gate)
+        check = check_cap_live if args.cap_check else CHECKS[args.milestone]
+        label = check(own, url, token, expected, args.gate)
     except SmokeError as exc:
         stream = sys.stderr if args.upload_deploy else sys.stdout
         print(f"FAIL {args.milestone} (exit {exc.code}): {scrub(str(exc), token)}", file=stream)

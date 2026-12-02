@@ -1539,3 +1539,431 @@ def test_analyze_outputs_returns_text_and_file_outputs(tmp_path: Path) -> None:
     assert "intake_failed" in text and files == [None, None]
     only, none = smoke.analyze_outputs(FakeApi(), ROOT / "data" / "samples" / "bad.ogg")
     assert "Error" in only and none == []
+
+
+# --- M6 S7: all seven journeys, session isolation, cap check (SPEC §3.2, §15 M6, §15.1) ----------
+
+BANNER = "Demo — do not upload real calls; storage resets on restart"
+SEEDED = 6
+JOURNEY_FILES = ("01_normal.mp3", "02_pii_card.mp3", "03_compliance_no_id_check.mp3")
+M6_JOURNEYS = (*JOURNEY_FILES, "05_critical_violation.mp3")
+
+
+def _space_config(banner: bool = True) -> str:
+    """The tab shell with the demo banner in the Analyze tab."""
+    cfg = json.loads(_tabs_config())
+    texts = [
+        c for c in cfg["components"] if c["type"] == "markdown" and "elem_id" not in c["props"]
+    ]
+    for comp in texts[:1]:  # Analyze
+        comp["props"]["value"] = BANNER if banner else "placeholder"
+    return json.dumps(cfg, ensure_ascii=False)
+
+
+class World:
+    """The server side of a Space: seeded rows (NULL session) plus per-session call records."""
+
+    def __init__(self, seeded: int = SEEDED, leak: bool = False) -> None:
+        self.seeded = seeded
+        self.leak = leak
+        self.records: dict[int, list[tuple[str, str]]] = {}  # session -> [(file, call id)]
+        self.reads = 0
+
+    def visible(self, session: int) -> list[tuple[str, str]]:
+        own = list(self.records.get(session, []))
+        if self.leak:
+            own = [r for rows in self.records.values() for r in rows]
+        seeded = [(f"seed_{i}.mp3", f"seed-{i}") for i in range(self.seeded)]
+        return own + seeded
+
+
+class FakeM6Api(FakeM5Api):
+    """One gradio client = one session: reads History and Observability from the shared World."""
+
+    count = 0
+
+    def __init__(self, tmp_path: Path, world: World, **overrides) -> None:
+        super().__init__(tmp_path, **overrides)
+        FakeM6Api.count += 1
+        self.session = FakeM6Api.count
+        self.world = world
+        self.history_calls = 0
+        self.observability_total_shift = 0
+
+    def predict(self, *args, api_name: str):
+        if api_name == "/history":
+            self.history_calls += 1
+            rows = [["t", f, "completed", "4.00", 0] for f, _ in self.world.visible(self.session)]
+            return {"headers": ["Time", "File", "Status", "Score", "Flags"], "data": rows}
+        if api_name == "/observability":
+            seen = self.world.visible(self.session)
+            total = len(seen) + self.observability_total_shift
+            metrics = (
+                f"- **Total calls:** {total}\n- **Success rate:** 100.0%\n"
+                "- **Average QA score (completed):** 4.00"
+            )
+            events = [["t", cid, "completed", ""] for _, cid in seen[:20]]
+            return metrics, "LangSmith tracing: disabled", {"data": events}
+        result = super().predict(*args, api_name=api_name)
+        name = Path(args[0]["path"] if isinstance(args[0], dict) else str(args[0])).name
+        if name not in M6_JOURNEYS:
+            return result
+        call_id = f"{self.session:08d}-0000-4000-8000-{len(self.calls):012d}"
+        self.world.records.setdefault(self.session, []).append((name, call_id))
+        if isinstance(result, tuple):
+            return (result[0], f"{result[1]}\n- **Call ID:** {call_id}", *result[2:])
+        return f"{result}\n- **Call ID:** {call_id}"
+
+
+def _m6(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    world: World | None = None,
+    config: str | None = None,
+    env: str | None = "space",
+    first: FakeM6Api | None = None,
+    second: FakeM6Api | None = None,
+    *extra: str,
+) -> int:
+    world = world or World()
+    first = first or FakeM6Api(tmp_path, world)
+    second = second or FakeM6Api(tmp_path, world)
+    clients = iter([_autospec_client(first), _autospec_client(second)])
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "false")
+    if env:
+        monkeypatch.setenv("APP_ENV", env)
+    else:
+        monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: next(clients))
+    body = config or _space_config()
+    cfg = json.loads(body)  # the shell has no Build Progress tab, matching SHOW_PROGRESS_TAB=false
+    cfg["components"] = [
+        c for c in cfg["components"] if c.get("props", {}).get("label") != "Build Progress"
+    ]
+    client = _client(lambda r: httpx.Response(200, text=json.dumps(cfg, ensure_ascii=False)))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M6", *extra]
+    return smoke.main(argv, client=client)
+
+
+def test_m6_registered() -> None:
+    assert "M6" in smoke.MILESTONES
+    assert smoke.CHECKS["M6"] is smoke.check_m6_live
+
+
+def test_m6_constants_match_the_product() -> None:
+    from src.services import pipeline
+
+    assert smoke.DEMO_BANNER == pipeline.DEMO_BANNER == BANNER
+    assert smoke.CAP_MESSAGE == pipeline.CAP_MESSAGE
+
+
+def test_m6_passes_on_space_with_two_sessions(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    world = World()
+    second = FakeM6Api(tmp_path, world)
+    first = FakeM6Api(tmp_path, world)
+    assert _m6(monkeypatch, tmp_path, world, first=first, second=second) == 0
+    assert "PASS M6" in capsys.readouterr().out
+    assert first.session != second.session
+    assert first.history_calls >= 1 and second.history_calls >= 1
+    assert second.calls == []  # the second session analysed nothing
+
+
+def test_m6_adds_no_analyze_calls_so_the_demo_rate_limit_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """M6 reads History/Observability only; the cumulative run stays at M5's 10 analyses, which is
+    exactly the default RATE_LIMIT_PER_MIN (10) on a Space, so one more call would be refused."""
+    first = FakeM6Api(tmp_path, World())
+    assert _m6(monkeypatch, tmp_path, first=first) == 0
+    assert len(first.calls) == 10 <= smoke.DEFAULT_RATE_LIMIT_PER_MIN
+
+
+def test_m6_non_space_skips_banner_and_isolation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    world = World(seeded=0, leak=True)  # nothing is filtered when not on a Space
+    assert _m6(monkeypatch, tmp_path, world, config=_space_config(False), env=None) == 0
+
+
+def test_m6_space_mode_also_follows_the_hf_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("APP_ENV", raising=False)
+    assert smoke.space_mode("https://alice-x.hf.space/") is True
+    assert smoke.space_mode("http://127.0.0.1:7860") is False
+    monkeypatch.setenv("APP_ENV", "space")
+    assert smoke.space_mode("http://127.0.0.1:7860") is True
+    monkeypatch.setenv("APP_ENV", "docker")
+    assert smoke.space_mode("http://127.0.0.1:7860") is False
+
+
+def test_m6_missing_banner_exit_4(monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path) -> None:
+    assert _m6(monkeypatch, tmp_path, config=_space_config(False)) == 4
+    assert "banner" in capsys.readouterr().out
+
+
+def test_m6_cross_session_leak_exit_4_without_echo(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    assert _m6(monkeypatch, tmp_path, World(leak=True)) == 4
+    out = capsys.readouterr().out
+    assert "FAIL M6" in out and "isolation" in out
+    assert "0000-4000" not in out  # call ids are never echoed
+
+
+def test_m6_no_seeded_rows_exit_4(monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(smoke.time, "sleep", sleeps.append)
+    assert _m6(monkeypatch, tmp_path, World(seeded=0)) == 4
+    assert "seeded" in capsys.readouterr().out
+
+
+def test_m6_waits_for_the_seed_thread(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    world = World(seeded=0)
+    second = FakeM6Api(tmp_path, world)
+    real = second.predict
+
+    def late(*args, api_name: str):
+        if api_name == "/history" and second.history_calls == 2:
+            world.seeded = SEEDED  # the seed thread finishes on the third poll
+        return real(*args, api_name=api_name)
+
+    second.predict = late  # type: ignore[method-assign]
+    assert _m6(monkeypatch, tmp_path, world, second=second) == 0
+    assert second.history_calls >= 3
+
+
+def test_m6_observability_count_mismatch_exit_4(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    first = FakeM6Api(tmp_path, World())
+    first.observability_total_shift = -3  # the dashboard undercounts the History rows
+    assert _m6(monkeypatch, tmp_path, first=first) == 4
+    assert "Observability" in capsys.readouterr().out
+
+
+def test_m6_observability_must_show_events_and_metrics(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    first = FakeM6Api(tmp_path, World())
+    real = first.predict
+
+    def empty(*args, api_name: str):
+        out = real(*args, api_name=api_name)
+        if api_name == "/observability":
+            return "nothing here", out[1], {"data": []}
+        return out
+
+    first.predict = empty  # type: ignore[method-assign]
+    assert _m6(monkeypatch, tmp_path, first=first) == 4
+    assert "Total calls" in capsys.readouterr().out
+
+
+def test_m6_observability_over_20_rows_exit_4(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first = FakeM6Api(tmp_path, World())
+    real = first.predict
+
+    def many(*args, api_name: str):
+        out = real(*args, api_name=api_name)
+        if api_name == "/observability":
+            return out[0], out[1], {"data": [["t", "c", "completed", ""]] * 21}
+        return out
+
+    first.predict = many  # type: ignore[method-assign]
+    assert _m6(monkeypatch, tmp_path, first=first) == 4
+
+
+def test_m6_history_must_list_the_journey_files(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    first = FakeM6Api(tmp_path, World(seeded=0, leak=True))
+    real = first.predict
+
+    def renamed(*args, api_name: str):
+        out = real(*args, api_name=api_name)
+        if api_name == "/history":
+            return {"data": [["t", "other.mp3", "completed", "4", 0]] * len(out["data"])}
+        return out
+
+    first.predict = renamed  # type: ignore[method-assign]
+    assert _m6(monkeypatch, tmp_path, World(seeded=0, leak=True), env=None, first=first) == 4
+    assert "History" in capsys.readouterr().out
+
+
+def test_m6_endpoint_failure_exit_4_without_text(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    first = FakeM6Api(tmp_path, World())
+    real = first.predict
+
+    def boom(*args, api_name: str):
+        if api_name == "/history":
+            raise RuntimeError("Traceback secret detail")
+        return real(*args, api_name=api_name)
+
+    first.predict = boom  # type: ignore[method-assign]
+    assert _m6(monkeypatch, tmp_path, first=first) == 4
+    out = capsys.readouterr().out
+    assert "RuntimeError" in out and "secret" not in out and "Traceback" not in out
+
+
+def test_m6_second_session_is_a_different_client(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Break-check: if the second read reused the first client (same session_hash) it would see
+    every call, so the isolation check could never fail; the factory must be called twice."""
+    made: list[int] = []
+    world = World()
+    apis = [FakeM6Api(tmp_path, world), FakeM6Api(tmp_path, world)]
+    clients = iter(_autospec_client(a) for a in apis)
+    monkeypatch.setattr(
+        smoke, "make_api_client", lambda url, token: made.append(1) or next(clients)
+    )
+    monkeypatch.setenv("APP_ENV", "space")
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "false")
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    cfg = json.loads(_space_config())
+    cfg["components"] = [
+        c for c in cfg["components"] if c.get("props", {}).get("label") != "Build Progress"
+    ]
+    client = _client(lambda r: httpx.Response(200, text=json.dumps(cfg, ensure_ascii=False)))
+    assert smoke.main(["--url", "http://127.0.0.1:7860", "--milestone", "M6"], client=client) == 0
+    assert len(made) == 2
+
+
+def test_m6_live_budget_le_12_calls() -> None:
+    """SPEC §15.1. The gate run is M5's cumulative run (M6 adds no new analysis: UJ1-UJ3b reuse
+    RunCache results); the cap check is a separate run with one real analysis (the second is
+    refused before any model call)."""
+    assert smoke.M6_LIVE_ANALYSES_NOMINAL == smoke.M5_LIVE_ANALYSES_NOMINAL == 6
+    assert smoke.M6_LIVE_MAX_LLM_CALLS == smoke.M5_LIVE_MAX_LLM_CALLS == 16
+    assert smoke.M6_CAP_CHECK_ANALYSES == 2 and smoke.M6_CAP_CHECK_LLM_CALLS == 2
+    nominal = smoke.M6_LIVE_ANALYSES_NOMINAL * smoke.LLM_CALLS_PER_ANALYSIS
+    assert (
+        nominal == 12
+        and nominal + smoke.M6_CAP_CHECK_LLM_CALLS == smoke.M6_LIVE_TOTAL_NOMINAL_CALLS
+    )
+    assert smoke.M6_LIVE_TOTAL_MAX_CALLS == 18 <= 32
+
+
+def test_m6_live_run_analyses_each_sample_once_plus_allowed_repeats(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first = FakeM6Api(tmp_path, World())
+    assert _m6(monkeypatch, tmp_path, first=first) == 0
+    reaching_model = [c for c in first.calls if c in LLM_SAMPLES]
+    assert len(reaching_model) == smoke.M6_LIVE_ANALYSES_NOMINAL
+
+
+# --- --cap-check -----------------------------------------------------------------------------
+
+
+class FakeCapApi(FakeM6Api):
+    """Analyze 1 succeeds; analyze 2 returns the quota message; the audit view then lists it."""
+
+    def __init__(self, tmp_path: Path, refused_from: int = 2, audit: bool = True) -> None:
+        super().__init__(tmp_path, World())
+        self.refused_from = refused_from
+        self.audit = audit
+        self.analyses = 0
+
+    def predict(self, *args, api_name: str):
+        if api_name == "/observability":
+            actions = ["completed"] + (["cap_reached"] if self.audit else [])
+            return "- **Total calls:** 1", "x", {"data": [["t", "c", a, ""] for a in actions]}
+        self.analyses += 1
+        if self.analyses >= self.refused_from:
+            return ("", f"❌ **Error:** {smoke.CAP_MESSAGE}", "", "", None, None)
+        return FakeM5Api.predict(self, *args, api_name=api_name)
+
+
+def _cap(monkeypatch: pytest.MonkeyPatch, api: FakeApi, *extra: str) -> int:
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "false")
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
+    cfg = json.loads(_tabs_config())
+    cfg["components"] = [
+        c for c in cfg["components"] if c.get("props", {}).get("label") != "Build Progress"
+    ]
+    client = _client(lambda r: httpx.Response(200, text=json.dumps(cfg, ensure_ascii=False)))
+    return smoke.main(["--url", "http://127.0.0.1:7860", "--cap-check", *extra], client=client)
+
+
+def test_cap_check_passes_with_quota_message_and_cap_reached_row(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    api = FakeCapApi(tmp_path)
+    assert _cap(monkeypatch, api) == 0
+    assert api.analyses == smoke.M6_CAP_CHECK_ANALYSES == 2
+    assert "PASS cap-check" in capsys.readouterr().out
+
+
+def test_cap_check_second_analysis_must_show_the_quota_message(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    assert _cap(monkeypatch, FakeCapApi(tmp_path, refused_from=99)) == 4
+    assert "quota message" in capsys.readouterr().out
+
+
+def test_cap_check_already_spent_cap_asks_for_a_fresh_utc_day(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    assert _cap(monkeypatch, FakeCapApi(tmp_path, refused_from=1)) == 4
+    assert "fresh UTC day" in capsys.readouterr().out
+
+
+def test_cap_check_needs_cap_reached_in_the_audit_view(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    assert _cap(monkeypatch, FakeCapApi(tmp_path, audit=False)) == 4
+    assert "cap_reached" in capsys.readouterr().out
+
+
+def test_cap_check_analyze_failure_exit_4_without_text(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    api = FakeCapApi(tmp_path)
+
+    def boom(*args, api_name: str):
+        raise RuntimeError("Traceback secret detail")
+
+    api.predict = boom  # type: ignore[method-assign]
+    assert _cap(monkeypatch, api) == 4
+    out = capsys.readouterr().out
+    assert "secret" not in out and "Traceback" not in out
+
+
+def test_analyze_waits_out_a_rate_limit_refusal_and_retries_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On the Space the cumulative run sits at the per-session limit; a refusal happens before
+    the graph (no LLM call), so smoke waits one window and retries once."""
+    slept: list[float] = []
+    monkeypatch.setattr(smoke.time, "sleep", slept.append)
+    api = MagicMock()
+    refused = (smoke.RATE_LIMITED_TEXT, "", "", "")
+    api.submit.return_value.result.side_effect = [refused, ("t", "s", "sum", "qa")]
+    out = smoke.analyze(api, ROOT / "data" / "samples" / "01_normal.mp3")
+    assert out == "t\ns\nsum\nqa"
+    assert api.submit.call_count == 2 and slept == [smoke.RATE_LIMIT_WAIT_S]
+
+
+def test_analyze_gives_up_after_one_rate_limit_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    api = MagicMock()
+    refused = (smoke.RATE_LIMITED_TEXT, "", "", "")
+    api.submit.return_value.result.side_effect = [refused, refused]
+    out = smoke.analyze(api, ROOT / "data" / "samples" / "01_normal.mp3")
+    assert smoke.RATE_LIMITED_TEXT in out and api.submit.call_count == 2
+
+
+def test_rate_limited_text_matches_the_service_message() -> None:
+    from src.services.pipeline import RATE_LIMIT_MESSAGE
+
+    assert RATE_LIMIT_MESSAGE.startswith(smoke.RATE_LIMITED_TEXT)

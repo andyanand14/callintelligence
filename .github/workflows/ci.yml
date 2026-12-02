@@ -123,7 +123,7 @@ jobs:
         # scripts/smoke.py needs the HTTP/HF/Gradio clients and, for shared constants, the
         # pydantic/langchain-core/dotenv imports of src.*; versions are pinned by the lock.
         run: pip install -c requirements.lock httpx gradio-client huggingface-hub pydantic langchain-core python-dotenv
-      - name: Docker mode, writable data volume, smoke M5, restart persistence
+      - name: Space mode, writable data volume, smoke M6, restart persistence
         run: |
           img=callintelligence:local
           vol=callintelligence-ci-data
@@ -132,7 +132,8 @@ jobs:
           docker volume create "$vol" >/dev/null
           salt=$(openssl rand -hex 32)
           docker run -d --name "$name" -p 7860:7860 -v "$vol":/app/data \
-            -e LLM_PROVIDER=mock -e APP_ENV=docker -e SESSION_ID_SALT="$salt" \
+            -e LLM_PROVIDER=mock -e APP_ENV=space -e SESSION_ID_SALT="$salt" \
+            -e DB_PATH=/app/data/calls.db \
             -e SHOW_PROGRESS_TAB=false "$img"
           wait_ready() {
             code=000
@@ -146,15 +147,26 @@ jobs:
             return 1
           }
           count_records() {
-            docker exec "$name" python -c "import sqlite3; print(sqlite3.connect('/app/data/calls.db').execute('select count(*) from call_records').fetchone()[0])"
+            docker exec "$name" python -c "import sqlite3; print(sqlite3.connect('/app/data/calls.db').execute('select count(*) from call_records').fetchone()[0])" 2>/dev/null || echo 0
           }
           wait_ready
+          # APP_ENV=space keeps the DB in /tmp by default; DB_PATH points it at the volume so the
+          # restart check below is meaningful. APP_ENV=space seeds the 6 bundled samples into an empty database in a background thread
+          # right after start, so a bare "count > 0" would pass without any smoke call. Wait for
+          # the seed to land (6 rows), then require the smoke run to add rows on top of it.
+          seeded=0
+          for _ in $(seq 1 60); do
+            seeded=$(count_records)
+            [ "$seeded" -ge 6 ] && break
+            sleep 2
+          done
+          [ "$seeded" -ge 6 ] || { echo "seeding did not finish: $seeded rows"; docker logs "$name"; exit 1; }
           docker exec "$name" sh -c 'test -w /app/data && touch /app/data/.write-check && rm /app/data/.write-check' \
             || { echo "/app/data is not writable by the runtime user"; exit 1; }
           # the CI checkout has no local progress.json, so the Build Progress tab is off on both sides
-          SHOW_PROGRESS_TAB=false python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M5
+          APP_ENV=space SHOW_PROGRESS_TAB=false python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M6
           before=$(count_records)
-          [ "$before" -gt 0 ] || { echo "no call records after the smoke run"; exit 1; }
+          [ "$before" -gt "$seeded" ] || { echo "smoke added no call records on top of the $seeded seeded"; exit 1; }
           docker restart "$name" >/dev/null
           wait_ready
           after=$(count_records)

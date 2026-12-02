@@ -34,5 +34,6 @@ def build_observability_tab(config: Config, db_engine: Engine) -> gr.Tab:
         )
         outputs = [metrics, langsmith, events]
         tab.select(refresh, outputs=outputs, api_name=False)
-        button.click(refresh, outputs=outputs, api_name=False)
+        # Named for smoke: the service filters per viewer session (REQ-SEC-06), redacted data only.
+        button.click(refresh, outputs=outputs, api_name="observability")
     return tab
