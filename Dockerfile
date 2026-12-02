@@ -37,6 +37,10 @@ RUN pip install --no-cache-dir --no-deps . && rm -rf build *.egg-info
 # still succeed (footer: dev+unknown), including with the legacy builder.
 COPY app.py BUILD_INFO* /app/
 
+# The six sample calls: the Space seeds History from them at startup (SPEC §13), and the Analyze
+# dropdown lists them. Only the .mp3 files; root-owned like the code. Wildcard in the first segment, as below.
+COPY dat[a]/samples/*.mp3 /app/data/samples/
+
 # Build Progress data (git-ignored, copied into the context when present). Same wildcard trick:
 # pyproject.toml always exists, so a missing progress.json does not fail the build. The wildcard sits in
 # the first segment (doc[s]) because BuildKit rejects a missing fixed folder (clean clone: docs/ is ignored).

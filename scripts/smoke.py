@@ -19,13 +19,12 @@ four formats with intake_failed in the audit line). M4 and M5 failures never ech
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
-hosts and is never printed or logged. ``--prepare-deploy`` is the helper deploy_space.sh uses.
+hosts and is never printed or logged. ``--upload-deploy`` is the helper deploy_space.sh uses.
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 import html
 import json
 import logging
@@ -848,14 +847,15 @@ def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) 
     parser.add_argument("--ref", default="HEAD")
     parser.add_argument("--gate", action="store_true", help="require an exact tag match")
     parser.add_argument("--no-wait", action="store_true")
-    parser.add_argument("--prepare-deploy", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--upload-deploy", metavar="DIR", help=argparse.SUPPRESS)
+    parser.add_argument("--message", default="deploy", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
 
     token: str | None = None
     try:
-        if args.prepare_deploy:
-            return _prepare_deploy()
+        if args.upload_deploy:
+            return _upload_deploy(Path(args.upload_deploy), args.message)
         space_id: str | None = None
         url = args.url
         if not url:
@@ -877,30 +877,40 @@ def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) 
         own = client or httpx.Client()
         label = CHECKS[args.milestone](own, url, token, expected, args.gate)
     except SmokeError as exc:
-        stream = sys.stderr if args.prepare_deploy else sys.stdout
+        stream = sys.stderr if args.upload_deploy else sys.stdout
         print(f"FAIL {args.milestone} (exit {exc.code}): {scrub(str(exc), token)}", file=stream)
         return exc.code
     print(f"PASS {args.milestone} {label} {url}")
     return EXIT_OK
 
 
-def _prepare_deploy() -> int:
-    """Create/verify the private Space; print space id, git auth header, URL."""
+def _upload_deploy(folder: Path, message: str) -> int:
+    """Verify the Space is private, then ship `folder` as ONE `upload_folder` commit.
+
+    `delete_patterns="*"` makes the Space an exact copy of the export (SPEC §13 Deploy), so a
+    rollback with TAG=<prev> restores the old tree. The library authenticates with the token;
+    it is never printed, logged or put in argv. Prints the Space URL.
+    """
     space_id = read_space_id(os.environ)
     token = get_token()
     if not token:
         raise SmokeError("no Hugging Face token (run: hf auth login, or set HF_TOKEN)", EXIT_DEPLOY)
     try:
-        ensure_private_space(HfApi(token=token), space_id)
+        api = HfApi(token=token)
+        ensure_private_space(api, space_id)
+        api.upload_folder(
+            repo_id=space_id,
+            repo_type="space",
+            folder_path=str(folder),
+            delete_patterns="*",
+            commit_message=message,
+        )
     except SmokeError:
         raise
     except Exception as exc:  # noqa: BLE001 - hub errors may embed request details
         raise SmokeError(
-            scrub(f"Space check failed: {type(exc).__name__}", token), EXIT_DEPLOY
+            scrub(f"Space upload failed: {type(exc).__name__}", token), EXIT_DEPLOY
         ) from None
-    basic = base64.b64encode(f"user:{token}".encode()).decode()
-    print(space_id)
-    print(f"Authorization: Basic {basic}")
     print(space_url(space_id))
     return EXIT_OK
 

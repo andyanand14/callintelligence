@@ -74,3 +74,19 @@ def test_app_hardens_the_served_app_then_blocks() -> None:
     )
     flags = {k.arg: getattr(k.value, "value", None) for k in launch.keywords if k.arg}
     assert flags["prevent_thread_lock"] is True
+
+
+def test_app_starts_seeding_after_launch_before_blocking() -> None:
+    """Seeding is a background thread started once the server is bound (SPEC §13 DB row)."""
+    tree = ast.parse(APP.read_text())
+    calls = [
+        (n.lineno, n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", ""))
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+    ]
+    order = [
+        name
+        for _, name in sorted(calls)
+        if name in {"launch", "harden_app", "start_seeding", "block_thread"}
+    ]
+    assert order == ["launch", "harden_app", "start_seeding", "block_thread"]

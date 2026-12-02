@@ -174,3 +174,10 @@ def test_default_db_path_is_under_the_data_dir() -> None:
     from src.utils.config import DEFAULT_DB_PATH
 
     assert Path("/app", DEFAULT_DB_PATH).parent == Path("/app/data")
+
+
+def test_sample_mp3s_are_copied_for_seeding() -> None:
+    """M6 S4: the Space seeds from /app/data/samples; only the .mp3 files are baked in."""
+    i = _index("COPY", r"dat\[a\]/samples/\*\.mp3")
+    assert "--chown" not in _instructions()[i][1]  # root-owned, read-only to the app user
+    assert _instructions()[i][1].endswith("/app/data/samples/")

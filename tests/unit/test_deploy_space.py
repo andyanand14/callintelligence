@@ -186,10 +186,20 @@ def test_progress_json_with_home_path_blocks_deploy(repo: Path) -> None:
     assert "public-check" in result.stderr + result.stdout
 
 
-def test_binary_samples_are_not_exported(repo: Path) -> None:
-    # ADR-009: HF rejects binary files in a plain git push; the app does not read them at M0-M4.
+def test_only_mp3_samples_are_exported(repo: Path) -> None:
+    """From M6 (ADR-009 addendum) the six sample calls ship in the export; nothing else in data/."""
     _write(repo, "data/samples/01_normal.mp3", "ID3 fake\n")
+    _write(repo, "data/samples/bad.ogg", "OggS fake\n")
+    _write(repo, "data/audio/private.mp3", "ID3 private\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "samples")
     files = _files(_export_dir(_run(repo, "--dry-run")))
-    assert not any(f.startswith("data/") for f in files)
+    assert {f for f in files if f.startswith("data/")} == {"data/samples/01_normal.mp3"}
+
+
+def test_deploy_uploads_samples_without_token_echo() -> None:
+    """The push is one upload_folder commit via smoke.py; no git push, header or token handling."""
+    text = SCRIPT.read_text()
+    assert "--upload-deploy" in text and "data/samples" in text
+    for forbidden in ("git push", "extraHeader", "Authorization", "auth_header", "HF_TOKEN"):
+        assert forbidden not in text

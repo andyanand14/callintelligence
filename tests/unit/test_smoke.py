@@ -381,36 +381,64 @@ def test_ensure_private_space_refuses_public() -> None:
     assert exc.value.code == 2
 
 
-def test_prepare_deploy_prints_header_not_token_in_logs(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys
+def test_upload_deploy_is_one_upload_folder_commit_without_token_echo(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys, tmp_path: Path
 ) -> None:
     caplog.set_level(logging.DEBUG)
     api = _hf_api(private=True)
+    made: dict[str, str | None] = {}
+
+    def make(token: str | None = None) -> HfApi:
+        made["token"] = token
+        return api
+
     monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
-    monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
+    monkeypatch.setattr(smoke, "HfApi", make)
     monkeypatch.setenv("HF_SPACE_ID", SPACE)
-    assert smoke.main(["--prepare-deploy"]) == 0
+    assert smoke.main(["--upload-deploy", str(tmp_path), "--message", "deploy v1"]) == 0
     out = capsys.readouterr()
-    lines = out.out.splitlines()
-    assert lines[0] == SPACE
-    assert lines[1].startswith("Authorization: Basic ")
-    assert lines[2] == SPACE_HOST
-    assert FAKE_TOKEN not in caplog.text + out.err + lines[0]
+    assert made["token"] == FAKE_TOKEN  # the library authenticates; the token is never an argv/echo
+    api.upload_folder.assert_called_once()
+    kwargs = api.upload_folder.call_args.kwargs
+    assert kwargs["repo_id"] == SPACE and kwargs["repo_type"] == "space"
+    assert kwargs["folder_path"] == str(tmp_path)
+    assert kwargs["delete_patterns"] == "*"
+    assert kwargs["commit_message"] == "deploy v1"
+    assert out.out.splitlines() == [SPACE_HOST]
+    assert FAKE_TOKEN not in caplog.text + out.err + out.out
 
 
-def test_prepare_deploy_refuses_public_exit_2(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_upload_deploy_refuses_public_exit_2_and_uploads_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
     api = _hf_api(private=False)
     monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
     monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
     monkeypatch.setenv("HF_SPACE_ID", SPACE)
-    assert smoke.main(["--prepare-deploy"]) == 2
+    assert smoke.main(["--upload-deploy", str(tmp_path), "--message", "m"]) == 2
+    api.upload_folder.assert_not_called()
     assert capsys.readouterr().out == ""
 
 
-def test_prepare_deploy_without_token_exit_2(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_upload_deploy_without_token_exit_2(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr(smoke, "get_token", lambda: None)
     monkeypatch.setenv("HF_SPACE_ID", SPACE)
-    assert smoke.main(["--prepare-deploy"]) == 2
+    assert smoke.main(["--upload-deploy", str(tmp_path), "--message", "m"]) == 2
+
+
+def test_upload_deploy_failure_never_leaks_the_token(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    api = _hf_api(private=True)
+    api.upload_folder.side_effect = RuntimeError(f"bad {FAKE_TOKEN}")
+    monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    assert smoke.main(["--upload-deploy", str(tmp_path), "--message", "m"]) == 2
+    out = capsys.readouterr()
+    assert FAKE_TOKEN not in out.out + out.err and "RuntimeError" in out.err
 
 
 # --- tabs (M0 S4) --------------------------------------------------------------------------------

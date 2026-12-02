@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Export a clean tree of a commit/tag and force-push it to the private HF Docker Space.
+# Export a clean tree of a commit/tag and ship it to the private HF Docker Space as ONE
+# HfApi.upload_folder(..., delete_patterns="*") commit (the Space becomes an exact copy).
 # See SPEC §13 "Deploy". Usage: [TAG=<tag>] scripts/deploy_space.sh [--dry-run]
 #   --dry-run (or DRY_RUN=1): build the export only (no network, no token), print and keep its path.
 # HF_SPACE_ID comes from the environment, else the local env file (parsed by scripts/smoke.py).
-# The token never appears in argv, output or the throwaway repo's .git/config.
+# The token comes from huggingface_hub (get_token) inside smoke.py; it never appears in argv or output.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,7 +20,8 @@ for arg in "$@"; do
   esac
 done
 
-# data/samples is not exported: HF rejects binaries in a plain git push (ADR-009)
+# data/samples/*.mp3 are added below: upload_folder (Xet) takes binaries, a plain git remote push does not
+# (ADR-009 addendum, SPEC §13 Deploy). Nothing else under data/ is exported.
 ALLOW=(src app.py pyproject.toml requirements.lock README.md LICENSE Dockerfile .dockerignore)
 
 cd "$ROOT"
@@ -39,6 +41,14 @@ for p in "${ALLOW[@]}"; do
   if git cat-file -e "${ref}:${p}" 2>/dev/null; then present+=("$p"); else echo "skip (absent at $ref): $p" >&2; fi
 done
 git archive "$ref" -- "${present[@]}" | tar -x -C "$export_dir"
+samples=()
+while IFS= read -r f; do [[ "$f" == data/samples/*.mp3 ]] && samples+=("$f"); done \
+  < <(git ls-tree -r --name-only "$ref" -- data/samples)
+if [[ ${#samples[@]} -gt 0 ]]; then
+  git archive "$ref" -- "${samples[@]}" | tar -x -C "$export_dir"
+else
+  echo "skip (absent at $ref): data/samples/*.mp3" >&2
+fi
 printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$version" "$sha" > "$export_dir/BUILD_INFO"
 if [[ -f docs/progress/progress.json ]]; then
   # P11/SPEC 21.4: the deploy copy is untracked, so scan it explicitly before it ships
@@ -69,23 +79,10 @@ REMINDER: from v0.6.0 the Space needs the SESSION_ID_SALT secret (at least 32 ra
 set once in the Space settings and kept stable) or the app will not start. Set it before this push.
 MSG
 
-# 3. confirm the Space is private (creating it if needed), then force-push a throwaway repo
+# 3. confirm the Space is private (creating it if needed), then upload the export as one commit
 rc=0
-prepared="$("$PY" "$SCRIPT_DIR/smoke.py" --prepare-deploy)" || rc=$?
+url="$("$PY" "$SCRIPT_DIR/smoke.py" --upload-deploy "$export_dir" --message "deploy $version")" || rc=$?
 if [[ "$rc" -ne 0 ]]; then exit "$rc"; fi
-space_id="$(sed -n 1p <<<"$prepared")"
-auth_header="$(sed -n 2p <<<"$prepared")"
-url="$(sed -n 3p <<<"$prepared")"
-
-cd "$export_dir"
-git init -q -b main
-git -c user.name=deploy -c user.email=deploy@localhost -c commit.gpgsign=false \
-  add -A
-git -c user.name=deploy -c user.email=deploy@localhost -c commit.gpgsign=false \
-  commit -q -m "deploy $version"
-GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 \
-  GIT_CONFIG_KEY_0="http.https://huggingface.co/.extraHeader" GIT_CONFIG_VALUE_0="$auth_header" \
-  git -c credential.helper= push --force --quiet "https://huggingface.co/spaces/${space_id}" HEAD:main
 
 echo "deployed $version"
 echo "space: $url"

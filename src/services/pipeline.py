@@ -46,7 +46,14 @@ from src.utils.temp_files import cleanup_rolling, default_temp_dir, write_temp
 
 logger = logging.getLogger(__name__)
 
-SAMPLES_DIR = Path(__file__).resolve().parents[2] / "data" / "samples"
+
+def default_samples_dir(module_file: str | Path = __file__) -> Path:
+    """`data/samples` in the source tree, else under the working dir (the installed image)."""
+    in_tree = Path(module_file).resolve().parents[2] / "data" / "samples"
+    return in_tree if in_tree.is_dir() else Path.cwd() / "data" / "samples"
+
+
+SAMPLES_DIR = default_samples_dir()
 SAMPLE_SUFFIXES = (".mp3", ".wav", ".flac", ".m4a", ".ogg")
 
 NO_FILE_ERROR = "Please upload an audio file."
@@ -63,6 +70,8 @@ _LIMITS_CALL_ID = "demo-limits"  # audit rows need a call id; a refused request 
 # Sliding window of accepted-call times per `session_id`; in memory, so it resets with the Space.
 _rate_windows: dict[str, deque[float]] = {}
 _rate_lock = threading.Lock()
+# One graph run at a time: shared with services/seed.py, so seeding never overlaps a visitor.
+PIPELINE_LOCK = threading.Lock()
 
 
 def _clock() -> float:
@@ -513,7 +522,8 @@ def process_call(
             "session_id": session_id,
         }
         state.update(initial)
-        _run_graph(workflow, state, stages)
+        with PIPELINE_LOCK:
+            _run_graph(workflow, state, stages)
         pdf_path, json_path = _write_downloads(state)
         result = _build_result(state, db_engine, stages, config)
         return replace(result, pdf_path=pdf_path, json_path=json_path)
