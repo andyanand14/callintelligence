@@ -5,7 +5,7 @@
 ```mermaid
 flowchart TD
     app["app.py (thin entrypoint)"] --> ui["src/ui: Gradio tabs, wiring only"]
-    ui --> services["src/services: process_call, observability, progress"]
+    ui --> services["src/services: process_call, history, observability, seed, progress"]
     services --> graph["src/graph: workflow (StateGraph), edges, state (models)"]
     graph --> agents["src/agents: intake, transcription, summarization, qa_scoring, report"]
     agents --> security["src/security: injection_detector, pii_redactor, audit"]

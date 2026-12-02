@@ -215,8 +215,8 @@ The Analyze tab now runs the call through Whisper and shows two things: a **Tran
   it can download at start-up.
 - Known limitation: on the Space (`APP_ENV=space`) the database lives in `/tmp`, so history and
   the transcription cache are lost on a restart or sleep.
-- The sample dropdown works in local Docker only. Samples on the Space and the seeded demo
-  history arrive in M6 (SPEC v1.36, ADR-020).
+- On the Space the six bundled samples are seeded into History at start-up (mock provider, no
+  LLM calls) and the sample dropdown works there too.
 - The M3 live check does the M0, M1 and M2 checks, then uploads `01_normal.mp3` (Agent and
   Customer lines), `02_pii_card.mp3` (a redaction label and no raw 13-16 digit run),
   `04_injection.mp3` (`failed` with a pattern name) and `01_normal.mp3` again (cached). It prints the

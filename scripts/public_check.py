@@ -65,7 +65,6 @@ ALLOWED_PATHS = (
     "LICENSE",
     "docs/images/*.png",
     "data/samples/*",
-    "scripts/.gitkeep",
     "scripts/version.sh",
     "scripts/deploy_space.sh",
     "scripts/smoke.py",
