@@ -107,9 +107,9 @@ def test_known_key_selects_its_fixture() -> None:
     assert parsed.compliance_flags[0].severity == "critical"
 
 
-def test_03_has_high_flag_with_mmss() -> None:
+def test_03_has_mmss_range_flag() -> None:
     flags = _qa("03_compliance_no_id_check")["compliance_flags"]
-    high = [f for f in flags if f["severity"] == "high"]
+    high = [f for f in flags if f["severity"] == "critical"]
     assert high
     assert re.fullmatch(r"\d{2}:\d{2}(-\d{2}:\d{2})?", high[0]["timestamp_ref"])
     assert "-" in high[0]["timestamp_ref"]
@@ -196,7 +196,7 @@ def test_mock_through_invoke_structured() -> None:
         error_cls=LLMCallError,
     )
     assert isinstance(parsed, QALLMOutput)
-    assert parsed.compliance_flags[0].severity == "high"
+    assert parsed.compliance_flags[0].severity == "critical"
     assert meta["attempts"] == 1
     assert meta["input_tokens"] == 0
     assert meta["output_tokens"] == 0
@@ -217,3 +217,10 @@ def test_fixtures_ship_as_package_data() -> None:
     root = Path(__file__).resolve().parents[2]
     data = tomllib.loads((root / "pyproject.toml").read_text())
     assert "mock_fixtures/*.json" in data["tool"]["setuptools"]["package-data"]["src.utils"]
+
+
+def test_03_flag_is_critical_with_identity_wording() -> None:
+    """M6 S5: 03 now routes to the supervisor; the flag names identity, so the clamp keeps it."""
+    flags = _qa("03_compliance_no_id_check")["compliance_flags"]
+    assert [f["severity"] for f in flags] == ["critical"]
+    assert "identity" in flags[0]["description"].lower()

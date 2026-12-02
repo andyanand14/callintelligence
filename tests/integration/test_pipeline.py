@@ -434,15 +434,66 @@ def test_pipeline_logs_start_and_finish_without_pii(
     )  # fmt: skip
     assert result.status == "completed"
     lines = [r.getMessage() for r in caplog.records if r.name == "src.services.pipeline"]
-    assert lines[0] == "pipeline start"
+    assert re.fullmatch(r"pipeline start: run_id=[0-9a-f]{12}", lines[0]), lines[0]
     finish = [m for m in lines if m.startswith("pipeline finished:")]
     assert len(finish) == 1
     assert re.fullmatch(
-        r"pipeline finished: call_id=[0-9a-f-]{36} status=completed duration=\d+\.\d\ds", finish[0]
+        r"pipeline finished: run_id=[0-9a-f]{12} call_id=[0-9a-f-]{36} status=completed "
+        r"duration=\d+\.\d\ds",
+        finish[0],
     ), finish[0]
     assert result.call_id and result.call_id in finish[0]
     for value in (*planted, "01_normal", "raw-session-hash-77"):
         assert value not in caplog.text
+
+
+def test_start_and_finish_share_run_id(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """REQ-OBS-04: one run id ties the start line, the intake line and the finish line (P10)."""
+    _whisper(monkeypatch)
+    caplog.set_level(logging.INFO)
+    result = _call(SAMPLES / "01_normal.mp3", db_engine)
+    assert result.status == "completed"
+
+    def run_ids(logger_name: str, prefix: str) -> list[str]:
+        return [
+            m.group(1)
+            for r in caplog.records
+            if r.name == logger_name
+            and (m := re.search(rf"^{prefix}.*?run_id=([0-9a-f]+)", r.getMessage()))
+        ]
+
+    start = run_ids("src.services.pipeline", "pipeline start")
+    intake = run_ids("src.agents.intake", "intake step")
+    finish = run_ids("src.services.pipeline", "pipeline finished")
+    assert len(start) == len(intake) == len(finish) == 1
+    assert start == intake == finish
+    assert len(start[0]) == 12
+
+
+def test_run_ids_differ_between_runs(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    _whisper(monkeypatch)
+    caplog.set_level(logging.INFO, logger="src.services.pipeline")
+    _call(SAMPLES / "01_normal.mp3", db_engine)
+    _call(SAMPLES / "01_normal.mp3", db_engine)
+    ids = [
+        m.group(1)
+        for r in caplog.records
+        if (m := re.search(r"pipeline start: run_id=(\w+)", r.getMessage()))
+    ]
+    assert len(ids) == 2 and ids[0] != ids[1]
+
+
+def test_mock_03_routes_to_supervisor(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> None:
+    """M6 S5: the 03 fixture's flag is critical (identity wording survives the clamp)."""
+    _whisper(monkeypatch)
+    result = _call(SAMPLES / "03_compliance_no_id_check.mp3", db_engine)
+    assert result.status == "flagged_for_review", result.reason
+    assert result.critical_flag is True
+    assert result.audit_actions[-1] == "flagged_for_review"
 
 
 def test_pipeline_logs_a_precheck_rejection_without_the_filename(

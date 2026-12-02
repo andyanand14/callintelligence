@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.41 · 2026-12-01 |
+| **Version** | 1.42 · 2026-12-01 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -292,7 +292,7 @@ Models are added to `state.py` by the milestone that first needs them: `AudioInp
 | `QAScoreResult` | `call_id`, `professionalism`, `empathy`, `problem_resolution`, `compliance`, `communication_clarity` (each `QADimensionScore`), `compliance_flags: list[ComplianceFlag]`, `overall_score: float (ge=1, le=5)` |
 | `CallReport` | `call_id`, `status`, `intake`, `transcription \| None` (a failed intake has none; ADR-012), `summary \| None`, `qa \| None`, `error \| None`, `processing_seconds: float`, `created_at: datetime`, `trace_id: str \| None` |
 
-`PipelineState` is a `TypedDict, total=False` with the keys `session_id` (str \| None, REQ-SEC-06), `audio_input`, `intake`, `transcription`, `injection_matches`, `redacted` (bool from M5: `pii_redact_step` sets it and replaces `transcription` with the redacted copy, ADR-020), `started_at` (float, `time.monotonic()` set by `process_call`, for `processing_seconds`; M5), `summary`, `qa_scores`, `report`, `error`, `status`. `injection_matches`, `redacted` and `started_at` go beyond [MF]'s key list, which is allowed because state is a superset.
+`PipelineState` is a `TypedDict, total=False` with the keys `session_id` (str \| None, REQ-SEC-06), `audio_input`, `intake`, `transcription`, `injection_matches`, `redacted` (bool from M5: `pii_redact_step` sets it and replaces `transcription` with the redacted copy, ADR-020), `started_at` (float, `time.monotonic()` set by `process_call`, for `processing_seconds`; M5), `run_id` (str, `uuid4().hex[:12]` set by `process_call`; correlates the start, intake and finish log lines, REQ-OBS-04; M6), `summary`, `qa_scores`, `report`, `error`, `status`. `injection_matches`, `redacted` and `started_at` go beyond [MF]'s key list, which is allowed because state is a superset.
 
 **LLM-facing models** (not counted in the 14): `SummaryLLMOutput` (= `SummaryResult` minus `call_id`) in `agents/summarization.py`, and `QALLMOutput` (= `QAScoreResult` minus `call_id` and `overall_score`) in `agents/qa_scoring.py`. These are what `with_structured_output` receives, and the mock fixture JSON keys are these class names.
 
@@ -737,6 +737,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.39 | 2026-11-29 | M5 gate fixes: §4.2 two allowed agent imports; §6 `persist_report` signature, `compile_workflow(llm_factory=None)` and `run_workflow` as the only graph entry (it owns the tracing-off guard), `injection_check_step` sets `state["error"]` so REQ-ARC-06 holds in exactly three steps, `process_call` logs pipeline start/finish; §11/REQ-SEC-06 salt ≥ 32 characters on a Space; §17 Gradio debug tracebacks off and `/gradio_api/component_server` bodies capped at 64 KB; §9.2 one severity per issue (missing recording disclosure is `medium`); §13 image code read-only to the app user; §15.1 M5 cumulative live budget (≤ 8 analyses, 16 calls); §21.1 `tests/fixtures/audio/` | Learner-proxy under the learner's autonomous-M5 instruction; M5 review round 1 |
 | 1.40 | 2026-11-30 | M6 plan decisions: §6 rows for `services/seed.py`, `demo_limits`/`estimate_message`, history/observability return shapes; §9.2 Python severity clamp for recording-disclosure flags; §11 `LANGSMITH_UI_URL` (documented in `.env.example`), rate limit as in-memory sliding window; §12 Gradio 5.50 kept with the warning filtered, status message and LangSmith link; §13 seeding in a background thread and deploy via `HfApi.upload_folder(..., delete_patterns="*")` with `data/samples/*.mp3`; §17 download links accepted risk and 1 MB POST cap | Learner "go" on the M6 plan (defaults Q1–Q8), ADR-021, ADR-009 addendum |
 | 1.41 | 2026-12-01 | M6 S1: §6 history/observability services take `config` as a keyword (viewer filter needs `app_env`; detail downloads need `temp_file_max`); `list_calls` rows end with `call_id` (6th field, not displayed) so the UI can open the detail | Orchestrator sync under the learner's M6 "go" (implementation detail, no behaviour change) |
+| 1.42 | 2026-12-01 | M6 S5: §5 `run_id` state key (12 hex chars per `process_call`, on the pipeline start/finish and intake log lines; never a filename or caller, P11) | Orchestrator sync under the learner's M6 "go" (implementation detail) |
 
 ---
 

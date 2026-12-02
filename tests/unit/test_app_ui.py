@@ -317,6 +317,34 @@ def test_body_limit_leaves_other_routes_and_methods_alone() -> None:
     assert client.get("/gradio_api/component_server").status_code != 413
 
 
+def test_post_body_cap_non_upload_routes() -> None:
+    """M6 S5 (SPEC §17): every non-upload POST is capped at 1 MB; unknown length is refused."""
+    client = _served_client(harden=True)
+    over = b"x" * (1024 * 1024 + 1)
+    for path in ("/gradio_api/queue/join", "/gradio_api/run/predict", "/gradio_api/cancel"):
+        assert client.post(path, content=over).status_code == 413, path
+        assert client.post(path, content=b"x" * 1_000_000).status_code != 413, path
+
+    def chunks():
+        yield b"{}"
+
+    assert client.post("/gradio_api/queue/join", content=chunks()).status_code == 413
+
+
+def test_upload_route_not_capped_by_generic_limit() -> None:
+    """`/gradio_api/upload` keeps its own `max_file_size`; the generic cap must not touch it."""
+    client = _served_client(harden=True)
+    files = {"files": ("a.mp3", b"x" * (2 * 1024 * 1024), "audio/mpeg")}
+    assert client.post("/gradio_api/upload", files=files).status_code != 413
+    assert client.post("/gradio_api/upload/", files=files).status_code != 413
+
+
+def test_component_server_keeps_its_64kb_rule_under_the_generic_cap() -> None:
+    client = _served_client(harden=True)
+    assert client.post("/gradio_api/component_server", content=b"x" * 70_000).status_code == 413
+    assert client.post("/gradio_api/queue/join", content=b"x" * 70_000).status_code != 413
+
+
 def test_body_limit_ignores_non_http_scopes() -> None:
     import asyncio
 
@@ -325,7 +353,7 @@ def test_body_limit_ignores_non_http_scopes() -> None:
     async def inner(scope, receive, send):  # noqa: ANN001, ANN202
         seen.append(scope["type"])
 
-    asyncio.run(app_ui.ComponentServerBodyLimit(inner)({"type": "lifespan"}, None, None))
+    asyncio.run(app_ui.RequestBodyLimit(inner)({"type": "lifespan"}, None, None))
     assert seen == ["lifespan"]
 
 

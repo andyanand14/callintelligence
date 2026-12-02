@@ -140,6 +140,14 @@ def intake_step(
             if (value := getattr(audio, name)) is not None
         }
     )
+    # Correlation id from state (explicit, thread-safe; a contextvar would hide the coupling).
+    # P11: id and outcome only, never the filename or caller.
+    logger.info(
+        "intake step: run_id=%s call_id=%s passed=%s",
+        state.get("run_id", "-"),
+        result.call_id,
+        result.validation_passed,
+    )
     update: PipelineState = {"intake": result, "audio_input": masked}
     if not result.validation_passed:
         update["error"] = result.validation_error

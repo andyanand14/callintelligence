@@ -132,3 +132,46 @@ def test_download_paths_are_under_the_app_temp_dir_and_never_the_upload_name(
         assert path.name.endswith(f"_call_{result.call_id}{path.suffix}")
     for path in paths:
         assert UPLOAD_NAME not in path.read_bytes().decode("latin-1")
+
+
+# --- download links are not session-bound: accepted risk, guarded here (SPEC §17, ADR-021 #4) ---
+
+
+def test_download_dir_is_unguessable_hash(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sys_temp: Path
+) -> None:
+    """A served report sits at `<cache>/<64-hex>/<name>`, the hash is salted with a per-install
+    random seed (so it cannot be derived from the bytes), and `delete_cache` removes it.
+
+    Gradio 5.50: `Blocks.move_resource_to_block_cache` (blocks.py:364) -> `save_file_to_cache`
+    (processing_utils.py:221) -> dir = `hash_file` (processing_utils.py:126, seeded sha256 from
+    `get_hash_seed`, utils.py:499); cache root = `get_upload_folder` (utils.py:1340);
+    `delete_files_created_by_app` (route_utils.py:937) removes the tracked copies.
+    """
+    import hashlib
+
+    import gradio as gr
+    from gradio import processing_utils, utils
+    from gradio.route_utils import delete_files_created_by_app
+
+    cache = tmp_path / "gradio-cache"
+    monkeypatch.setenv("GRADIO_TEMP_DIR", str(cache))
+    report = sys_temp / APP_TEMP_DIR_NAME / "x_call_abc.json"
+    report.parent.mkdir()
+    report.write_bytes(generate_report_json(_report()).encode())
+
+    with gr.Blocks() as demo:
+        component = gr.File()
+    served = Path(component.move_resource_to_block_cache(str(report)))
+
+    assert served.parent.parent == cache.resolve()
+    assert re.fullmatch(r"[0-9a-f]{64}", served.parent.name)
+    assert served.name == report.name
+    assert served.parent.name == processing_utils.hash_file(report)
+    # Salted: the directory is not the plain sha256 of the content, and the seed is long and random.
+    assert served.parent.name != hashlib.sha256(report.read_bytes()).hexdigest()
+    seed = utils.get_hash_seed()
+    assert re.fullmatch(r"[0-9a-f]{32,}", seed)
+
+    delete_files_created_by_app(demo, age=None)
+    assert not served.exists()

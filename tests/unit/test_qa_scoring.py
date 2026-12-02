@@ -415,3 +415,52 @@ def test_qa_scoring_never_imports_summarization() -> None:
         a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names
     }
     assert not any(m.startswith("src.agents") for m in names)
+
+
+# --- severity clamp (SPEC §9.2, ADR-021 #6, P3 spirit: Python enforces what routes) ---------
+
+
+def _flag(description: str, severity: str = "critical") -> dict[str, str]:
+    return {"description": description, "severity": severity, "timestamp_ref": "00:10"}
+
+
+def _severities(flags: list[dict[str, str]]) -> list[str]:
+    llm, _ = scripted(ok(_output(flags=flags)))
+    result = run_qa_scoring(BASIC, _summary(), llm, config=_cfg())
+    return [f.severity for f in result.compliance_flags]
+
+
+def test_recording_disclosure_never_critical(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="src.agents.qa_scoring")
+    flags = [_flag("The agent skipped the recording disclosure at the start of the call")]
+    assert _severities(flags) == ["medium"]
+    assert "severity clamp: lowered=1" in caplog.text
+    assert "recording disclosure" not in caplog.text  # count only, never the text (P11)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Recording notice skipped and the agent read the full card number aloud",
+        "Missing recording disclosure; account shared before identity verification",
+        "The call was recorded and the caller's SSN was asked for",
+        "Recording was not announced and a password was spoken in the open",
+        "Account details shared with no identity check",
+    ],
+)
+def test_clamp_keeps_identity_critical(description: str) -> None:
+    assert _severities([_flag(description)]) == ["critical"]
+
+
+def test_clamp_only_touches_critical_flags() -> None:
+    flags = [
+        _flag("Recording disclosure skipped", "high"),
+        _flag("Recording disclosure skipped", "low"),
+    ]
+    assert _severities(flags) == ["high", "low"]
+
+
+def test_clamp_logs_nothing_when_nothing_lowered(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="src.agents.qa_scoring")
+    _severities([_flag("Full SSN read aloud")])
+    assert "severity clamp" not in caplog.text

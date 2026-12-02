@@ -24,25 +24,35 @@ QUEUE_MAX_SIZE = 20  # bounded waiting room protects the free Space from pile-up
 # tiny, so anything larger (or of unknown length) is refused before Gradio reads it.
 COMPONENT_SERVER_PATH = "/gradio_api/component_server"
 MAX_COMPONENT_BODY_BYTES = 64 * 1024
+# Every other POST except the upload route carries small JSON (queue join, run, cancel). The upload
+# route is capped by `max_file_size` (launch option), so it is exempt here (SPEC §17, M6).
+UPLOAD_PATH = "/gradio_api/upload"
+MAX_POST_BODY_BYTES = 1024 * 1024
 
 
-class ComponentServerBodyLimit:
-    """ASGI middleware: 413 for a POST to the component server without a small `Content-Length`."""
+class RequestBodyLimit:
+    """ASGI middleware: 413 for a POST whose `Content-Length` is missing or over its route's cap.
+
+    64 KB for the component server, 1 MB for every other route, none for the upload route.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope["type"] == "http"
-            and scope["method"] == "POST"
-            and scope["path"].rstrip("/").endswith(COMPONENT_SERVER_PATH)
-        ):
-            length = Headers(scope=scope).get("content-length", "")
-            if not length.isdigit() or int(length) > MAX_COMPONENT_BODY_BYTES:
-                response = PlainTextResponse("Request body too large.", status_code=413)
-                await response(scope, receive, send)
-                return
+        if scope["type"] == "http" and scope["method"] == "POST":
+            path = scope["path"].rstrip("/")
+            if not path.endswith(UPLOAD_PATH):
+                cap = (
+                    MAX_COMPONENT_BODY_BYTES
+                    if path.endswith(COMPONENT_SERVER_PATH)
+                    else MAX_POST_BODY_BYTES
+                )
+                length = Headers(scope=scope).get("content-length", "")
+                if not length.isdigit() or int(length) > cap:
+                    response = PlainTextResponse("Request body too large.", status_code=413)
+                    await response(scope, receive, send)
+                    return
         await self.app(scope, receive, send)
 
 
@@ -51,7 +61,7 @@ def launch_options(config: Config) -> dict[str, object]:
     return {
         "max_file_size": f"{config.max_file_size_mb}mb",
         "show_error": False,
-        "app_kwargs": {"middleware": [Middleware(ComponentServerBodyLimit)]},
+        "app_kwargs": {"middleware": [Middleware(RequestBodyLimit)]},
     }
 
 

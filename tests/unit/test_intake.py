@@ -460,3 +460,19 @@ def test_intake_audit_failure_never_fails_the_step(
         db_engine=db_engine,
     )
     assert bad["intake"].validation_passed is False and bad["error"]
+
+
+def test_intake_step_logs_the_run_id_from_state(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="src.agents.intake")
+    intake_step(
+        {"audio_input": _wav(), "run_id": "abc123def456"}, config=load_config({}, dotenv=False)
+    )
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("intake step")]
+    assert len(lines) == 1 and "run_id=abc123def456" in lines[0]
+    assert "filename" not in lines[0] and "caller" not in lines[0]
+
+
+def test_intake_step_without_a_run_id_logs_a_dash(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="src.agents.intake")
+    intake_step({"audio_input": _wav()}, config=load_config({}, dotenv=False))
+    assert any("run_id=-" in r.getMessage() for r in caplog.records)

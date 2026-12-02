@@ -942,16 +942,17 @@ def test_call_01_mock_has_summary_qa_and_formula_overall(
     assert "Critical compliance flag" not in text
 
 
-def test_call_03_mock_shows_a_high_flag_with_a_range(
+def test_call_03_mock_shows_a_critical_flag_with_a_range(
     monkeypatch: pytest.MonkeyPatch, db_engine, temp_paths: list[Path]
 ) -> None:
     _use_model(monkeypatch, DIALOGUE)
     view = _process(
         SAMPLES / "03_compliance_no_id_check.mp3", config=_config(), db_engine=db_engine
     )
-    assert view.status == "completed"
-    assert re.search(r"🔶 \*\*high\*\* \(\d\d:\d\d", view.qa_md)
-    assert view.critical_flag is False
+    # M6 S5: the fixture's flag is critical (identity wording), so 03 now goes to the supervisor.
+    assert view.status == "flagged_for_review"
+    assert re.search(r"🔴 \*\*critical\*\* \(\d\d:\d\d", view.qa_md)
+    assert view.critical_flag is True
 
 
 def test_call_05_mock_is_flagged_for_review_with_the_critical_note(

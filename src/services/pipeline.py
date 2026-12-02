@@ -16,6 +16,7 @@ import math
 import re
 import threading
 import time
+import uuid
 from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
@@ -502,7 +503,10 @@ def process_call(
     stages: dict[str, float] = {}
     state: PipelineState = {}
     started = time.monotonic()
-    logger.info("pipeline start")  # no call id yet; nothing about the upload (P11)
+    run_id = uuid.uuid4().hex[:12]  # correlates start, intake and finish lines (REQ-OBS-04)
+    logger.info(
+        "pipeline start: run_id=%s", run_id
+    )  # no call id yet; nothing about the upload (P11)
     try:
         session_id = _session_id(config, session_hash)
         refusal = demo_limits(db_engine, config, session_id)  # before any graph run (SEC-06)
@@ -520,6 +524,7 @@ def process_call(
             "status": "processing",
             "started_at": time.monotonic(),
             "session_id": session_id,
+            "run_id": run_id,
         }
         state.update(initial)
         with PIPELINE_LOCK:
@@ -534,7 +539,8 @@ def process_call(
         intake = state.get("intake")
         # P10: id, status and duration only; never the filename, caller, transcript or session.
         logger.info(
-            "pipeline finished: call_id=%s status=%s duration=%.2fs",
+            "pipeline finished: run_id=%s call_id=%s status=%s duration=%.2fs",
+            run_id,
             intake.call_id if intake is not None else "none",
             state.get("status", "unknown"),
             time.monotonic() - started,

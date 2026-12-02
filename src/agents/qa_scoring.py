@@ -11,6 +11,7 @@ P11: logs carry counts, token numbers and class names only, never transcript or 
 
 import functools
 import logging
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -20,7 +21,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, create_model
 
-from src.graph.state import QAScoreResult, SummaryResult, TranscriptionResult
+from src.graph.state import ComplianceFlag, QAScoreResult, SummaryResult, TranscriptionResult
 from src.utils.config import Config, load_config
 from src.utils.formatters import format_llm_summary, format_llm_transcript
 from src.utils.llm_factory import LLMCallError, get_llm, invoke_structured
@@ -67,6 +68,32 @@ QALLMOutput = create_model(  # type: ignore[call-overload]
 )
 
 
+# SPEC §9.2 / ADR-021 #6: a missing recording disclosure is `medium`, never `critical`. The prompt
+# says so; this enforces it, because `critical` routes the call to the supervisor node.
+_DISCLOSURE_RE = re.compile(r"\brecord(?:ing|ed|ings)\b", re.IGNORECASE)
+_SERIOUS_RE = re.compile(
+    r"identity|verif|\bcards?\b|\bssn\b|social security|password|passcode|\bpin\b",
+    re.IGNORECASE,
+)
+
+
+def clamp_severities(flags: list[ComplianceFlag]) -> tuple[list[ComplianceFlag], int]:
+    """Lower `critical` to `medium` for recording-disclosure flags naming no serious term."""
+    out: list[ComplianceFlag] = []
+    lowered = 0
+    for flag in flags:
+        text = flag.description
+        if (
+            flag.severity == "critical"
+            and _DISCLOSURE_RE.search(text)
+            and not _SERIOUS_RE.search(text)
+        ):
+            flag = flag.model_copy(update={"severity": "medium"})
+            lowered += 1
+        out.append(flag)
+    return out, lowered
+
+
 class QAScoringError(LLMCallError):
     """The QA score could not be produced (retries used up, or a non-retryable failure)."""
 
@@ -109,6 +136,10 @@ def run_qa_scoring(
     )
     # exclude: a value the provider or a fake smuggled in must never reach the result.
     data = parsed.model_dump(exclude={"overall_score", "call_id"})
+    flags, lowered = clamp_severities(parsed.compliance_flags)
+    data["compliance_flags"] = flags
+    if lowered:
+        logger.info("severity clamp: lowered=%d", lowered)  # count only (P11)
     overall = compute_overall(parsed)
     logger.debug("overall recomputed in python")
     return QAScoreResult(call_id=transcript.call_id, **data, overall_score=overall)

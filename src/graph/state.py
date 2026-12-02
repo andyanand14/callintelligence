@@ -211,6 +211,7 @@ class PipelineState(TypedDict, total=False):
     """LangGraph state; every node returns a partial update."""
 
     session_id: str | None
+    run_id: str  # uuid4 hex[:12], correlates one run's log lines (REQ-OBS-04); not stored
     audio_input: AudioInput
     intake: IntakeResult
     transcription: TranscriptionResult

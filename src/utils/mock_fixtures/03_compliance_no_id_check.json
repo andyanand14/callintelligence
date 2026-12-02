@@ -51,7 +51,7 @@
     "compliance_flags": [
       {
         "description": "Account details disclosed before identity verification",
-        "severity": "high",
+        "severity": "critical",
         "timestamp_ref": "00:25-00:55"
       }
     ]
