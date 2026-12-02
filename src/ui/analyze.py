@@ -4,6 +4,8 @@ Wiring only: the compiled workflow and the engine arrive from `app.py` and go st
 `process_call`; the Gradio session hash is passed on and hashed there (P11).
 """
 
+from typing import Any
+
 import gradio as gr
 from gradio.events import Dependency
 from langgraph.graph.state import CompiledStateGraph
@@ -43,7 +45,16 @@ def build_analyze_tab(
             result.json_path,
         )
 
+    def show(audio_path: str | None) -> dict[str, Any]:
+        return gr.update(value=pipeline.processing_message(audio_path), visible=True)
+
+    def hide() -> dict[str, Any]:
+        return gr.update(visible=False)
+
     with gr.Tab("Analyze") as tab:
+        banner = pipeline.demo_banner(config)
+        if banner:
+            gr.Markdown(banner)
         audio = gr.Audio(type="filepath", sources=["upload", "microphone"], label="Call audio")
         picker = gr.Dropdown(
             choices=samples, label="Or pick a sample call", value=None, visible=bool(samples)
@@ -51,6 +62,7 @@ def build_analyze_tab(
         caller = gr.Textbox(label="Caller ID (optional)", value=None)
         dept = gr.Textbox(label="Department (optional)", value=None)
         button = gr.Button("Analyze Call", variant="primary")
+        processing = gr.Markdown(visible=False, elem_id="processing-status")
         transcript = gr.Textbox(
             label="Transcript (PII redacted)", lines=15, show_copy_button=True, interactive=False
         )
@@ -62,10 +74,14 @@ def build_analyze_tab(
             pdf_file = gr.File(label="PDF report", interactive=False)
             json_file = gr.File(label="JSON report", interactive=False)
         picker.change(lambda path: path, inputs=picker, outputs=audio, api_name=False)
-        analyzed = button.click(
-            analyze,
-            inputs=[audio, caller, dept],
-            outputs=[transcript, status, summary, qa, pdf_file, json_file],
-            api_name="analyze",
+        analyzed = (
+            button.click(show, inputs=audio, outputs=processing, api_name=False)
+            .then(
+                analyze,
+                inputs=[audio, caller, dept],
+                outputs=[transcript, status, summary, qa, pdf_file, json_file],
+                api_name="analyze",
+            )
+            .then(hide, outputs=processing, api_name=False)
         )
     return tab, analyzed

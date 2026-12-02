@@ -392,7 +392,9 @@ def test_history_refreshes_on_tab_select_button_and_after_analyze() -> None:
     tab = _by_label(demo, "All MP3 History")
     analyze = [d for d in _deps(demo) if d["api_name"] == "analyze"]
     assert len(analyze) == 1
-    after = _fires_into(demo, analyze)
+    hide = _fires_into(demo, analyze)  # S3: `.click(show).then(analyze).then(hide)`
+    assert len(hide) == 1
+    after = _fires_into(demo, hide)
     assert len(after) == 1 and table._id in after[0]["outputs"]
     assert after[0]["api_name"] is False
     assert len(_targeting(demo, tab, "select")) == 1
@@ -408,3 +410,45 @@ def test_banner_only_on_space() -> None:
     assert not any(banner in v for v in _markdown_values(local))
     space = build_demo(INFO, _cfg(False, APP_ENV="space", SESSION_ID_SALT="s" * 32))
     assert any(banner in v for v in _markdown_values(space))
+
+
+def _processing_block(demo):
+    return next(
+        b
+        for b in demo.blocks.values()
+        if type(b).__name__ == "Markdown" and getattr(b, "elem_id", None) == "processing-status"
+    )
+
+
+def test_processing_status_shown_then_analyze_then_hidden() -> None:
+    demo = build_demo(INFO, _cfg(False))
+    status = _processing_block(demo)
+    assert status.visible is False
+    button = next(
+        b
+        for b in demo.blocks.values()
+        if type(b).__name__ == "Button" and b.value == "Analyze Call"
+    )
+    show = _targeting(demo, button, "click")
+    assert len(show) == 1 and status._id in show[0]["outputs"] and show[0]["api_name"] is False
+    analyze = _fires_into(demo, show)
+    assert len(analyze) == 1 and analyze[0]["api_name"] == "analyze"
+    hide = _fires_into(demo, analyze)
+    assert len(hide) == 1 and status._id in hide[0]["outputs"]
+
+
+def test_show_and_hide_handlers_delegate() -> None:
+    demo = build_demo(INFO, _cfg(False))
+    status = _processing_block(demo)
+    deps = [d for d in _deps(demo) if status._id in d["outputs"]]
+    fns = [demo.fns[d["id"]].fn for d in deps]
+    shown = fns[0](None)
+    assert shown["visible"] is True and "Do not refresh" in shown["value"]
+    assert fns[1]()["visible"] is False
+
+
+def test_analyze_demo_banner_only_on_space() -> None:
+    text = "Demo — do not upload real calls; storage resets on restart"
+    assert not any(text in v for v in _markdown_values(build_demo(INFO, _cfg(False))))
+    space = build_demo(INFO, _cfg(False, APP_ENV="space", SESSION_ID_SALT="s" * 32))
+    assert any(text in v for v in _markdown_values(space))

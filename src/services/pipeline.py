@@ -12,23 +12,27 @@ and logs carry the exception class only: no path, filename, bytes or message (P1
 import hashlib
 import hmac
 import logging
+import math
 import re
+import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from langgraph.graph.state import CompiledStateGraph
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, or_, select
 
 from src.agents.intake import intake_step
 from src.agents.report import error_step, generate_report_json, generate_report_pdf
 from src.agents.transcription import _get_whisper_model
-from src.database.connection import get_engine, init_db
+from src.database.connection import get_engine, init_db, session_scope
+from src.database.models import AuditLogEntry
 from src.graph.state import AudioInput, IntakeResult, PipelineState
 from src.graph.workflow import compile_workflow, run_workflow
-from src.security.audit import list_actions
+from src.security.audit import list_actions, log_best_effort
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
@@ -48,6 +52,22 @@ SAMPLE_SUFFIXES = (".mp3", ".wav", ".flac", ".m4a", ".ogg")
 NO_FILE_ERROR = "Please upload an audio file."
 UNREADABLE_ERROR = "Could not read the uploaded file."
 GENERIC_ERROR = "Something went wrong while analysing the file. Please try another file."
+
+
+CAP_MESSAGE = "Demo quota reached, try tomorrow"
+RATE_LIMIT_MESSAGE = "Too many analyses in a minute. Please wait a moment and try again."
+DEMO_BANNER = "Demo — do not upload real calls; storage resets on restart"
+_RATE_WINDOW_SECONDS = 60.0
+_LIMITS_CALL_ID = "demo-limits"  # audit rows need a call id; a refused request has none
+
+# Sliding window of accepted-call times per `session_id`; in memory, so it resets with the Space.
+_rate_windows: dict[str, deque[float]] = {}
+_rate_lock = threading.Lock()
+
+
+def _clock() -> float:
+    """Monotonic seconds for the rate window; tests patch this instead of sleeping."""
+    return time.monotonic()
 
 
 @dataclass(frozen=True)
@@ -285,6 +305,74 @@ def viewer_session_id(config: Config, session_hash: str | None) -> str | None:
     return _session_id(config, session_hash)
 
 
+def estimate_message(duration_seconds: float) -> str:
+    """The status text shown while a call runs: `ceil(10 + 1.0 x seconds)` (REQ-UI-04, §6)."""
+    return f"Processing… est. ~{math.ceil(10 + 1.0 * duration_seconds)} s. Do not refresh."
+
+
+def processing_message(audio_path: str | Path | None) -> str:
+    """`estimate_message` for the upload's duration; the base estimate if it can't be read."""
+    return estimate_message(analyze_audio(audio_path).duration_seconds or 0.0)
+
+
+def demo_banner(config: Config) -> str:
+    """The Analyze-tab demo banner (REQ-SEC-06); empty off the Space."""
+    return DEMO_BANNER if config.app_env == "space" else ""
+
+
+def _rate_limited(session_id: str, limit: int) -> bool:
+    """Record this attempt in the session's one-minute window; True when over the limit."""
+    now = _clock()
+    with _rate_lock:
+        window = _rate_windows.setdefault(session_id, deque())
+        while window and now - window[0] >= _RATE_WINDOW_SECONDS:
+            window.popleft()
+        if len(window) >= limit:
+            return True
+        window.append(now)
+        return False
+
+
+def _real_calls_today(engine: Engine) -> int:
+    """`llm_call_made` rows since 00:00 UTC with a session id and a non-mock provider."""
+    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    stmt = select(func.count()).where(
+        AuditLogEntry.action == "llm_call_made",
+        AuditLogEntry.session_id.is_not(None),
+        AuditLogEntry.timestamp >= midnight,
+        or_(AuditLogEntry.details.is_(None), AuditLogEntry.details.not_like('%"mock"%')),
+    )
+    with session_scope(engine) as session:
+        return int(session.scalar(stmt) or 0)
+
+
+def demo_limits(engine: Engine, config: Config, session_id: str | None) -> str | None:
+    """The refusal message when the session is rate limited or the daily cap is spent, else None.
+
+    Active only with a `session_id` (Space + salt, SPEC §11). A refusal writes `rate_limited` or
+    `cap_reached` with counts only (P11) and runs before the graph, so no LLM factory call
+    happens. The cap never blocks the mock provider, which makes no LLM call.
+    """
+    if session_id is None:
+        return None
+    if _rate_limited(session_id, config.rate_limit_per_min):
+        log_best_effort(
+            engine, _LIMITS_CALL_ID, "rate_limited",
+            {"limit_per_min": config.rate_limit_per_min}, session_id,
+        )  # fmt: skip
+        return RATE_LIMIT_MESSAGE
+    if config.llm_provider == "mock":
+        return None
+    count = _real_calls_today(engine)
+    if count >= config.daily_call_cap:
+        log_best_effort(
+            engine, _LIMITS_CALL_ID, "cap_reached",
+            {"cap": config.daily_call_cap, "count": count}, session_id,
+        )  # fmt: skip
+        return CAP_MESSAGE
+    return None
+
+
 def _build_result(
     state: PipelineState, engine: Engine, stages: dict[str, float], config: Config
 ) -> PipelineResult:
@@ -407,6 +495,11 @@ def process_call(
     started = time.monotonic()
     logger.info("pipeline start")  # no call id yet; nothing about the upload (P11)
     try:
+        session_id = _session_id(config, session_hash)
+        refusal = demo_limits(db_engine, config, session_id)  # before any graph run (SEC-06)
+        if refusal is not None:
+            logger.info("pipeline refused by demo limits")
+            return PipelineResult(error=refusal, reason=refusal)
         audio = AudioInput(
             audio_data=data,
             filename=Path(str(audio_path)).name,
@@ -417,7 +510,7 @@ def process_call(
             "audio_input": audio,
             "status": "processing",
             "started_at": time.monotonic(),
-            "session_id": _session_id(config, session_hash),
+            "session_id": session_id,
         }
         state.update(initial)
         _run_graph(workflow, state, stages)

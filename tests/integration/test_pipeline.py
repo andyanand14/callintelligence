@@ -456,3 +456,32 @@ def test_pipeline_logs_a_precheck_rejection_without_the_filename(
     lines = [r.getMessage() for r in caplog.records if r.name == "src.services.pipeline"]
     assert lines == [f"pipeline rejected before intake: {result.error}"]
     assert "secret-caller-name" not in caplog.text
+
+
+# ---- M6 S3: processing status message (REQ-UI-04) ------------------------------------------
+
+
+def test_estimate_message() -> None:
+    assert pipeline.estimate_message(0) == "Processing… est. ~10 s. Do not refresh."
+    assert pipeline.estimate_message(20.0) == "Processing… est. ~30 s. Do not refresh."
+    assert pipeline.estimate_message(20.2) == "Processing… est. ~31 s. Do not refresh."  # ceil
+
+
+def test_processing_message_uses_the_audio_duration(tmp_path: Path) -> None:
+    wav = tmp_path / "call.wav"
+    wav.write_bytes(make_wav_bytes(seconds=5.0))
+    assert pipeline.processing_message(wav) == "Processing… est. ~15 s. Do not refresh."
+
+
+@pytest.mark.parametrize("path", [None, "/nonexistent.wav"])
+def test_processing_message_without_a_readable_file(path: str | None) -> None:
+    """The message still shows (the analysis reports the real error), with the base estimate."""
+    assert pipeline.processing_message(path) == pipeline.estimate_message(0)
+
+
+def test_demo_banner_only_on_the_space() -> None:
+    assert pipeline.demo_banner(_config()) == ""
+    space = _config(APP_ENV="space", SESSION_ID_SALT=SALT)
+    assert pipeline.demo_banner(space) == (
+        "Demo — do not upload real calls; storage resets on restart"
+    )
