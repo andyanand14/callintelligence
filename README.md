@@ -9,8 +9,8 @@ M6: the demo is feature-complete. Besides the whole LangGraph pipeline (speaker-
 PII-redacted transcript, prompt-injection block, LLM summary, five-dimension QA score, supervisor
 routing for critical compliance flags, PDF and JSON reports), the app has a History tab (past
 calls, each with its redacted transcript and downloads), an Observability tab (counts, scores,
-recent audit events, LangSmith status), the public-demo limits (per-session rate limit and a daily
-cap) and demo seeding on the Space. Every call is saved to a SQLite database. Screenshots and the
+recent audit events, LangSmith status), the public-demo limits (per-session and global per-minute rate limits and a
+daily cap) and demo seeding on the Space. Every call is saved to a SQLite database. Screenshots and the
 demo link arrive at M7.
 
 ## Architecture
@@ -104,6 +104,7 @@ The ones you will touch first:
 | `DB_PATH` | `data/calls.db` (`/tmp/calls.db` on a Space) | where call records are stored |
 | `APP_ENV` | `local` | `space` turns on the demo limits, the banner and seeding |
 | `RATE_LIMIT_PER_MIN` | `10` | analyses per session per minute (on the Space) |
+| `RATE_LIMIT_GLOBAL_PER_MIN` | `30` | analyses per minute across all sessions (on the Space) |
 | `DAILY_CALL_CAP` | `100` | real-provider calls per day (on the Space) |
 
 ### Database encryption (optional)

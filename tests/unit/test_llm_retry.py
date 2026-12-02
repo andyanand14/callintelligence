@@ -478,7 +478,7 @@ def test_retry_log_has_class_names_only(caplog: pytest.LogCaptureFixture) -> Non
     llm, _ = scripted(ModelTimeoutError(secret), ok())
     with caplog.at_level(logging.DEBUG):
         run(llm)
-    assert "llm_retry attempt=1 error=ModelTimeoutError wait=1s" in caplog.text
+    assert "llm_retry run_id=- attempt=1 error=ModelTimeoutError wait=1s" in caplog.text
     # Full planted values, not a bare "4111": short substrings collide with timings and ids (#49).
     assert "4111 1111 1111 1111" not in caplog.text and "CUSTOMER SAID" not in caplog.text
 
@@ -494,3 +494,18 @@ def test_raised_message_never_contains_provider_text() -> None:
     assert "123-45-6789" not in str(fast.value)
     assert fast.value.__cause__ is None and fast.value.__suppress_context__
     assert str(exhausted.value) == EXHAUSTED
+
+
+def test_retry_log_carries_the_run_id(caplog: pytest.LogCaptureFixture) -> None:
+    """REQ-OBS-04 (M6 gate): the retry line correlates with the run's other lines."""
+    llm, _ = scripted(ModelTimeoutError("x"), ok())
+    with caplog.at_level(logging.WARNING):
+        run(llm, run_id="a1b2c3d4e5f6")
+    assert "llm_retry run_id=a1b2c3d4e5f6 attempt=1 error=ModelTimeoutError wait=1s" in caplog.text
+
+
+def test_retry_log_without_a_run_id_uses_a_dash(caplog: pytest.LogCaptureFixture) -> None:
+    llm, _ = scripted(ModelTimeoutError("x"), ok())
+    with caplog.at_level(logging.WARNING):
+        run(llm)
+    assert "llm_retry run_id=- attempt=1" in caplog.text

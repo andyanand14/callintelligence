@@ -18,7 +18,7 @@ from src.database.models import CallRecord
 from src.graph.state import CallReport
 from src.utils.config import Config
 from src.utils.formatters import format_qa, format_summary
-from src.utils.pii_patterns import find_pii_spans, replace_pii_spans
+from src.utils.pii_patterns import mask_pii
 from src.utils.temp_files import cleanup_rolling, default_temp_dir, write_temp
 
 logger = logging.getLogger(__name__)
@@ -61,11 +61,6 @@ def viewer_filter(
     return [or_(column.is_(None), column == session_id)]
 
 
-def _safe(text: str) -> str:
-    """Redact PII patterns again on the way out (P1, P11)."""
-    return replace_pii_spans(text, find_pii_spans(text))
-
-
 def _parse(report_json: str | None) -> CallReport | None:
     """The stored report, or None when missing or unreadable (a bad row never breaks History)."""
     if not report_json:
@@ -95,7 +90,7 @@ def list_calls(engine: Engine, session_id: str | None, *, config: Config) -> lis
             rows.append(
                 [
                     record.processed_at.strftime(_TIME_FORMAT),
-                    _safe(record.audio_filename) if record.audio_filename else _NONE,
+                    mask_pii(record.audio_filename) if record.audio_filename else _NONE,
                     record.status,
                     f"{qa.overall_score:.2f}" if qa else _NONE,
                     len(qa.compliance_flags) if qa else 0,
@@ -135,11 +130,11 @@ def get_call_detail(
     return CallDetail(
         call_id=call_id,
         status=status,
-        transcript_text=_safe(transcript),
+        transcript_text=mask_pii(transcript),
         summary_md=format_summary(summary) if summary else None,
         qa_md=format_qa(qa) if qa else None,
         flags=[
-            _safe(f"{f.severity} ({f.timestamp_ref}): {f.description}")
+            mask_pii(f"{f.severity} ({f.timestamp_ref}): {f.description}")
             for f in (qa.compliance_flags if qa else [])
         ],
         pdf_path=pdf_path,

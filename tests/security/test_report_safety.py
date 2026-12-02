@@ -20,8 +20,7 @@ from src.graph.workflow import compile_workflow
 from src.services.pipeline import PipelineResult, process_call
 from src.utils.config import load_config
 from src.utils.temp_files import APP_TEMP_DIR_NAME
-from tests.unit.test_report import _report
-from tests.unit.test_transcription import fake_model, seg
+from tests.helpers import _report, fake_model, seg
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
@@ -60,7 +59,7 @@ def test_pdf_build_in_a_clean_process_opens_no_image() -> None:
         "import PIL.Image as I\n"
         "calls = []\n"
         "I.open = lambda *a, **k: calls.append(1)\n"
-        "from tests.unit.test_report import _report\n"
+        "from tests.helpers import _report\n"
         "from src.agents.report import generate_report_pdf\n"
         "assert generate_report_pdf(_report()).startswith(b'%PDF-')\n"
         "assert calls == [], calls\n"

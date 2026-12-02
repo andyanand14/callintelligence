@@ -102,7 +102,9 @@ def error_step(
             {"reason": reason},
             state.get("session_id"),
         )
-    logger.info("pipeline failed: has_call_id=%s", intake is not None)
+    logger.info(
+        "pipeline failed: run_id=%s has_call_id=%s", state.get("run_id", "-"), intake is not None
+    )
     return out
 
 
@@ -268,6 +270,12 @@ def _finalise(
     else:
         details = {"critical": sum(f.severity == "critical" for f in flags)}
     log_best_effort(db_engine, report.call_id, action, details, state.get("session_id"))
+    logger.info(
+        "report built: run_id=%s call_id=%s status=%s",
+        state.get("run_id", "-"),
+        report.call_id,
+        status,
+    )
     return out
 
 

@@ -20,8 +20,7 @@ from src.graph.state import AudioInput
 from src.graph.workflow import compile_workflow, run_workflow
 from src.utils.config import Config, load_config
 from tests.conftest import RecordingFactory
-from tests.unit.test_cache import patch_model
-from tests.unit.test_transcription import fake_model, seg
+from tests.helpers import fake_model, patch_model, seg
 
 SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
 

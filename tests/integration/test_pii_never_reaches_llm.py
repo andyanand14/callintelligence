@@ -13,7 +13,7 @@ from src.graph.workflow import compile_workflow
 from src.services.pipeline import process_call
 from src.utils.config import load_config
 from tests.conftest import RecordingFactory
-from tests.unit.test_transcription import fake_model, seg
+from tests.helpers import fake_model, seg
 
 MP3 = Path(__file__).resolve().parents[2] / "data" / "samples" / "01_normal.mp3"
 PLANTED = ["123-45-6789", "4111 1111 1111 1111", "jane.doe@example.com", "555-123-4567"]

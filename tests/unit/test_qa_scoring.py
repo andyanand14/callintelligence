@@ -452,6 +452,35 @@ def test_clamp_keeps_identity_critical(description: str) -> None:
     assert _severities([_flag(description)]) == ["critical"]
 
 
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Agent did not give the recording disclosure and changed the account address without "
+        "authenticating the caller",
+        "Call recorded without notice and the mailing address on the account was updated without "
+        "any checks",
+        "No recording disclosure; account details changed without any checks",
+        "Address changed on the account before the recording notice, caller never authenticated",
+        "The recording disclosure, which the agent says is required by law, was skipped",
+        "Recording notice is legally mandatory here and was never given",
+    ],
+)
+def test_clamp_keeps_combined_account_and_legal_violations_critical(description: str) -> None:
+    """Fail-safe (M6 gate): a false critical only adds a review, a false medium hides one."""
+    assert _severities([_flag(description)]) == ["critical"]
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "The agent never said the call is recorded",
+        "No recording disclosure was given at the start of the call",
+    ],
+)
+def test_clamp_still_lowers_a_pure_disclosure_flag(description: str) -> None:
+    assert _severities([_flag(description)]) == ["medium"]
+
+
 def test_clamp_only_touches_critical_flags() -> None:
     flags = [
         _flag("Recording disclosure skipped", "high"),

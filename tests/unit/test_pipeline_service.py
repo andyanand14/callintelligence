@@ -33,7 +33,7 @@ from src.services.pipeline import (
 )
 from src.utils.audio import PROPERTIES_ERROR, size_error
 from src.utils.config import Config, load_config
-from tests.unit.test_transcription import fake_model, seg
+from tests.helpers import fake_model, seg
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "data" / "samples"
@@ -229,7 +229,7 @@ def test_truncated_flac_gives_properties_error_not_exception(tmp_path: Path) -> 
 
 
 def _long_wav(extra: int = 0) -> bytes:
-    from tests.unit.test_audio import wav_claiming
+    from tests.helpers import wav_claiming
 
     return wav_claiming(70 * 60, extra=extra)  # header claims 70 minutes
 

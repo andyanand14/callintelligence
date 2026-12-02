@@ -95,3 +95,8 @@ def replace_pii_spans(text: str, spans: list[tuple[int, int, str]]) -> str:
     for start, end, key in sorted(spans, reverse=True):
         text = text[:start] + placeholder(key) + text[end:]
     return text
+
+
+def mask_pii(text: str) -> str:
+    """Redact PII patterns again on the way out (History, Observability; P1, P11)."""
+    return replace_pii_spans(text, find_pii_spans(text))

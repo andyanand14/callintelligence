@@ -7,12 +7,12 @@ from src.graph.workflow import compile_workflow
 from src.services import history, pipeline
 from src.services.pipeline import process_call
 from src.utils.config import load_config
-from tests.integration.test_pipeline import SALT, SAMPLES, _whisper
+from tests.helpers import SALT, SAMPLES, _whisper
 
 
 def test_session_scope(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> None:
     _whisper(monkeypatch)
-    pipeline._rate_windows.clear()
+    pipeline.reset_rate_windows()
     config = load_config(
         {"LLM_PROVIDER": "mock", "APP_ENV": "space", "SESSION_ID_SALT": SALT}, dotenv=False
     )

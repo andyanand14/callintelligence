@@ -54,6 +54,7 @@ def run_summarization(
     on_retry: Callable[[int, str], None] | None = None,
     *,
     config: Config | None = None,
+    run_id: str | None = None,
 ) -> SummaryResult:
     """Summarize a (redacted) transcript. Raises ``SummarizationError`` on failure."""
     cfg = config or load_config()
@@ -68,6 +69,7 @@ def run_summarization(
         max_retries=cfg.max_retries_per_node if max_retries is None else max_retries,
         error_cls=SummarizationError,
         on_retry=on_retry,
+        run_id=run_id,
     )
     logger.info(
         "summary done attempts=%d in_tokens=%s out_tokens=%s seconds=%.1f",
@@ -118,6 +120,7 @@ def summarize_and_qa_step(
     out: PipelineState = {**state}
 
     sid = state.get("session_id")
+    run_id = state.get("run_id", "-")
 
     def record_retry(attempt: int, error_name: str) -> None:
         log_best_effort(
@@ -144,7 +147,7 @@ def summarize_and_qa_step(
         redacted = state["transcription"]  # pii_redact_step replaced it with the redacted copy
         # An environment variable alone must not switch LangSmith tracing on (OQ6, P11).
         with tracing_context(enabled=config.langchain_tracing_v2):
-            summary = run_summarization(redacted, llm, on_retry=hook, config=config)
+            summary = run_summarization(redacted, llm, on_retry=hook, config=config, run_id=run_id)
             out["summary"] = summary
             log_best_effort(
                 db_engine,
@@ -156,7 +159,7 @@ def summarize_and_qa_step(
                 },
                 sid,
             )
-            qa = run_qa_scoring(redacted, summary, llm, on_retry=hook, config=config)
+            qa = run_qa_scoring(redacted, summary, llm, on_retry=hook, config=config, run_id=run_id)
         out["qa_scores"] = qa
         log_best_effort(
             db_engine,
@@ -171,10 +174,13 @@ def summarize_and_qa_step(
         )
     except LLMCallError as exc:
         logger.error(
-            "summarize_and_qa failed: %s rate_limited=%s", type(exc).__name__, exc.rate_limited
+            "summarize_and_qa failed: run_id=%s %s rate_limited=%s",
+            run_id,
+            type(exc).__name__,
+            exc.rate_limited,
         )
         out["error"] = RATE_LIMITED if exc.rate_limited else str(exc)
     except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
-        logger.error("summarize_and_qa failed: %s", type(exc).__name__)
+        logger.error("summarize_and_qa failed: run_id=%s %s", run_id, type(exc).__name__)
         out["error"] = GENERIC_ANALYSIS_ERROR
     return out

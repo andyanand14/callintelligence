@@ -14,18 +14,13 @@ from src.database.models import AuditLogEntry, CallRecord
 from src.graph.state import QAScoreResult
 from src.services.history import viewer_filter
 from src.utils.config import Config
-from src.utils.pii_patterns import find_pii_spans, replace_pii_spans
+from src.utils.pii_patterns import mask_pii
 
 logger = logging.getLogger(__name__)
 
 RECENT_EVENTS = 20
 _NA = "n/a"
 _TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
-
-
-def _safe(text: str) -> str:
-    """Redact PII patterns again on the way out (P1, P11)."""
-    return replace_pii_spans(text, find_pii_spans(text))
 
 
 def _qa(raw: str | None) -> QAScoreResult | None:
@@ -66,7 +61,7 @@ def get_observability_dashboard(
             .limit(RECENT_EVENTS)
         ).all()
         rows = [
-            [e.timestamp.strftime(_TIME_FORMAT), e.call_id, e.action, _safe(e.details or "")]
+            [e.timestamp.strftime(_TIME_FORMAT), e.call_id, e.action, mask_pii(e.details or "")]
             for e in events
         ]
 

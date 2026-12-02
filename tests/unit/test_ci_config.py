@@ -136,6 +136,14 @@ def test_docker_job_checks_docker_mode_data_volume_smoke_and_restart_persistence
     assert '[ "$seeded" -ge 6 ]' in run and '[ "$before" -gt "$seeded" ]' in run
     assert run.index("-ge 6") < run.index("scripts/smoke.py")
     assert "call_records" in run
+    # M6 gate: a restart on a non-empty volume must not re-seed. The job waits for the skip line,
+    # then requires exactly one "seeded" line across both starts and an unchanged count.
+    restart = run[run.index("docker restart") :]
+    assert "demo seeding skipped: call_records not empty" in restart
+    assert 'grep -c "seeded [0-9]* demo calls"' in restart and '[ "$seed_lines" = "1" ]' in restart
+    assert restart.index("demo seeding skipped") < restart.index('[ "$before" = "$after" ]')
+    # the live-only cap check is stated, so its absence from CI is a decision, not a gap
+    assert "--cap-check is live-only" in run
     cleanup = next(s for s in steps if s.get("if") == "always()" and "Stop" in s["name"])
     assert "docker rm -f" in cleanup["run"] and "docker volume rm" in cleanup["run"]
     assert job["needs"] == "test"

@@ -70,6 +70,9 @@ _LIMITS_CALL_ID = "demo-limits"  # audit rows need a call id; a refused request 
 
 # Sliding window of accepted-call times per `session_id`; in memory, so it resets with the Space.
 _rate_windows: dict[str, deque[float]] = {}
+# One window over all sessions: `session_hash` is client-chosen, so rotating it dodges the
+# per-session window; this one (RATE_LIMIT_GLOBAL_PER_MIN) and the daily cap bound the cost.
+_global_window: deque[float] = deque()
 _rate_lock = threading.Lock()
 # One graph run at a time: shared with services/seed.py, so seeding never overlaps a visitor.
 PIPELINE_LOCK = threading.Lock()
@@ -78,6 +81,18 @@ PIPELINE_LOCK = threading.Lock()
 def _clock() -> float:
     """Monotonic seconds for the rate window; tests patch this instead of sleeping."""
     return time.monotonic()
+
+
+def reset_rate_windows() -> None:
+    """Empty both rate windows (tests; the Space resets them on restart)."""
+    with _rate_lock:
+        _rate_windows.clear()
+        _global_window.clear()
+
+
+def _utcnow() -> datetime:
+    """Wall-clock UTC now for the daily cap's day boundary; tests patch this."""
+    return datetime.now(UTC)
 
 
 @dataclass(frozen=True)
@@ -330,31 +345,44 @@ def demo_banner(config: Config) -> str:
     return DEMO_BANNER if config.app_env == "space" else ""
 
 
-def _rate_limited(session_id: str, limit: int) -> bool:
-    """Record this attempt in the session's one-minute window; True when over the limit."""
+def _expire(window: deque[float], now: float) -> None:
+    while window and now - window[0] >= _RATE_WINDOW_SECONDS:
+        window.popleft()
+
+
+def _rate_limited(session_id: str, limit: int, global_limit: int) -> str | None:
+    """Record this attempt in the one-minute windows; the name of the limit hit, else None.
+
+    The per-session window is checked first, then the global one. A refused attempt is
+    recorded in neither window, so it never extends a wait.
+    """
     now = _clock()
     with _rate_lock:
         for sid in list(_rate_windows):  # drop sessions whose window has fully expired
-            stale = _rate_windows[sid]
-            while stale and now - stale[0] >= _RATE_WINDOW_SECONDS:
-                stale.popleft()
-            if not stale:
+            _expire(_rate_windows[sid], now)
+            if not _rate_windows[sid]:
                 del _rate_windows[sid]
-        window = _rate_windows.setdefault(session_id, deque())
+        _expire(_global_window, now)
+        window = _rate_windows.get(session_id, deque())
         if len(window) >= limit:
-            return True
+            return "session"
+        if len(_global_window) >= global_limit:
+            return "global"
         window.append(now)
-        return False
+        _rate_windows[session_id] = window
+        _global_window.append(now)
+        return None
 
 
 def _real_calls_today(engine: Engine) -> int:
     """`llm_call_made` rows since 00:00 UTC with a session id and a non-mock provider."""
-    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    midnight = _utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    provider = func.json_extract(AuditLogEntry.details, "$.provider")  # written by summarization
     stmt = select(func.count()).where(
         AuditLogEntry.action == "llm_call_made",
         AuditLogEntry.session_id.is_not(None),
         AuditLogEntry.timestamp >= midnight,
-        or_(AuditLogEntry.details.is_(None), AuditLogEntry.details.not_like('%"mock"%')),
+        or_(provider.is_(None), provider != "mock"),
     )
     with session_scope(engine) as session:
         return int(session.scalar(stmt) or 0)
@@ -369,11 +397,14 @@ def demo_limits(engine: Engine, config: Config, session_id: str | None) -> str |
     """
     if session_id is None:
         return None
-    if _rate_limited(session_id, config.rate_limit_per_min):
-        log_best_effort(
-            engine, _LIMITS_CALL_ID, "rate_limited",
-            {"limit_per_min": config.rate_limit_per_min}, session_id,
-        )  # fmt: skip
+    hit = _rate_limited(session_id, config.rate_limit_per_min, config.rate_limit_global_per_min)
+    if hit is not None:
+        details = (
+            {"limit_per_min": config.rate_limit_per_min}
+            if hit == "session"
+            else {"global_limit_per_min": config.rate_limit_global_per_min}
+        )
+        log_best_effort(engine, _LIMITS_CALL_ID, "rate_limited", details, session_id)
         return RATE_LIMIT_MESSAGE
     if config.llm_provider == "mock":
         return None

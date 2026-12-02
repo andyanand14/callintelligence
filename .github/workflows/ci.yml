@@ -169,6 +169,19 @@ jobs:
           [ "$before" -gt "$seeded" ] || { echo "smoke added no call records on top of the $seeded seeded"; exit 1; }
           docker restart "$name" >/dev/null
           wait_ready
+          # The restart must not re-seed the non-empty volume: wait until the seeding thread logs
+          # its skip line, then require exactly one "seeded" line across both starts (docker logs
+          # keeps the pre-restart output) and an unchanged row count.
+          skipped=no
+          for _ in $(seq 1 30); do
+            docker logs "$name" 2>&1 | grep -q "demo seeding skipped: call_records not empty" && { skipped=yes; break; }
+            sleep 2
+          done
+          [ "$skipped" = "yes" ] || { echo "no seeding skip line after restart"; docker logs "$name"; exit 1; }
+          seed_lines=$(docker logs "$name" 2>&1 | grep -c "seeded [0-9]* demo calls" || true)
+          [ "$seed_lines" = "1" ] || { echo "expected one seeding run, saw $seed_lines"; exit 1; }
+          # --cap-check is live-only: it needs a real provider and DAILY_CALL_CAP=1 on the private
+          # Space, run by hand at the M6 gate (SPEC §15 M6); the mock provider never hits the cap.
           after=$(count_records)
           [ "$before" = "$after" ] || { echo "call_records changed across restart: $before -> $after"; exit 1; }
           echo "call_records persisted across restart: $after"

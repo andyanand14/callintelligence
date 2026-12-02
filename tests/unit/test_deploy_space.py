@@ -169,9 +169,10 @@ def test_real_run_reminds_about_the_session_salt_secret_without_reading_secrets(
     repo: Path,
 ) -> None:
     result = _run(repo, env={"HF_SPACE_ID": "not-a-space-id", "SESSION_ID_SALT": "x" * 40})
-    assert (
-        "SESSION_ID_SALT" in result.stderr and "32" in result.stderr and "v0.6.0" in result.stderr
-    )
+    assert "SESSION_ID_SALT" in result.stderr and "32" in result.stderr
+    assert "v0.6.0" not in result.stderr  # every Space deploy needs it now, not "from v0.6.0"
+    # the demo limits are Space variables too (SPEC §11)
+    assert "DAILY_CALL_CAP" in result.stderr and "RATE_LIMIT_GLOBAL_PER_MIN" in result.stderr
     assert "x" * 40 not in result.stdout + result.stderr  # the value is never read or printed
 
 

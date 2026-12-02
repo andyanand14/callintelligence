@@ -214,9 +214,10 @@ flowchart TD
   `SESSION_ID_SALT` (never the raw hash, never the client IP) and stores it on records and audit
   rows. Without a Space and a salt it is `None` and the limits below are off.
 - **Demo limits (SEC-06).** `pipeline.demo_limits` runs before the graph. A per-session sliding
-  window (`RATE_LIMIT_PER_MIN`, in memory, expired entries pruned on each call) and a global daily
-  cap (`DAILY_CALL_CAP`) counted from `llm_call_made` audit rows that have a session id and a
-  non-mock provider. A refusal writes `rate_limited` or `cap_reached` with counts only.
+  window (`RATE_LIMIT_PER_MIN`, in memory, expired entries pruned on each call), a global window
+  over all sessions (`RATE_LIMIT_GLOBAL_PER_MIN`; the client chooses `session_hash`, so only this
+  and the cap bound cost) and a global daily cap (`DAILY_CALL_CAP`) counted from `llm_call_made`
+  audit rows since 00:00 UTC that have a session id and a JSON `provider` other than `mock`. A refusal writes `rate_limited` or `cap_reached` with counts only.
 - **Request body cap.** `ui/app_ui.py` adds a middleware that refuses POST bodies over 1 MB on
   every route except `/gradio_api/upload`, which has its own `max_file_size`.
 - **Seeding.** On `APP_ENV=space` with an empty `call_records`, `services/seed.py` runs the six

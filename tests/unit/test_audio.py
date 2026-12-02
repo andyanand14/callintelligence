@@ -1,7 +1,6 @@
 """Format detection and validation (REQ-AUD-01..03, P4)."""
 
 import hashlib
-import struct
 from pathlib import Path
 
 import pytest
@@ -21,6 +20,7 @@ from src.utils.audio import (
     validate_audio_file,
 )
 from tests.conftest import make_wav_bytes
+from tests.helpers import wav_claiming
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "audio"
@@ -28,22 +28,6 @@ FIXTURES = ROOT / "tests" / "fixtures" / "audio"
 M4A = b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 32
 MP3_SYNC = b"\xff\xfb\x90\x00" + b"\x00" * 100
 MP3_ID3 = b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"\x00" * 50
-
-
-def wav_claiming(seconds: float, rate: int = 8000, extra: int = 0) -> bytes:
-    """A WAV whose header claims `seconds` of audio while the actual bytes are short."""
-    frames = int(seconds * rate)
-    fmt = struct.pack("<HHIIHH", 1, 1, rate, rate, 1, 8)
-    return (
-        b"RIFF"
-        + struct.pack("<I", 36 + frames)
-        + b"WAVEfmt "
-        + struct.pack("<I", 16)
-        + fmt
-        + b"data"
-        + struct.pack("<I", frames)
-        + b"\x00" * extra
-    )
 
 
 def test_exception_type() -> None:

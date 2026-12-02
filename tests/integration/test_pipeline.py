@@ -13,7 +13,6 @@ from unittest.mock import Mock, patch
 import pytest
 from sqlalchemy import Engine, select
 
-import src.agents.transcription as tr
 from src.database.connection import session_scope
 from src.database.models import AuditLogEntry, CallRecord
 from src.graph.workflow import compile_workflow
@@ -21,22 +20,13 @@ from src.services import pipeline
 from src.services.pipeline import GENERIC_ERROR, PipelineResult, create_runtime, process_call
 from src.utils.config import ConfigError, load_config
 from tests.conftest import make_wav_bytes
-from tests.unit.test_transcription import fake_model, seg
+from tests.helpers import DIALOGUE, SALT, SAMPLES, _whisper
 
-SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
-DIALOGUE = ["Thank you for calling.", "I was charged twice.", "Let me check that for you."]
 TERMINAL_ROWS = {"completed", "flagged_for_review", "pipeline_failed"}
-SALT = "unit-test-salt-not-a-secret-" + "0" * 12  # 39 characters: a Space needs >= 32
 
 
 def _config(**extra: str):
     return load_config({"LLM_PROVIDER": "mock", **extra}, dotenv=False)
-
-
-def _whisper(monkeypatch: pytest.MonkeyPatch, texts: list[str] = DIALOGUE):
-    model = fake_model([seg(t, i * 3.0, i * 3.0 + 2) for i, t in enumerate(texts)])
-    monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
-    return model
 
 
 def _call(path: Path | None, engine: Engine, *, config=None, llm_factory=None, **kw):

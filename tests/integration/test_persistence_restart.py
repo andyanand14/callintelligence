@@ -11,7 +11,7 @@ from src.agents.report import compile_report, persist_report
 from src.database.connection import clear_caches, get_engine, init_db, session_scope
 from src.database.models import AuditLogEntry, CallRecord
 from src.security.audit import AuditLogger, list_actions
-from tests.unit.test_report import CALL_ID, _state
+from tests.helpers import CALL_ID, _state
 
 
 def test_records_survive_new_engine(tmp_path: Path) -> None:

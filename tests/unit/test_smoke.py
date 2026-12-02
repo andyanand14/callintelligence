@@ -1680,6 +1680,16 @@ def test_m6_adds_no_analyze_calls_so_the_demo_rate_limit_holds(
     first = FakeM6Api(tmp_path, World())
     assert _m6(monkeypatch, tmp_path, first=first) == 0
     assert len(first.calls) == 10 <= smoke.DEFAULT_RATE_LIMIT_PER_MIN
+    # the global window (all sessions, M6 gate) must leave room for the whole smoke run too
+    assert len(first.calls) < smoke.DEFAULT_RATE_LIMIT_GLOBAL_PER_MIN
+
+
+def test_smoke_rate_limit_constants_match_the_config_defaults() -> None:
+    from src.utils.config import load_config
+
+    config = load_config({}, dotenv=False)
+    assert smoke.DEFAULT_RATE_LIMIT_PER_MIN == config.rate_limit_per_min
+    assert smoke.DEFAULT_RATE_LIMIT_GLOBAL_PER_MIN == config.rate_limit_global_per_min
 
 
 def test_m6_non_space_skips_banner_and_isolation(

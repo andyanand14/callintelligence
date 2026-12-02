@@ -13,6 +13,7 @@ function.
 
 import io
 import os
+import sys
 import tempfile
 import time
 import wave
@@ -28,6 +29,8 @@ from sqlalchemy import Engine
 
 from src.utils.llm_factory import MockChatModel
 
+pytest_plugins = ("pytester",)  # test_warning_filters runs a tiny inner session
+
 # P11: same default as app.py. Tests that build the Gradio demo must not attempt analytics calls
 # (pytest-socket would block them, but the attempt itself is the leak we guard against).
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
@@ -39,6 +42,19 @@ def sleep_calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[float]]:
     calls: list[float] = []
     monkeypatch.setattr(time, "sleep", calls.append)
     yield calls
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_windows() -> Iterator[None]:
+    """The demo rate windows are module state; start and end every test with them empty, so no
+    test's accepted calls count against another's global limit."""
+    pipeline = sys.modules.get("src.services.pipeline")  # only if some test imported it
+    if pipeline is not None:
+        pipeline.reset_rate_windows()
+    yield
+    pipeline = sys.modules.get("src.services.pipeline")
+    if pipeline is not None:
+        pipeline.reset_rate_windows()
 
 
 @pytest.fixture(autouse=True)

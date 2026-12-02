@@ -404,3 +404,22 @@ def test_llm_receives_the_transcription_in_state_which_is_the_redacted_copy(
     summarize_and_qa_step(_state(transcription=redacted), config=_cfg(), llm_factory=llm_factory)
     sent = "\n".join(str(m.content) for call in llm_factory.sent for m in call)
     assert "Thanks for calling." in sent
+
+
+def test_retry_and_failure_lines_carry_the_run_id(
+    db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """REQ-OBS-04 (M6 gate): retry and failure lines name the run; no transcript text (P11)."""
+    rate = ModelRateLimitError("429 " + SECRET_TEXT)
+    llm, _, _ = _scripted([rate, ValueError(SECRET_TEXT)], [_good_qa()])
+    with caplog.at_level(logging.INFO):
+        out = summarize_and_qa_step(
+            _state(run_id="feedc0ffee12"),
+            config=_cfg(MAX_RETRIES_PER_NODE="1"),
+            db_engine=db_engine,
+            llm_factory=lambda **kw: llm,
+        )
+    assert out.get("error")
+    assert "llm_retry run_id=feedc0ffee12 attempt=1" in caplog.text
+    assert "summarize_and_qa failed: run_id=feedc0ffee12" in caplog.text
+    assert "SECRET-MESSAGE-TEXT" not in caplog.text and "4111" not in caplog.text

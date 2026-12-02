@@ -1,5 +1,6 @@
 """REQ-SEC-06: the daily cap through `process_call` (fake non-mock provider, cap=1)."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from src.services import pipeline
 from src.services.pipeline import CAP_MESSAGE, process_call
 from src.utils.config import load_config
 from tests.conftest import RecordingFactory
-from tests.integration.test_pipeline import SALT, SAMPLES, _whisper
+from tests.helpers import SALT, SAMPLES, _whisper
 
 MP3 = SAMPLES / "01_normal.mp3"
 
@@ -36,7 +37,9 @@ def _run(engine: Engine, factory, session_hash: str, **env: str):
 
 def test_daily_cap(monkeypatch: pytest.MonkeyPatch, db_engine: Engine, llm_factory) -> None:
     _whisper(monkeypatch)
-    pipeline._rate_windows.clear()
+    start = datetime.now(UTC)  # "today" fixed at the start: no flake across 00:00 UTC
+    monkeypatch.setattr(pipeline, "_utcnow", lambda: start)
+    pipeline.reset_rate_windows()
     first = _run(db_engine, llm_factory, "viewer-1", DAILY_CALL_CAP="1")
     assert first.status in {"completed", "flagged_for_review"}, first.reason
     calls_after_first = len(llm_factory.calls)
@@ -56,7 +59,7 @@ def test_rate_limit_refuses_before_the_graph(
     monkeypatch: pytest.MonkeyPatch, db_engine: Engine, llm_factory: RecordingFactory
 ) -> None:
     _whisper(monkeypatch)
-    pipeline._rate_windows.clear()
+    pipeline.reset_rate_windows()
     first = _run(db_engine, llm_factory, "v", RATE_LIMIT_PER_MIN="1", DAILY_CALL_CAP="50")
     assert first.error is None
     second = _run(db_engine, llm_factory, "v", RATE_LIMIT_PER_MIN="1", DAILY_CALL_CAP="50")
@@ -66,7 +69,7 @@ def test_rate_limit_refuses_before_the_graph(
 
 def test_limits_do_not_run_for_rejected_uploads(db_engine: Engine) -> None:
     """The precheck comes first, so a missing file never consumes a rate-limit slot."""
-    pipeline._rate_windows.clear()
+    pipeline.reset_rate_windows()
     config = load_config(
         {"LLM_PROVIDER": "mock", "APP_ENV": "space", "SESSION_ID_SALT": SALT}, dotenv=False
     )
@@ -79,3 +82,16 @@ def test_limits_do_not_run_for_rejected_uploads(db_engine: Engine) -> None:
     )
     assert result.error == pipeline.UNREADABLE_ERROR
     assert pipeline._rate_windows == {}
+
+
+def test_global_rate_limit_refuses_rotating_sessions(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine, llm_factory: RecordingFactory
+) -> None:
+    """`session_hash` is client-chosen: a new one per call still meets the global window."""
+    _whisper(monkeypatch)
+    env = {"RATE_LIMIT_GLOBAL_PER_MIN": "1", "DAILY_CALL_CAP": "50"}
+    first = _run(db_engine, llm_factory, "rotate-1", **env)
+    assert first.error is None
+    second = _run(db_engine, llm_factory, "rotate-2", **env)
+    assert second.error == pipeline.RATE_LIMIT_MESSAGE and second.call_id is None
+    assert len(llm_factory.calls) == 1  # the refused call never reached the graph

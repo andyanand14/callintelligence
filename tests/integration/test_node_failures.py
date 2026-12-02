@@ -20,7 +20,7 @@ from src.database.models import AuditLogEntry
 from src.graph.workflow import compile_workflow
 from src.services.pipeline import process_call
 from src.utils.config import load_config
-from tests.unit.test_transcription import fake_model, seg
+from tests.helpers import fake_model, seg
 
 SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
 DIALOGUE = ["Thank you for calling.", "I was charged twice.", "Let me check that for you."]

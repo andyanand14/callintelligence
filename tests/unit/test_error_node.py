@@ -18,7 +18,7 @@ from src.graph.state import (
     TranscriptionSegment,
 )
 from src.security.audit import AuditLogger, list_actions
-from tests.unit.test_transcription import CALL_ID, cfg, intake
+from tests.helpers import CALL_ID, cfg, intake
 
 SSN = "123-45-6789"
 RAW = f"my social is {SSN} please"
@@ -282,3 +282,17 @@ def test_error_step_audit_failure_never_raises(
     monkeypatch.setattr(AuditLogger, "log", lambda *a, **k: 1 / 0)
     out = error_step({"intake": intake(), "error": "x"}, config=cfg(), db_engine=db_engine)
     assert out["status"] == "failed"
+
+
+def test_error_step_terminal_line_carries_the_run_id(caplog: pytest.LogCaptureFixture) -> None:
+    """REQ-OBS-04 (M6 gate): the failure terminal line names the run; no text (P11)."""
+    caplog.set_level(logging.INFO)
+    state = {
+        "intake": intake(),
+        "transcription": transcript(),
+        "error": "x",
+        "run_id": "0123abcd4567",
+    }
+    error_step(state, config=cfg())  # type: ignore[arg-type]
+    assert "pipeline failed: run_id=0123abcd4567 has_call_id=True" in caplog.text
+    assert SSN not in caplog.text

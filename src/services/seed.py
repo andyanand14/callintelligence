@@ -9,7 +9,7 @@ real pipeline output, with the same redaction and audit path (P1, P11).
 import logging
 import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 
@@ -31,13 +31,30 @@ def _is_empty(engine: Engine) -> bool:
         return not session.scalar(select(func.count()).select_from(CallRecord))
 
 
-def seed_demo_data(config: Config, engine: Engine, samples_dir: Path) -> int:
-    """Run each sample (sorted) through the mock graph; return how many were seeded."""
-    if config.app_env != "space" or not _is_empty(engine):
-        return 0
+@dataclass(frozen=True)
+class SeedCounts:
+    """Seeding outcome: `ok` runs ended completed or flagged, `failed` runs ended in the error
+    node (still stored as a record). A sample that raised counts in neither (it is warned)."""
+
+    ok: int = 0
+    failed: int = 0
+
+    @property
+    def seeded(self) -> int:
+        """Runs that stored a call record."""
+        return self.ok + self.failed
+
+
+def seed_demo_data(config: Config, engine: Engine, samples_dir: Path) -> SeedCounts:
+    """Run each sample (sorted) through the mock graph; return the runs counted by outcome."""
+    if config.app_env != "space":
+        return SeedCounts()
+    if not _is_empty(engine):
+        logger.info("demo seeding skipped: call_records not empty")
+        return SeedCounts()
     mock_config = replace(config, llm_provider="mock", session_id_salt=None)
     workflow = compile_workflow(mock_config, engine, llm_factory=partial(get_llm, provider="mock"))
-    seeded = 0
+    ok = failed = 0
     for sample in sorted(
         samples_dir.glob("*.mp3")
     ):  # the six bundled calls; fixtures are not seeded
@@ -49,12 +66,18 @@ def seed_demo_data(config: Config, engine: Engine, samples_dir: Path) -> int:
                 "session_id": None,
             }
             with PIPELINE_LOCK:  # one sample at a time: a visitor waits behind at most one
-                run_workflow(workflow, state)
-            seeded += 1
+                final = run_workflow(workflow, state)
+            if final.get("status") == "failed":
+                failed += 1
+            else:
+                ok += 1
         except Exception as exc:  # noqa: BLE001 - never fatal; class name only (P11)
             logger.warning("seed sample failed: %s", type(exc).__name__)
-    logger.info("seeded %d demo calls", seeded)
-    return seeded
+    counts = SeedCounts(ok=ok, failed=failed)
+    logger.info(
+        "seeded %d demo calls (%d completed or flagged, %d failed)", counts.seeded, ok, failed
+    )
+    return counts
 
 
 def start_seeding(config: Config, engine: Engine, samples_dir: Path) -> threading.Thread | None:

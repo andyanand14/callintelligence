@@ -4,55 +4,17 @@ import logging
 import sys
 import types
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from faster_whisper import WhisperModel
-from faster_whisper.transcribe import Segment
 
 import src.agents.transcription as tr
-from src.graph.state import IntakeResult, PIIScanResult, TranscriptionResult
-from src.utils.config import Config, load_config
+from src.graph.state import TranscriptionResult
+from tests.helpers import CALL_ID, cfg, fake_model, intake, seg
 
-CALL_ID = "3f2b8c1e-6a4d-4e0b-9c7a-1d2e3f4a5b6c"
 SECRET = "planted-secret-words"
-
-
-def cfg(**env: str) -> Config:
-    return load_config(env, dotenv=False)
-
-
-def seg(text: str, start: float = 0.0, end: float = 1.0, lp: float = -0.1, nsp: float = 0.0):
-    return Segment(
-        id=0,
-        seek=0,
-        start=start,
-        end=end,
-        text=text,
-        tokens=[],
-        avg_logprob=lp,
-        compression_ratio=1.0,
-        no_speech_prob=nsp,
-        words=None,
-        temperature=0.0,
-    )
-
-
-def intake(path: str | None = "/tmp/x.wav") -> IntakeResult:
-    from src.graph.state import AudioProperties
-
-    return IntakeResult(
-        call_id=CALL_ID,
-        validation_passed=True,
-        audio_path=path,
-        audio_hash="ab" * 32,
-        properties=AudioProperties(
-            duration_seconds=3.0, sample_rate=16000, channels=1, format="wav"
-        ),
-        pii_scan=PIIScanResult(pii_detected=False, fields=[]),
-    )
 
 
 @pytest.fixture(autouse=True)
@@ -68,15 +30,6 @@ def model_cls(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(tr, "WhisperModel", cls)
     monkeypatch.setattr(tr, "_detect_device", lambda config: ("cpu", "int8"))
     return cls
-
-
-def fake_model(segments: list[Segment], duration: float = 3.0, language: str = "en") -> MagicMock:
-    model = create_autospec(WhisperModel, instance=True)
-    model.transcribe.return_value = (
-        iter(segments),
-        SimpleNamespace(language=language, duration=duration),
-    )
-    return model
 
 
 # --- singleton (STT-01) ---

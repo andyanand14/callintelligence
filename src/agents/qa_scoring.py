@@ -70,9 +70,14 @@ QALLMOutput = create_model(  # type: ignore[call-overload]
 
 # SPEC §9.2 / ADR-021 #6: a missing recording disclosure is `medium`, never `critical`. The prompt
 # says so; this enforces it, because `critical` routes the call to the supervisor node.
+# Fail-safe direction (M6 gate): any term from the prompt's `critical` definition keeps the flag
+# critical. A false critical only adds a supervisor review; a false medium would hide a violation.
 _DISCLOSURE_RE = re.compile(r"\brecord(?:ing|ed|ings)\b", re.IGNORECASE)
 _SERIOUS_RE = re.compile(
-    r"identity|verif|\bcards?\b|\bssn\b|social security|password|passcode|\bpin\b",
+    r"identity|verif|authenticat|\baccounts?\b|\baddress(?:es)?\b"
+    r"|\bdetails?\b[^.;]{0,40}\b(?:changed|updated|shared)\b|without any checks?"
+    r"|\bcards?\b|\bssn\b|social security|password|passcode|\bpin\b"
+    r"|legally|required by law|\bmandatory\b",
     re.IGNORECASE,
 )
 
@@ -111,6 +116,7 @@ def run_qa_scoring(
     on_retry: Callable[[int, str], None] | None = None,
     *,
     config: Config | None = None,
+    run_id: str | None = None,
 ) -> QAScoreResult:
     """Score a (redacted) transcript. Raises ``QAScoringError`` on failure."""
     cfg = config or load_config()
@@ -126,6 +132,7 @@ def run_qa_scoring(
         max_retries=cfg.max_retries_per_node if max_retries is None else max_retries,
         error_cls=QAScoringError,
         on_retry=on_retry,
+        run_id=run_id,
     )
     logger.info(
         "qa scoring done attempts=%d in_tokens=%s out_tokens=%s seconds=%.1f",

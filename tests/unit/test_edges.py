@@ -11,7 +11,7 @@ from src.graph.edges import (
     route_after_transcription,
 )
 from src.graph.state import ComplianceFlag, IntakeResult, PIIScanResult, PipelineState
-from tests.unit.test_report import _intake, _qa
+from tests.helpers import _intake, _qa
 
 
 def _failed_intake() -> IntakeResult:

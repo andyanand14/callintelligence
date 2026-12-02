@@ -13,7 +13,7 @@ from src.database.connection import session_scope
 from src.database.models import AuditLogEntry, CallRecord
 from src.graph.state import CallReport, PipelineState
 from src.security.audit import AuditLogger
-from tests.unit.test_report import CALL_ID, RAW_TEXT, _intake, _state, _transcript
+from tests.helpers import CALL_ID, RAW_TEXT, _intake, _state, _transcript
 
 
 def _report(**over: Any) -> CallReport:

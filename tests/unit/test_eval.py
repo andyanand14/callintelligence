@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 import src.agents.transcription as tr
 from src.agents.qa_scoring import DIMENSION_WEIGHTS
 from src.utils.llm_factory import MockChatModel
-from tests.unit.test_transcription import fake_model, seg
+from tests.helpers import fake_model, seg
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("eval_script", ROOT / "scripts" / "eval.py")

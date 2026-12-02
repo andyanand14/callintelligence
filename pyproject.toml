@@ -60,6 +60,9 @@ filterwarnings = [
     "error::FutureWarning",
     "error::UserWarning",
     "error::RuntimeWarning",
+    # an exception in a thread (e.g. the seeding daemon) or a finalizer fails the run (M6 gate)
+    "error::pytest.PytestUnraisableExceptionWarning",
+    "error::pytest.PytestUnhandledThreadExceptionWarning",
     # Gradio 5.50 deprecates api_name=False for 6.0, but its replacement raises on 5.x.
     # Remove with the Gradio 6 migration (decided by M6, ADR-006).
     "ignore:Setting 'api_name=False' in event listeners will be removed in Gradio 6.0:DeprecationWarning",

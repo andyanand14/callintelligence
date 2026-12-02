@@ -55,6 +55,7 @@ SPEC_VARS: dict[str, str] = {
     "APP_ENV": "app_env",
     "MAX_FILE_SIZE_MB": "max_file_size_mb",
     "RATE_LIMIT_PER_MIN": "rate_limit_per_min",
+    "RATE_LIMIT_GLOBAL_PER_MIN": "rate_limit_global_per_min",
     "GRADIO_CACHE_CLEAN_SECONDS": "gradio_cache_clean_seconds",
     "APP_VERSION": "app_version",
     "GIT_SHA": "git_sha",
@@ -97,6 +98,7 @@ def test_defaults_with_empty_env() -> None:
     assert c.low_confidence_halt_ratio == 0.5
     assert c.db_path == Path("data/calls.db")
     assert (c.temp_file_max, c.daily_call_cap, c.rate_limit_per_min) == (50, 100, 10)
+    assert c.rate_limit_global_per_min == 30  # above the smoke run's <= 10 analyses a minute
     assert c.langchain_tracing_v2 is False
     assert c.langchain_project == "callintelligence"
     assert c.langsmith_ui_url == "https://smith.langchain.com"
@@ -187,6 +189,7 @@ INVALID: list[tuple[str, str]] = [
     ("TEMP_FILE_MAX", "ten"),
     ("DAILY_CALL_CAP", "0"),
     ("RATE_LIMIT_PER_MIN", "-1"),
+    ("RATE_LIMIT_GLOBAL_PER_MIN", "0"),
     ("GRADIO_CACHE_CLEAN_SECONDS", "0"),
     ("MAX_RETRIES_PER_NODE", "-1"),
     ("MAX_RETRIES_PER_NODE", "x"),

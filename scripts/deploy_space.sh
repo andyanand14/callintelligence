@@ -78,8 +78,11 @@ fi
 salt_marker="$ROOT/.queue/salt-reminder-shown"
 if [[ ! -e "$salt_marker" ]]; then
   cat >&2 <<'MSG'
-REMINDER: from v0.6.0 the Space needs the SESSION_ID_SALT secret (at least 32 random characters,
-set once in the Space settings and kept stable) or the app will not start. Set it before this push.
+REMINDER: the Space needs the SESSION_ID_SALT secret (at least 32 random characters, set once in
+the Space settings and kept stable) or the app will not start. Set it before this push.
+Also check the Space variables DAILY_CALL_CAP (real-LLM analyses per UTC day, under the provider's
+daily limit) and RATE_LIMIT_GLOBAL_PER_MIN (analyses per minute across all visitors); unset, they
+default to 100 and 30.
 (Shown once; delete .queue/salt-reminder-shown to see it again.)
 MSG
   mkdir -p "$ROOT/.queue" && : > "$salt_marker"

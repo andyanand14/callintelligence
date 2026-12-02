@@ -3,10 +3,9 @@
 import hashlib
 import logging
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import Engine, func, select, text
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 import src.agents.transcription as tr
@@ -14,25 +13,11 @@ from src.database.connection import session_scope
 from src.database.models import TranscriptionCache
 from src.graph.state import TranscriptionResult
 from src.security.pii_redactor import redact_transcript
-from tests.unit.test_transcription import CALL_ID, cfg, fake_model, intake, seg
+from tests.helpers import CALL_ID, cfg, fake_model, intake, patch_model, rows, seg, stored_json
 
 VER = tr.cache_version(cfg())
 PLANTED_SSN = "123-45-6789"
 PLANTED_EMAIL = "jane.doe@example.com"
-
-
-def rows(engine: Engine) -> int:
-    with session_scope(engine) as s:
-        return s.scalar(select(func.count()).select_from(TranscriptionCache)) or 0
-
-
-def stored_json(engine: Engine) -> str:
-    with session_scope(engine) as s:
-        return s.scalar(select(TranscriptionCache.transcription_json)) or ""
-
-
-def patch_model(monkeypatch: pytest.MonkeyPatch, model: MagicMock) -> None:
-    monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
 
 
 def test_hash_8kb_chunks_matches_intake_hash(tmp_path: Path) -> None:

@@ -261,12 +261,13 @@ def invoke_structured(
     error_cls: type[LLMCallError],
     on_retry: Callable[[int, str], None] | None = None,
     sleep: Callable[[float], None] | None = None,
+    run_id: str | None = None,
 ) -> tuple[BaseModel, dict[str, Any]]:
     """Call ``llm.with_structured_output(schema)`` with up to ``max_retries`` retries (P7).
 
     Returns ``(parsed, meta)``. Raises ``error_cls`` with a fixed message: immediately for a
     non-retryable error, or once the retries are used up. ``sleep`` defaults to ``time.sleep``,
-    looked up at call time.
+    looked up at call time. ``run_id`` only labels the retry log line (REQ-OBS-04).
     """
     runnable = structured_runnable(llm, schema, include_raw=True)
     pause = sleep or time.sleep
@@ -291,7 +292,11 @@ def invoke_structured(
             if on_retry is not None:
                 on_retry(attempt + 1, type(exc).__name__)
             logger.warning(
-                "llm_retry attempt=%d error=%s wait=%ds", attempt + 1, type(exc).__name__, wait
+                "llm_retry run_id=%s attempt=%d error=%s wait=%ds",
+                run_id or "-",
+                attempt + 1,
+                type(exc).__name__,
+                wait,
             )
             if (invalid := _validation_error(exc)) is not None:
                 convo = [*base, _feedback(invalid)]  # latest feedback only; prompt never grows

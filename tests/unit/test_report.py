@@ -9,102 +9,22 @@ import pytest
 from src.agents.qa_scoring import DIMENSION_WEIGHTS
 from src.agents.report import compile_report, generate_report_json, generate_report_pdf
 from src.graph.state import (
-    ActionItem,
-    AudioProperties,
     CallReport,
     ComplianceFlag,
-    IntakeResult,
-    PIIScanResult,
     PipelineState,
-    QADimensionScore,
-    QAScoreResult,
-    ResolutionStatus,
-    SummaryResult,
-    TranscriptionResult,
-    TranscriptionSegment,
+)
+from tests.helpers import (
+    CALL_ID,
+    RAW_TEXT,
+    _intake,
+    _qa,
+    _report,
+    _state,
+    _summary,
+    _transcript,
 )
 
-CALL_ID = "3f2b8c1e-6a4d-4e0b-9c7a-1d2e3f4a5b6c"
 OTHER_ID = "7a1d2c3b-5e4f-4a6b-8c9d-0e1f2a3b4c5d"
-HASH = "ab" * 32
-REDACTED_TEXT = "my number is [REDACTED_SSN] thanks"
-RAW_TEXT = "my number is 123-45-6789 thanks"
-
-
-def _intake(call_id: str = CALL_ID) -> IntakeResult:
-    return IntakeResult(
-        call_id=call_id,
-        validation_passed=True,
-        audio_path="/private/tmp/call-secret-path.wav",
-        audio_hash=HASH,
-        properties=AudioProperties(
-            duration_seconds=10.0, sample_rate=16000, channels=1, format="wav"
-        ),
-        pii_scan=PIIScanResult(pii_detected=False, fields=[]),
-    )
-
-
-def _transcript(text: str = REDACTED_TEXT, call_id: str = CALL_ID) -> TranscriptionResult:
-    seg = TranscriptionSegment(
-        start=0.0, end=2.0, speaker="Customer", text=text, confidence=0.9, low_confidence=False
-    )
-    return TranscriptionResult(
-        call_id=call_id,
-        audio_hash=HASH,
-        segments=[seg],
-        full_text=text,
-        language="en",
-        duration=10.0,
-        avg_confidence=0.9,
-        low_quality=False,
-        cached=False,
-    )
-
-
-def _summary(
-    call_id: str = CALL_ID, purpose: str = "Billing question about a double charge"
-) -> SummaryResult:
-    return SummaryResult(
-        call_id=call_id,
-        call_purpose=purpose,
-        key_discussion_points=["Charge seen twice", "Refund offered", "Customer agreed"],
-        action_items=[ActionItem(description="Issue refund", owner="Agent", deadline="Friday")],
-        resolution_status=ResolutionStatus.RESOLVED,
-        sentiment_trajectory="Frustrated to satisfied",
-        entities=[],
-    )
-
-
-def _qa(call_id: str = CALL_ID, flags: list[ComplianceFlag] | None = None) -> QAScoreResult:
-    dim = QADimensionScore(score=4, justification="Clear at 00:05.")
-    return QAScoreResult(
-        call_id=call_id,
-        professionalism=dim,
-        empathy=dim,
-        problem_resolution=dim,
-        compliance=dim,
-        communication_clarity=dim,
-        compliance_flags=flags or [],
-        overall_score=4.0,
-    )
-
-
-def _state(**over: Any) -> PipelineState:
-    redacted = _transcript()
-    base: dict[str, Any] = {
-        "intake": _intake(),
-        "transcription": redacted,
-        "redacted": redacted,
-        "summary": _summary(),
-        "qa_scores": _qa(),
-        "status": "completed",
-        "started_at": 100.0,
-    }
-    return {**base, **over}  # type: ignore[return-value]
-
-
-def _report(**over: Any) -> CallReport:
-    return compile_report(_state(**over))
 
 
 def _pdf_text(pdf: bytes) -> str:

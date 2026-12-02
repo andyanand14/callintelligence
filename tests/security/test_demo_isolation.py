@@ -26,11 +26,20 @@ def _config(**extra: str) -> Config:
 
 
 @pytest.fixture(autouse=True)
+def utc_now(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    """The cap's "today" is fixed when the test starts, so a run across 00:00 UTC cannot flake:
+    rows written later are never before that day's midnight."""
+    now = datetime.now(UTC)
+    monkeypatch.setattr(pipeline, "_utcnow", lambda: now)
+    return now
+
+
+@pytest.fixture(autouse=True)
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """A patchable monotonic clock (`now[0]`), and an empty rate window for each test."""
     now = [1000.0]
     monkeypatch.setattr(pipeline, "_clock", lambda: now[0])
-    pipeline._rate_windows.clear()
+    pipeline.reset_rate_windows()
     return now
 
 
@@ -99,9 +108,9 @@ def test_cap_ignores_seeded_and_mock_rows(db_engine: Engine) -> None:
     assert _rows(db_engine, "cap_reached") == []
 
 
-def test_cap_counts_the_current_utc_day_only(db_engine: Engine) -> None:
+def test_cap_counts_the_current_utc_day_only(db_engine: Engine, utc_now: datetime) -> None:
     config = _config(DAILY_CALL_CAP="1")
-    old = datetime.now(UTC) - timedelta(days=1, hours=1)
+    old = utc_now - timedelta(days=1, hours=1)
     with session_scope(db_engine) as s:
         s.add(
             AuditLogEntry(
@@ -141,3 +150,68 @@ def test_cap_message_has_no_traceback() -> None:
     for message in (CAP_MESSAGE, RATE_LIMIT_MESSAGE):
         assert "Traceback" not in message and "Error" not in message
     assert CAP_MESSAGE == "Demo quota reached, try tomorrow"
+
+
+# --- M6 gate: global per-minute limit (session_hash is client-chosen) ------------------------
+
+
+def test_global_rate_limit_refuses_rotating_sessions(db_engine: Engine, clock: list[float]) -> None:
+    config = _config(RATE_LIMIT_PER_MIN="10", RATE_LIMIT_GLOBAL_PER_MIN="3", DAILY_CALL_CAP="1000")
+    assert [demo_limits(db_engine, config, f"rot-{i}") for i in range(3)] == [None] * 3
+    assert demo_limits(db_engine, config, "rot-new") == RATE_LIMIT_MESSAGE
+    rows = _rows(db_engine, "rate_limited")
+    assert len(rows) == 1 and rows[0].session_id == "rot-new"
+    assert json.loads(rows[0].details or "{}") == {"global_limit_per_min": 3}  # counts only
+    clock[0] += 61  # the global window slides on
+    assert demo_limits(db_engine, config, "rot-later") is None
+
+
+def test_global_refusal_does_not_use_a_session_slot(db_engine: Engine, clock: list[float]) -> None:
+    """A globally refused attempt is not recorded in either window."""
+    config = _config(RATE_LIMIT_PER_MIN="2", RATE_LIMIT_GLOBAL_PER_MIN="1", DAILY_CALL_CAP="1000")
+    assert demo_limits(db_engine, config, "a") is None
+    assert demo_limits(db_engine, config, "b") == RATE_LIMIT_MESSAGE
+    assert "b" not in pipeline._rate_windows
+    clock[0] += 61
+    assert demo_limits(db_engine, config, "b") is None
+
+
+def test_global_limit_off_without_session_id(db_engine: Engine) -> None:
+    config = _config(RATE_LIMIT_GLOBAL_PER_MIN="1", DAILY_CALL_CAP="1000")
+    assert [demo_limits(db_engine, config, None) for _ in range(3)] == [None] * 3
+    assert _rows(db_engine, "rate_limited") == []
+
+
+# --- M6 gate: the UTC-day boundary of the cap, and the exact provider match ------------------
+
+
+def _llm_row(engine: Engine, when: datetime, provider: str = "groq", model: str = "m") -> None:
+    with session_scope(engine) as s:
+        s.add(
+            AuditLogEntry(
+                call_id="c-0",
+                session_id="sess-a",
+                action="llm_call_made",
+                timestamp=when,
+                details=json.dumps({"provider": provider, "model": model}),
+            )
+        )
+
+
+def test_cap_day_starts_at_midnight_utc(db_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pipeline, "_utcnow", lambda: datetime(2026, 12, 2, 10, 0, tzinfo=UTC))
+    config = _config(DAILY_CALL_CAP="1")
+    _llm_row(db_engine, datetime(2026, 12, 1, 23, 59, tzinfo=UTC))  # yesterday: not counted
+    assert pipeline._real_calls_today(db_engine) == 0
+    assert demo_limits(db_engine, config, "sess-b") is None
+    _llm_row(db_engine, datetime(2026, 12, 2, 0, 0, tzinfo=UTC))  # 00:00 today: counted
+    assert pipeline._real_calls_today(db_engine) == 1
+    assert demo_limits(db_engine, config, "sess-b") == CAP_MESSAGE
+
+
+def test_cap_matches_the_provider_exactly(db_engine: Engine, utc_now: datetime) -> None:
+    """A real provider whose model name contains "mock" still counts; only provider=mock is out."""
+    _llm_row(db_engine, utc_now, provider="groq", model='my-"mock"-model')
+    _llm_row(db_engine, utc_now, provider="openai", model="mock")
+    _llm_row(db_engine, utc_now, provider="mock", model="m")
+    assert pipeline._real_calls_today(db_engine) == 2

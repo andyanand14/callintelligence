@@ -11,6 +11,7 @@
 """
 
 import ast
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -246,3 +247,39 @@ def test_graph_modules_may_use_agents_steps_but_never_ui_or_services() -> None:
 def test_services_may_import_the_workflow_and_steps() -> None:
     assert violations("services", "from src.graph.workflow import compile_workflow") == set()
     assert violations("services", "from src.agents.steps import make_steps") == set()
+
+
+# --- test modules never import each other (M6 gate; shared builders live in tests/helpers.py) ---
+
+_TEST_SUITE_IMPORT = re.compile(r"\b(?:from|import)\s+tests\.(?:unit|integration|security)\b")
+
+
+def _cross_test_imports(source: str) -> list[str]:
+    """Imports of another test module, as statements or inside code strings (subprocess)."""
+    found = sorted(m for m in _imports(source) if _is_suite(m))
+    return found + _TEST_SUITE_IMPORT.findall(source)
+
+
+def _is_suite(module: str) -> bool:
+    parts = module.split(".")
+    return (
+        len(parts) >= 2 and parts[0] == "tests" and parts[1] in {"unit", "integration", "security"}
+    )
+
+
+def test_cross_test_import_scanner_detects_planted_violations() -> None:
+    # split literals, so this file never contains the pattern it scans for
+    unit, security, integration = "tests." + "unit", "tests." + "security", "tests." + "integration"
+    assert _cross_test_imports(f"from {unit}.test_report import _report\n")
+    assert _cross_test_imports(f"import {security}.test_prompt_injection\n")
+    assert _cross_test_imports(f'code = "from {integration}.test_pipeline import SALT"\n')
+    assert not _cross_test_imports("from tests.helpers import seg\nfrom tests.conftest import x\n")
+
+
+def test_no_test_module_imports_another_test_module() -> None:
+    offenders = {
+        str(path.relative_to(ROOT)): hits
+        for path in sorted((ROOT / "tests").rglob("*.py"))
+        if (hits := _cross_test_imports(path.read_text(encoding="utf-8")))
+    }
+    assert not offenders, f"import shared builders from tests.helpers instead: {offenders}"

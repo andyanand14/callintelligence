@@ -27,9 +27,7 @@ from src.graph.state import AudioInput, CallReport, ComplianceFlag, PipelineStat
 from src.security.audit import AuditLogger, list_actions, log_best_effort
 from src.utils.config import Config, load_config
 from tests.conftest import RecordingFactory, make_wav_bytes
-from tests.unit.test_cache import patch_model
-from tests.unit.test_report import CALL_ID, RAW_TEXT, _qa, _state, _transcript
-from tests.unit.test_transcription import fake_model, seg
+from tests.helpers import CALL_ID, RAW_TEXT, _qa, _state, _transcript, fake_model, patch_model, seg
 
 SSN = "123-45-6789"
 TERMINAL = {"completed", "flagged_for_review", "pipeline_failed"}
@@ -300,3 +298,16 @@ def test_session_id_copied_to_audit_rows(
     assert list_actions(db_engine, state["intake"].call_id).count("completed") == 1
     sent = "\n".join(str(m.content) for call in llm_factory.sent for m in call)
     assert SSN not in sent  # P1: the LLM saw the redacted transcript only
+
+
+@pytest.mark.parametrize(
+    ("step", "status"), [(report_step, "completed"), (supervisor_step, "flagged_for_review")]
+)
+def test_success_terminal_line_carries_the_run_id(
+    step: Any, status: str, db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """REQ-OBS-04 (M6 gate): the success terminal line names the run and call, no text (P11)."""
+    with caplog.at_level(logging.INFO, logger="src.agents.report"):
+        step(_state(run_id="5566778899aa"), config=_cfg(), db_engine=db_engine)
+    assert f"report built: run_id=5566778899aa call_id={CALL_ID} status={status}" in caplog.text
+    assert RAW_TEXT not in caplog.text

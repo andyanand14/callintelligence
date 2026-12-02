@@ -856,6 +856,7 @@ def check_m5_live(
 DEMO_BANNER = "Demo — do not upload real calls; storage resets on restart"  # = pipeline.DEMO_BANNER
 CAP_MESSAGE = "Demo quota reached, try tomorrow"  # = pipeline.CAP_MESSAGE (a unit test pins both)
 DEFAULT_RATE_LIMIT_PER_MIN = 10  # config default; the M5 cumulative run makes exactly 10 analyses
+DEFAULT_RATE_LIMIT_GLOBAL_PER_MIN = 30  # config default for all sessions; the run stays below it
 M6_SEED_ROWS = 6  # the six bundled samples the Space seeds on an empty database
 M6_SEED_TIMEOUT_S = 120
 M6_SEED_INTERVAL_S = 5

@@ -9,7 +9,13 @@ import re
 import pytest
 
 from src.utils import pii_patterns
-from src.utils.pii_patterns import PII_PATTERNS, find_pii_spans, placeholder, replace_pii_spans
+from src.utils.pii_patterns import (
+    PII_PATTERNS,
+    find_pii_spans,
+    mask_pii,
+    placeholder,
+    replace_pii_spans,
+)
 
 # (type, text, the exact PII substring the pattern must return)
 FORMAT_CASES: list[tuple[str, str, str]] = [
@@ -205,3 +211,11 @@ def test_long_run_inside_a_sentence_keeps_surroundings() -> None:
 @pytest.mark.parametrize("text", ["12345", "123456789", "5551234567", "123456789012"])
 def test_short_runs_are_not_a_card(text: str) -> None:
     assert _spans("CREDIT_CARD", text) == []
+
+
+def test_mask_pii_is_find_then_replace() -> None:
+    """The one shared on-the-way-out re-redaction used by History and Observability (P1, P11)."""
+    text = "call 555-123-4567 or mail jane.doe@example.com, ssn 123-45-6789"
+    assert mask_pii(text) == replace_pii_spans(text, find_pii_spans(text))
+    assert "123-45-6789" not in mask_pii(text) and "[REDACTED_SSN]" in mask_pii(text)
+    assert mask_pii("nothing here") == "nothing here"
