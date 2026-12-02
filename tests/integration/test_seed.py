@@ -1,5 +1,6 @@
 """M6 S4: seeding the Space demo data through `run_workflow` (REQ-SEC-06, SPEC §6, §13)."""
 
+import re
 import threading
 from pathlib import Path
 
@@ -154,8 +155,9 @@ def test_seed_thread_is_daemon_and_after_launch(
     monkeypatch.setattr(seed, "seed_demo_data", lambda *a, **k: started.set() or seed.SeedCounts())
     thread = seed.start_seeding(_space_config(), db_engine, SAMPLES)
     assert thread is not None and thread.daemon is True
+    assert started.wait(timeout=5), "seed thread never started seed_demo_data within 5 s"
     thread.join(5)
-    assert started.is_set()
+    assert not thread.is_alive(), "seed thread still running after the patched seeding returned"
 
 
 def test_seed_states_carry_started_at_and_rows_are_real_results(
@@ -178,6 +180,18 @@ def test_seed_states_carry_started_at_and_rows_are_real_results(
     seed.seed_demo_data(_space_config(), db_engine, SAMPLES)
     assert len(starts) == 6 and all(isinstance(s, float) for s in starts)
     assert {r.status for r in _records(db_engine)} <= {"completed", "flagged_for_review"}
+
+
+def test_seeded_runs_log_a_real_run_id(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """REQ-OBS-04: each seeded sample gets its own id, so its log lines never say run_id=-."""
+    _whisper_every_run(monkeypatch)
+    with caplog.at_level("INFO"):
+        seed.seed_demo_data(_space_config(), db_engine, SAMPLES)
+    ids = set(re.findall(r"run_id=([0-9a-f]{12})\b", caplog.text))
+    assert len(ids) == 6, caplog.text
+    assert "run_id=-" not in caplog.text
 
 
 def test_seed_completion_is_logged_with_a_count_only(

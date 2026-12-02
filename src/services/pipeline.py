@@ -74,6 +74,10 @@ _rate_windows: dict[str, deque[float]] = {}
 # per-session window; this one (RATE_LIMIT_GLOBAL_PER_MIN) and the daily cap bound the cost.
 _global_window: deque[float] = deque()
 _rate_lock = threading.Lock()
+# Last time a `rate_limited` audit row was written per scope (session id, or the global key), so a
+# flood of refusals adds at most one row per scope per window (SPEC §17).
+_refusal_logged: dict[str, float] = {}
+_GLOBAL_SCOPE = "\0global"  # cannot collide with a hex session id
 # One graph run at a time: shared with services/seed.py, so seeding never overlaps a visitor.
 PIPELINE_LOCK = threading.Lock()
 
@@ -88,6 +92,7 @@ def reset_rate_windows() -> None:
     with _rate_lock:
         _rate_windows.clear()
         _global_window.clear()
+        _refusal_logged.clear()
 
 
 def _utcnow() -> datetime:
@@ -374,6 +379,23 @@ def _rate_limited(session_id: str, limit: int, global_limit: int) -> str | None:
         return None
 
 
+def _should_log_refusal(scope: str) -> bool:
+    """True once per scope per rate window; the refusal message is returned either way."""
+    now = _clock()
+    with _rate_lock:
+        for key in [k for k, t in _refusal_logged.items() if now - t >= _RATE_WINDOW_SECONDS]:
+            del _refusal_logged[key]
+        if scope in _refusal_logged:
+            return False
+        _refusal_logged[scope] = now
+        return True
+
+
+def new_run_id() -> str:
+    """A short id that correlates one run's log lines (REQ-OBS-04); never stored."""
+    return uuid.uuid4().hex[:12]
+
+
 def _real_calls_today(engine: Engine) -> int:
     """`llm_call_made` rows since 00:00 UTC with a session id and a non-mock provider."""
     midnight = _utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -404,7 +426,8 @@ def demo_limits(engine: Engine, config: Config, session_id: str | None) -> str |
             if hit == "session"
             else {"global_limit_per_min": config.rate_limit_global_per_min}
         )
-        log_best_effort(engine, _LIMITS_CALL_ID, "rate_limited", details, session_id)
+        if _should_log_refusal(session_id if hit == "session" else _GLOBAL_SCOPE):
+            log_best_effort(engine, _LIMITS_CALL_ID, "rate_limited", details, session_id)
         return RATE_LIMIT_MESSAGE
     if config.llm_provider == "mock":
         return None
@@ -538,7 +561,7 @@ def process_call(
     stages: dict[str, float] = {}
     state: PipelineState = {}
     started = time.monotonic()
-    run_id = uuid.uuid4().hex[:12]  # correlates start, intake and finish lines (REQ-OBS-04)
+    run_id = new_run_id()  # correlates start, intake and finish lines (REQ-OBS-04)
     logger.info(
         "pipeline start: run_id=%s", run_id
     )  # no call id yet; nothing about the upload (P11)

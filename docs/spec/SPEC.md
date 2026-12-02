@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.45 · 2026-12-02 |
+| **Version** | 1.46 · 2026-12-02 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -445,7 +445,7 @@ The summarization prompt (`prompts/summarization.md`) has the same grounding rul
 | `APP_ENV` | `local` | `local` \| `docker` \| `space` (sets the bind address, seeding, REQ-SEC-06 isolation, the cap and the salt requirement). The Dockerfile default is `docker`; `config.py` sets `space` when HF's `SPACE_ID` is present, and an explicit `APP_ENV` overrides it. `smoke.py` at M6 asserts the demo banner, so isolation can't be silently off |
 | `MAX_FILE_SIZE_MB` | `50` | Upload size limit. It feeds `MAX_FILE_SIZE_BYTES` (default 52,428,800, as the sources require); it may be set lower on the Space, never higher |
 | `RATE_LIMIT_PER_MIN` | `10` | Analyses per Gradio session per minute on the public demo (keyed on the session, derived from `session_hash`, not client IP, which the HF proxy hides). In-memory sliding window per `session_id`, so it resets with the Space (ADR-021). `session_hash` is chosen by the client, so this is a courtesy limit (§17) |
-| `RATE_LIMIT_GLOBAL_PER_MIN` | `30` | Analyses per minute across all sessions on the public demo: the same in-memory sliding window, one shared key, checked in `demo_limits` after the per-session window and before the graph; same refusal message and `rate_limited` audit row (counts only). Off when `session_id` is NULL (no salt), like the other limits. Keep it above the smoke run's per-minute rate (≤ 10 analyses) |
+| `RATE_LIMIT_GLOBAL_PER_MIN` | `30` | Analyses per minute across all sessions on the public demo: the same in-memory sliding window, one shared key, checked in `demo_limits` after the per-session window and before the graph; same refusal message and `rate_limited` audit row (counts only). Off when `session_id` is NULL (no salt), like the other limits. Keep it above the smoke run's per-minute rate (≤ 10 analyses). The global window is shared, so one client can use it up and refuse others for up to a minute; accepted for a demo, since the daily cap bounds cost. Refusal rows are throttled: at most one `rate_limited` row per scope (each session, and global) per rate window, while the refusal message is still returned every time |
 | `APP_VERSION` / `GIT_SHA` | from `version.sh` | Written into `BUILD_INFO` (§13); never set by hand |
 
 ---
@@ -744,6 +744,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.43 | 2026-12-01 | M6 S7: §15.1 M6 live budget (≤ 14 calls nominal with the cap check, ≤ 18 worst case; replaces "≤ 12 on M6"), smoke retries a rate-limit refusal once; named read-only API endpoints `/history` and `/observability` (viewer-filtered, REQ-SEC-06) | Orchestrator sync under the learner's M6 "go" |
 | 1.44 | 2026-12-02 | M6 gate spec audit: REQ-ARC-05, REQ-STT-05 and REQ-SEC-06 cite the tests where they actually live (no behaviour change) | Orchestrator sync under the learner's M6 "go" |
 | 1.45 | 2026-12-02 | M6 gate round-1 fixes: §9.2 severity clamp keeps account/authentication/address-change/legal-mandate flags critical; §11/§17/REQ-SEC-06 `RATE_LIMIT_GLOBAL_PER_MIN` (default 30) because `session_hash` is client-chosen; §6 daily cap matches the JSON `provider` exactly and has an injectable clock; §6 `seed_demo_data` returns counts by outcome and logs a skip line; §5 `run_id` on retry and terminal log lines; §17 `api_name=False` hides docs only; §21.1 `tests/helpers.py`; REQ-SEC-06 test paths | Orchestrator under the learner's M6 "go"; M6 review round 1 |
+| 1.46 | 2026-12-02 | M6 gate round-2 fixes: §17 global-limit row notes the shared window and throttled `rate_limited` rows; `new_run_id()` shared by `process_call` and `seed.py`; deploy reminder re-prints when its text changes | Orchestrator; M6 review round 2 |
 
 ---
 

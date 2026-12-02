@@ -19,7 +19,7 @@ from src.database.connection import session_scope
 from src.database.models import CallRecord
 from src.graph.state import AudioInput, PipelineState
 from src.graph.workflow import compile_workflow, run_workflow
-from src.services.pipeline import PIPELINE_LOCK
+from src.services.pipeline import PIPELINE_LOCK, new_run_id
 from src.utils.config import Config
 from src.utils.llm_factory import get_llm
 
@@ -64,6 +64,7 @@ def seed_demo_data(config: Config, engine: Engine, samples_dir: Path) -> SeedCou
                 "status": "processing",
                 "started_at": time.monotonic(),  # honest processing_seconds (ADR-020 #4)
                 "session_id": None,
+                "run_id": new_run_id(),  # seeded log lines carry a real id, not "-"
             }
             with PIPELINE_LOCK:  # one sample at a time: a visitor waits behind at most one
                 final = run_workflow(workflow, state)

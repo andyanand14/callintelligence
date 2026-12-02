@@ -276,6 +276,16 @@ def test_cross_test_import_scanner_detects_planted_violations() -> None:
     assert not _cross_test_imports("from tests.helpers import seg\nfrom tests.conftest import x\n")
 
 
+def test_scanner_flags_a_cross_test_module_file_written_to_disk(tmp_path: Path) -> None:
+    """The same function the repo scan uses, fed a real file that breaks the rule."""
+    bad = tmp_path / "test_bad.py"
+    bad.write_text("from tests." + "unit.test_report import _report\n", encoding="utf-8")
+    ok = tmp_path / "test_ok.py"
+    ok.write_text("from tests.helpers import seg\n", encoding="utf-8")
+    assert _cross_test_imports(bad.read_text(encoding="utf-8"))
+    assert not _cross_test_imports(ok.read_text(encoding="utf-8"))
+
+
 def test_no_test_module_imports_another_test_module() -> None:
     offenders = {
         str(path.relative_to(ROOT)): hits

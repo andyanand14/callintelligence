@@ -481,6 +481,29 @@ def test_clamp_still_lowers_a_pure_disclosure_flag(description: str) -> None:
     assert _severities([_flag(description)]) == ["medium"]
 
 
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        # pure disclosure phrasings are lowered
+        ("The agent never said the call is recorded", "medium"),
+        ("No recording disclosure was given at the start", "medium"),
+        ("Recording notice skipped", "medium"),
+        ("Call recordings were not announced", "medium"),
+        # disclosure plus a serious term stays critical, one row per term family
+        ("Recording disclosure skipped and the account was discussed", "critical"),
+        ("Recording disclosure skipped; the address was read back", "critical"),
+        ("Recording disclosure skipped; no authentication happened", "critical"),
+        ("Recording disclosure skipped; the card was read aloud", "critical"),
+        ("Recording disclosure skipped, which is legally required", "critical"),
+        # critical but not about recording: untouched
+        ("The agent was abusive to the caller", "critical"),
+        ("Threatened the caller with a lawsuit", "critical"),
+    ],
+)
+def test_clamp_boundary_table(description: str, expected: str) -> None:
+    assert _severities([_flag(description)]) == [expected]
+
+
 def test_clamp_only_touches_critical_flags() -> None:
     flags = [
         _flag("Recording disclosure skipped", "high"),

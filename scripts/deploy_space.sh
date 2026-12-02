@@ -73,19 +73,22 @@ if [[ "$dry_run" == "1" ]]; then
   exit 0
 fi
 
-# Reminder only, shown once: a bare marker file under the git-ignored .queue/ records that it was
-# shown (delete it to see the reminder again). This script never reads, checks or prints a secret.
+# Reminder only: a marker file under the git-ignored .queue/ stores a short checksum of the reminder
+# text, so it prints again whenever the text (e.g. the variable list) changes, or the marker is
+# deleted. The checksum covers fixed text only; this script never reads, checks or prints a secret.
 salt_marker="$ROOT/.queue/salt-reminder-shown"
-if [[ ! -e "$salt_marker" ]]; then
-  cat >&2 <<'MSG'
+read -r -d '' reminder <<'MSG' || true
 REMINDER: the Space needs the SESSION_ID_SALT secret (at least 32 random characters, set once in
 the Space settings and kept stable) or the app will not start. Set it before this push.
 Also check the Space variables DAILY_CALL_CAP (real-LLM analyses per UTC day, under the provider's
 daily limit) and RATE_LIMIT_GLOBAL_PER_MIN (analyses per minute across all visitors); unset, they
 default to 100 and 30.
-(Shown once; delete .queue/salt-reminder-shown to see it again.)
+(Shown again only when this text changes; delete .queue/salt-reminder-shown to see it again.)
 MSG
-  mkdir -p "$ROOT/.queue" && : > "$salt_marker"
+reminder_sum="$(printf '%s' "$reminder" | cksum | cut -d' ' -f1)"
+if [[ ! -e "$salt_marker" || "$(cat "$salt_marker")" != "$reminder_sum" ]]; then
+  printf '%s\n' "$reminder" >&2
+  mkdir -p "$ROOT/.queue" && printf '%s' "$reminder_sum" > "$salt_marker"
 fi
 
 # 3. confirm the Space is private (creating it if needed), then upload the export as one commit

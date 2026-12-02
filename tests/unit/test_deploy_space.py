@@ -182,11 +182,22 @@ def test_salt_reminder_is_shown_once_then_a_local_marker_silences_it(repo: Path)
     assert not marker.exists()
     first = _run(repo, env=env)
     assert "SESSION_ID_SALT" in first.stderr
-    assert marker.is_file() and marker.read_text() == ""  # a bare marker: no secret, no content
+    assert marker.is_file() and marker.read_text().isdigit()  # a checksum only: no secret
     second = _run(repo, env=env)
     assert "SESSION_ID_SALT" not in second.stderr
     marker.unlink()
     assert "SESSION_ID_SALT" in _run(repo, env=env).stderr  # deleting the marker re-arms it
+
+
+def test_reminder_shows_again_when_its_text_changes(repo: Path) -> None:
+    env = {"HF_SPACE_ID": "not-a-space-id"}
+    marker = repo / ".queue" / "salt-reminder-shown"
+    assert "SESSION_ID_SALT" in _run(repo, env=env).stderr
+    assert "SESSION_ID_SALT" not in _run(repo, env=env).stderr
+    marker.write_text("1")  # a marker from an older reminder text
+    assert "SESSION_ID_SALT" in _run(repo, env=env).stderr
+    assert marker.read_text() != "1"
+    assert "SESSION_ID_SALT" not in _run(repo, env=env).stderr
 
 
 def test_dry_run_does_not_print_the_salt_reminder(repo: Path) -> None:

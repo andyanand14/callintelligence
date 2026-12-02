@@ -99,6 +99,42 @@ def test_daily_cap(db_engine: Engine) -> None:
     assert json.loads(rows[0].details or "{}") == {"cap": 2, "count": 2}
 
 
+def test_session_refusal_rows_are_throttled_to_one_per_window(
+    db_engine: Engine, clock: list[float]
+) -> None:
+    config = _config(RATE_LIMIT_PER_MIN="1", DAILY_CALL_CAP="1000")
+    assert demo_limits(db_engine, config, "sess-a") is None
+    refusals = [demo_limits(db_engine, config, "sess-a") for _ in range(50)]
+    assert refusals == [RATE_LIMIT_MESSAGE] * 50  # every refusal still answers
+    assert len(_rows(db_engine, "rate_limited")) == 1
+    # another session gets its own row
+    assert demo_limits(db_engine, config, "sess-b") is None
+    assert demo_limits(db_engine, config, "sess-b") == RATE_LIMIT_MESSAGE
+    assert len(_rows(db_engine, "rate_limited")) == 2
+    clock[0] += 61  # a new window: one more row for sess-a
+    assert demo_limits(db_engine, config, "sess-a") is None
+    assert demo_limits(db_engine, config, "sess-a") == RATE_LIMIT_MESSAGE
+    assert demo_limits(db_engine, config, "sess-a") == RATE_LIMIT_MESSAGE
+    assert len(_rows(db_engine, "rate_limited")) == 3
+
+
+def test_global_refusal_rows_are_throttled_to_one_per_window(
+    db_engine: Engine, clock: list[float]
+) -> None:
+    config = _config(RATE_LIMIT_PER_MIN="100", RATE_LIMIT_GLOBAL_PER_MIN="2", DAILY_CALL_CAP="1000")
+    assert demo_limits(db_engine, config, "s1") is None
+    assert demo_limits(db_engine, config, "s2") is None
+    refusals = [demo_limits(db_engine, config, f"s{i}") for i in range(3, 33)]  # rotating sessions
+    assert refusals == [RATE_LIMIT_MESSAGE] * 30
+    rows = _rows(db_engine, "rate_limited")
+    assert len(rows) == 1 and json.loads(rows[0].details or "{}") == {"global_limit_per_min": 2}
+    clock[0] += 61
+    assert demo_limits(db_engine, config, "s40") is None
+    assert demo_limits(db_engine, config, "s41") is None
+    assert demo_limits(db_engine, config, "s42") == RATE_LIMIT_MESSAGE
+    assert len(_rows(db_engine, "rate_limited")) == 2
+
+
 def test_cap_ignores_seeded_and_mock_rows(db_engine: Engine) -> None:
     config = _config(DAILY_CALL_CAP="1")
     _log(db_engine, "llm_call_made", None, details={"provider": "groq", "model": "m"})  # seeded
