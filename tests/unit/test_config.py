@@ -48,6 +48,7 @@ SPEC_VARS: dict[str, str] = {
     "LANGCHAIN_TRACING_V2": "langchain_tracing_v2",
     "LANGCHAIN_API_KEY": "langchain_api_key",
     "LANGCHAIN_PROJECT": "langchain_project",
+    "LANGSMITH_UI_URL": "langsmith_ui_url",
     "SHOW_PROGRESS_TAB": "show_progress_tab",
     "HF_SPACE_ID": "hf_space_id",
     "SESSION_ID_SALT": "session_id_salt",
@@ -98,6 +99,7 @@ def test_defaults_with_empty_env() -> None:
     assert (c.temp_file_max, c.daily_call_cap, c.rate_limit_per_min) == (50, 100, 10)
     assert c.langchain_tracing_v2 is False
     assert c.langchain_project == "callintelligence"
+    assert c.langsmith_ui_url == "https://smith.langchain.com"
     assert c.show_progress_tab is True
     assert c.app_env == "local"
     assert c.max_file_size_mb == 50
@@ -381,3 +383,9 @@ def test_p9_no_env_reads_outside_config() -> None:
         if hits:
             offenders[str(path.relative_to(ROOT))] = hits
     assert offenders == {}, f"env access outside src/utils/config.py (P9): {offenders}"
+
+
+def test_langsmith_ui_url_override() -> None:
+    assert _load({"LANGSMITH_UI_URL": "https://eu.smith.example"}).langsmith_ui_url == (
+        "https://eu.smith.example"
+    )

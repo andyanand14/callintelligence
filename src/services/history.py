@@ -1,0 +1,143 @@
+"""History read service: the past-calls table and one call's detail (REQ-UI-02, REQ-SEC-06).
+
+Read-only. Rows come from ``report_json`` and the redacted ``transcript_text``, so no raw
+transcript is ever read (P11); text is passed through the PII patterns again as defence in
+depth. The viewer filter is applied in the query, never in the UI (SPEC §6).
+"""
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import ColumnElement, Engine, or_, select
+from sqlalchemy.orm import InstrumentedAttribute
+
+from src.agents.report import generate_report_json, generate_report_pdf
+from src.database.connection import session_scope
+from src.database.models import CallRecord
+from src.graph.state import CallReport
+from src.utils.config import Config
+from src.utils.formatters import format_qa, format_summary
+from src.utils.pii_patterns import find_pii_spans, replace_pii_spans
+from src.utils.temp_files import cleanup_rolling, default_temp_dir, write_temp
+
+logger = logging.getLogger(__name__)
+
+SPACE_ENV = "space"
+_NONE = "-"
+_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+@dataclass(frozen=True)
+class CallDetail:
+    """One call as shown in the History detail view (SPEC §5)."""
+
+    call_id: str
+    status: str
+    transcript_text: str
+    summary_md: str | None
+    qa_md: str | None
+    flags: list[str] = field(default_factory=list)
+    pdf_path: str | None = None
+    json_path: str | None = None
+
+
+def viewer_filter(
+    column: InstrumentedAttribute[str | None], session_id: str | None, app_env: str
+) -> list[ColumnElement[bool]]:
+    """WHERE clauses for the viewer (REQ-SEC-06); empty outside a Space.
+
+    On a Space a viewer sees seeded rows (NULL session) plus their own; no session sees
+    seeded rows only. Shared by History and Observability so both use one definition.
+    """
+    if app_env != SPACE_ENV:
+        return []
+    if session_id is None:
+        return [column.is_(None)]
+    return [or_(column.is_(None), column == session_id)]
+
+
+def _safe(text: str) -> str:
+    """Redact PII patterns again on the way out (P1, P11)."""
+    return replace_pii_spans(text, find_pii_spans(text))
+
+
+def _parse(report_json: str | None) -> CallReport | None:
+    """The stored report, or None when missing or unreadable (a bad row never breaks History)."""
+    if not report_json:
+        return None
+    try:
+        return CallReport.model_validate_json(report_json)
+    except ValueError:
+        logger.warning("stored report could not be parsed")
+        return None
+
+
+def list_calls(engine: Engine, session_id: str | None, *, config: Config) -> list[list[Any]]:
+    """Rows ``[time, filename, status, overall, flags, call_id]``, newest first, for this viewer.
+
+    ``call_id`` is last so the UI can show the five SPEC §12.2 columns and still open the detail.
+    """
+    stmt = (
+        select(CallRecord)
+        .where(*viewer_filter(CallRecord.session_id, session_id, config.app_env))
+        .order_by(CallRecord.processed_at.desc(), CallRecord.id.desc())
+    )
+    rows: list[list[Any]] = []
+    with session_scope(engine) as session:
+        for record in session.scalars(stmt):
+            report = _parse(record.report_json)
+            qa = report.qa if report else None
+            rows.append(
+                [
+                    record.processed_at.strftime(_TIME_FORMAT),
+                    _safe(record.audio_filename) if record.audio_filename else _NONE,
+                    record.status,
+                    f"{qa.overall_score:.2f}" if qa else _NONE,
+                    len(qa.compliance_flags) if qa else 0,
+                    record.call_id,
+                ]
+            )
+    return rows
+
+
+def _downloads(report: CallReport, config: Config) -> tuple[str, str]:
+    """Regenerate the PDF and JSON from the stored report into the app temp dir (P10)."""
+    pdf = write_temp(generate_report_pdf(report), ".pdf")
+    js = write_temp(generate_report_json(report).encode("utf-8"), ".json")
+    cleanup_rolling(default_temp_dir(), config.temp_file_max)
+    return str(pdf), str(js)
+
+
+def get_call_detail(
+    engine: Engine, call_id: str, session_id: str | None, *, config: Config
+) -> CallDetail | None:
+    """The call's detail, or None when it does not exist or is hidden from this viewer."""
+    stmt = select(CallRecord).where(
+        CallRecord.call_id == call_id,
+        *viewer_filter(CallRecord.session_id, session_id, config.app_env),
+    )
+    with session_scope(engine) as session:
+        record = session.scalars(stmt).first()
+        if record is None:
+            return None
+        status, transcript = record.status, record.transcript_text or ""
+        report = _parse(record.report_json)
+    summary = report.summary if report else None
+    qa = report.qa if report else None
+    pdf_path = json_path = None
+    if report is not None and status != "failed":
+        pdf_path, json_path = _downloads(report, config)
+    return CallDetail(
+        call_id=call_id,
+        status=status,
+        transcript_text=_safe(transcript),
+        summary_md=format_summary(summary) if summary else None,
+        qa_md=format_qa(qa) if qa else None,
+        flags=[
+            _safe(f"{f.severity} ({f.timestamp_ref}): {f.description}")
+            for f in (qa.compliance_flags if qa else [])
+        ],
+        pdf_path=pdf_path,
+        json_path=json_path,
+    )
