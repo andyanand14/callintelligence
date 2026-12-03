@@ -128,6 +128,14 @@ def format_intake_view(view: IntakeView) -> str:
     return "\n".join(lines)
 
 
+def _metadata_pii(view: PipelineResult) -> str:
+    """The metadata PII line. It covers the filename and caller fields only; transcript
+    redactions are the separate `Redacted` line, so say so when the two differ."""
+    if view.pii_fields:
+        return ", ".join(view.pii_fields)
+    return "none (metadata; see Redacted)" if view.redaction_counts else "none"
+
+
 def format_call_view(view: PipelineResult) -> str:
     """Render a `PipelineResult` as Markdown (redacted values only); the transcript is apart."""
     if view.status == "failed":
@@ -141,7 +149,7 @@ def format_call_view(view: PipelineResult) -> str:
             f"- **Call ID:** {view.call_id}",
             f"- **Status:** {view.status}",
             *_property_lines(view),
-            f"- **PII detected:** {', '.join(view.pii_fields) or 'none'}",
+            f"- **PII detected:** {_metadata_pii(view)}",
         ]
         if view.masked_caller_id is not None:
             lines.append(f"- **Caller ID (masked):** {view.masked_caller_id}")

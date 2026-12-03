@@ -35,7 +35,12 @@ from src.graph.state import (
 )
 from src.security.audit import log_best_effort
 from src.security.injection_detector import detect_injection
-from src.security.pii_redactor import REDACTOR_VERSION, redact_pii, redact_transcript
+from src.security.pii_redactor import (
+    REDACTOR_VERSION,
+    count_placeholders,
+    redact_pii,
+    redact_transcript,
+)
 from src.utils.config import Config, load_config
 
 logger = logging.getLogger(__name__)
@@ -489,7 +494,8 @@ def pii_redact_step(
     The cache write happens only here and only when the result did not come from the cache,
     and it is best-effort (a failure is logged by class name; redaction already succeeded).
     The `pii_redacted` counts come from one pass over the RAW text; a cache hit holds text that
-    is already redacted, so its counts are `{}`. A redaction failure sets a fixed error (P6, P11).
+    is already redacted, so its counts come from the placeholders in it (the same numbers).
+    A redaction failure sets a fixed error (P6, P11).
     """
     if state.get("error"):
         return state
@@ -497,7 +503,9 @@ def pii_redact_step(
     call_id = state["intake"].call_id
     try:
         redacted = redact_transcript(raw)
-        counts = {} if raw.cached else redact_pii(raw.full_text).counts
+        counts = (
+            count_placeholders(raw.full_text) if raw.cached else redact_pii(raw.full_text).counts
+        )
     except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
         logger.error("pii_redact_step failed: %s", type(exc).__name__)
         return {**state, "error": PII_REDACTION_FAILED_ERROR}

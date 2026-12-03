@@ -162,6 +162,17 @@ def redact_pii(text: str) -> RedactionResult:
     return RedactionResult(replace_pii_spans(text, spans), bool(spans), counts)
 
 
+_PLACEHOLDER_RE = re.compile(r"\[REDACTED_([A-Z_]+)\]")
+
+
+def count_placeholders(redacted_text: str) -> dict[str, int]:
+    """Redactions per type, counted from the `[REDACTED_<TYPE>]` placeholders of redacted text.
+
+    Needs no raw text (P1/P11), so a cache hit can report the same counts as the first run.
+    """
+    return dict(Counter(_PLACEHOLDER_RE.findall(redacted_text)))
+
+
 def _segment_texts_redacted(texts: list[str]) -> list[str]:
     """Redact each text with its own spans plus the joined-view spans that overlap it.
 

@@ -56,3 +56,6 @@ mutants/
 # Local-only design record and progress (SPEC v1.23, ADR-004)
 docs/decisions/
 docs/progress/progress.json
+
+# Screenshot tool output (Playwright MCP)
+.playwright-mcp/

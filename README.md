@@ -5,13 +5,10 @@ Built as a LangGraph pipeline with a Gradio UI.
 
 ## Status
 
-M6: the demo is feature-complete. Besides the whole LangGraph pipeline (speaker-labelled,
-PII-redacted transcript, prompt-injection block, LLM summary, five-dimension QA score, supervisor
-routing for critical compliance flags, PDF and JSON reports), the app has a History tab (past
-calls, each with its redacted transcript and downloads), an Observability tab (counts, scores,
-recent audit events, LangSmith status), the public-demo limits (per-session and global per-minute rate limits and a
-daily cap) and demo seeding on the Space. Every call is saved to a SQLite database. Screenshots and the
-demo link arrive at M7.
+v1.0.0. The whole pipeline is built and tested: speaker-labelled, PII-redacted transcript,
+prompt-injection block, LLM summary, five-dimension QA score, supervisor routing for critical
+compliance flags, PDF and JSON reports, a History tab, an Observability tab, public-demo limits
+and a Docker image. Every call is saved to a SQLite database. Demo: <demo link added at v1.0.0>
 
 ## Architecture
 
@@ -118,7 +115,7 @@ The database holds redacted text only (P11).
 ### Deploying to the Space
 
 `make deploy-space` pushes a clean export to your private Hugging Face Space (`<owner>/<space>`).
-From v0.6.0 the Space also needs the `SESSION_ID_SALT` secret: at least 32 random characters, set
+The Space also needs the `SESSION_ID_SALT` secret: at least 32 random characters, set
 once in the Space settings and kept stable (changing it separates earlier sessions). Without it
 the app does not start. The deploy script prints this reminder the first time only (it records
 that in a local marker file) and never reads or prints secrets.
@@ -146,106 +143,66 @@ device and compute type that were chosen.
 
 ## Usage
 
-Open the app and use the tabs. Upload an audio file or pick a bundled sample (WAV, MP3, FLAC or
-M4A, up to 50 MB and 60 minutes). On the public Space a banner reminds you not to upload real
+Open the app (`make run`, or the Docker image) and use the tabs. Upload an audio file or pick a
+bundled sample (WAV, MP3, FLAC or M4A, up to 50 MB and 60 minutes; the format is read from the
+file's first bytes, not its name). On the public Space a banner reminds you not to upload real
 calls; analyses are limited per session and per day, and the six bundled samples are already
 analysed so History and Observability are not empty.
 
-- **Analyze:** run a call through the pipeline and read the transcript, status, summary and QA
-  score; download the PDF and JSON reports.
-- **All MP3 History:** the past calls (time, file, status, score, flags). Select a row to see the
-  PII-redacted transcript, the summary and QA, and to download that call's reports. On the Space
-  you see only your own session's calls plus the seeded samples.
-- **Observability:** call counts, status and score figures, the recent audit events and whether
-  LangSmith tracing is on (off by default; when on, only nodes after PII redaction are traced).
+### Analyze a call
 
-### M1: the Analyze tab
+Pick `01_normal.mp3` (or upload your own) and press the button. The tab shows the speaker-labelled
+transcript (`[MM:SS] Agent: ...`, with `[LOW CONF]` on uncertain segments), a status area, the
+summary and the QA scorecard, and offers the PDF and JSON reports to download. The overall score
+is computed in Python from the five dimension scores; the model's own number is discarded. The
+status area also shows the call ID, the audio properties, whether the answer came from the cache
+and which model produced the analysis (`LLM: mock (fixtures)` when the mock is active).
 
-Upload (or pick a bundled sample) in the Analyze tab and press the button. The app checks the file
-and shows its format, duration, sample rate and channels. A file it cannot accept gets an error
-that lists the supported formats instead.
+![A normal call analysed: transcript, summary and QA score](docs/images/analyze-normal.png)
 
-- Supported formats: WAV, MP3, FLAC and M4A, detected from the file's first bytes, not its name.
-- Limits: 50 MB and 60 minutes.
-- Live check on any URL (local, Docker or a private Space `<owner>/<space>`): it runs the M0 checks,
-  then uploads `01_normal.mp3` and `bad.ogg` through the Gradio API and asserts the result:
+Everything on screen is redacted: card numbers, SSNs, emails and phone numbers (also when spoken
+as digit words) become labels such as `[REDACTED_CARD]`, and the raw values never reach the
+screen, the logs, the audit log or the cache. The optional **Caller ID** and **Department**
+boxes are masked the same way, and the `PII detected` line names the field, never the value. The
+`Redacted` line counts the redactions in the transcript. Uploading the same file again is served
+from the cache (`Cached: yes`) with the same counts.
 
-```
-.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M1
-```
+### A flagged call
 
-Exit codes: 0 pass, 2 build or deploy failure, 3 version mismatch, 4 assertion failure.
+`05_critical_violation.mp3` carries a critical compliance flag, so its status is
+`flagged_for_review` and the call goes to the supervisor node; the report is still produced.
+Flags show a severity icon and a `MM:SS` reference, for example the high flag on
+`03_compliance_no_id_check.mp3`, where account details are given before the caller is identified.
 
-### M2: intake, caller metadata and PII masking
+![A call flagged for supervisor review](docs/images/analyze-flagged.png)
 
-The Analyze tab also has optional **Caller ID** and **Department** boxes. Pressing the button now
-runs the intake stage, which gives the call a `call_id` (a UUID) and lists the audio properties as
-before.
+### A blocked call
 
-- If the caller ID, department or file name looks like PII (SSN, card, email or phone), the result
-  says `PII detected` and names the field (for example `caller_id`). It never shows the raw value:
-  the masked field appears as `[REDACTED_SSN]` and similar labels.
-- Try it with the sample call and the caller ID `123-45-6789`.
-- A rejected file still gets a `call_id`, with the error shown above it.
-- Live check: the M2 smoke run does the M0 and M1 checks, then uploads `01_normal.mp3` with caller
-  ID `123-45-6789` and asserts a UUID `call_id`, `caller_id` in the PII line, `[REDACTED_SSN]` in
-  the result and the raw number absent from the response:
+A transcript with a prompt-injection phrase (try `04_injection.mp3`) ends as `failed` and lists
+the matched pattern names, never the text. It makes no LLM call and has no summary or score. A
+file that is not audio (`text_as.wav`) also fails, with the list of supported formats.
 
-```
-.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M2
-```
+![An injection attempt blocked before any LLM call](docs/images/analyze-injection.png)
 
-### M3: transcript, redaction and injection block
+### History
 
-The Analyze tab now runs the call through Whisper and shows two things: a **Transcript** box
-(15 lines, with a copy button) and a status area under it.
+**All MP3 History** lists the past calls (time, file, status, score, flags). Select a row to see
+that call's PII-redacted transcript, summary and QA, and to download its reports. On the Space you
+see only your own session's calls plus the seeded samples.
 
-- Each transcript line looks like `[MM:SS] Agent: ...` or `[MM:SS] Customer: ...`. Segments the model
-  is unsure about carry `[LOW CONF]`.
-- Everything shown is redacted: card numbers, SSNs, emails and phone numbers (also when spoken as
-  digit words) become labels such as `[REDACTED_CARD]`. The raw values never reach the screen, the
-  logs, the audit log or the cache.
-- A call that contains a prompt-injection phrase ends as `failed` and lists the matched pattern
-  names (never the text).
-- The status area shows `Cached: yes|no`, a low-quality warning when many segments have low
-  confidence, this call's audit actions (for example `cache_hit`) and the per-stage timing.
-- Uploading the same file again is served from the cache (`Cached: yes`), and the audit line shows
-  `cache_hit`.
-- Whisper `tiny` is baked into the Docker image, which sets `HF_HUB_OFFLINE=1`. Another
-  `WHISPER_MODEL_SIZE` needs an image rebuilt with that model baked in, or `HF_HUB_OFFLINE=0` so
-  it can download at start-up.
-- Known limitation: on the Space (`APP_ENV=space`) the database lives in `/tmp`, so history and
-  the transcription cache are lost on a restart or sleep.
-- On the Space the six bundled samples are seeded into History at start-up (mock provider, no
-  LLM calls) and the sample dropdown works there too.
-- The M3 live check does the M0, M1 and M2 checks, then uploads `01_normal.mp3` (Agent and
-  Customer lines), `02_pii_card.mp3` (a redaction label and no raw 13-16 digit run),
-  `04_injection.mp3` (`failed` with a pattern name) and `01_normal.mp3` again (cached). It prints the
-  time-to-ready and transcription seconds, warns above 60 s and fails above 120 s:
+![The call history with a selected call](docs/images/history.png)
 
-```
-.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M3
-```
+### Observability
 
-- Mutation testing on the security package (manual, slow): `.venv/bin/mutmut run`, then
-  `.venv/bin/mutmut results`.
+**Observability** shows call counts, success rate, the average QA score, the compliance flag
+total, the recent audit events and whether LangSmith tracing is on (off by default; when on, only
+nodes after PII redaction are traced).
 
-### M4: summary and QA score
+![Counts, scores and recent audit events](docs/images/observability.png)
 
-Below the transcript and status line, the Analyze tab now shows two panels side by side: the
-**summary** (call purpose, key points, action items, resolution, sentiment, entities) and the
-**QA scorecard** (overall score, a five-row table, compliance flags).
+### LLM providers
 
-- The overall score is computed in Python from the five dimension scores (professionalism 15%,
-  empathy 20%, problem resolution 30%, compliance 20%, communication clarity 15%). The model's own
-  overall number is discarded.
-- Compliance flags show a severity icon and a `MM:SS` reference. Try `03_compliance_no_id_check.mp3`:
-  account details are given before the caller's identity is checked, so it carries a high flag.
-- A call blocked by the injection check shows no summary and no score, and makes no LLM call.
-- The status line says which model produced the analysis (`LLM: <provider> / <model>`), or
-  `LLM: mock (fixtures)` when the mock is active.
-
-LLM providers (set `LLM_PROVIDER`; the matching key goes in your local env file, never in the repo):
+Set `LLM_PROVIDER`; the matching key goes in your local env file, never in the repo):
 
 | `LLM_PROVIDER` | Key variable | Model variable (default) | Notes |
 |---|---|---|---|
@@ -267,30 +224,11 @@ make check-models   # one tiny structured call per provider that has a key; OK o
 make eval           # eval harness: asks to confirm, then runs the LLM samples and writes docs/eval.md
 ```
 
-- Live check: the M4 smoke run does the M0 to M3 checks, then uploads three samples and asserts
-  that the shown overall score equals the weighted sum of the shown dimension scores, that `03`
-  has a high or critical flag with a `MM:SS` reference (one retry allowed), and that `04` shows no
-  summary. With `--gate` it also fails if the status says `LLM: mock`:
+### Saved calls and the Docker volume
 
-```
-.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M4
-```
-
-### M5: full pipeline, downloads and saved calls
-
-Analyze now runs the whole graph (intake, transcription, injection check, PII redaction, summary and
-QA, then the report). The tab gets two download buttons.
-
-- **Try it:** pick `01_normal.mp3` and press Analyze. When the call completes, a **PDF** and a
-  **JSON** report appear as downloads. Both hold redacted text only; the JSON has the `call_id`
-  and the summary.
-- **Supervisor review:** `05_critical_violation.mp3` carries a critical compliance flag, so its
-  status is `flagged_for_review`; the report is still produced.
-- **Failed calls:** `text_as.wav` is not audio. The status is `failed`, the reason lists WAV, MP3,
-  FLAC and M4A, and the audit line shows `intake_failed`. A failed call has a saved record but no
-  downloads.
-- **Saved calls:** each call writes one row to `call_records` and its audit rows to `audit_log` in
-  `data/calls.db` (`DB_PATH`). The file survives an app restart.
+Each call writes one row to `call_records` and its audit rows to `audit_log` in `data/calls.db`
+(`DB_PATH`). A failed call has a saved record but no downloads. On the public Space the database
+lives in `/tmp`, so history and the transcription cache are lost on a restart or sleep.
 
 **Docker volume.** `make docker-run` mounts the named volume `callintelligence-data` on `/app/data`,
 where the container keeps its database. The image creates that folder owned by the app user (uid
@@ -308,14 +246,17 @@ SQLCipher build of SQLite (see "Database encryption" above); the standard image 
 warning. What the file holds is redacted text only (P11), but treat the volume as private data and
 do not share it.
 
-Live check: the M5 smoke run does the M0 to M4 checks, then uploads `01_normal.mp3` and asserts that
-the PDF (starts with `%PDF-`) and the JSON (has `call_id` and `summary`) download; `05` must be
-`flagged_for_review` (one retry allowed against a real model); `text_as.wav` must fail with all four
-format names and `intake_failed` in the audit line:
+### Live checks
+
+`scripts/smoke.py` drives a running app through the Gradio API. It runs the checks of every earlier
+milestone first; `--url` accepts a local, Docker or Space URL, and the exit codes are 0 pass,
+2 build or deploy failure, 3 version mismatch, 4 assertion failure:
 
 ```
-.venv/bin/python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M5
+make smoke URL=http://127.0.0.1:7860 M=M7
 ```
+
+Mutation testing on the security package is manual and slow: `make mutation`.
 
 ## Tests
 

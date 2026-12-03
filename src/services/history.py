@@ -6,7 +6,7 @@ depth. The viewer filter is applied in the query, never in the UI (SPEC §6).
 """
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import ColumnElement, Engine, or_, select
@@ -27,8 +27,7 @@ SPACE_ENV = "space"
 _NONE = "-"
 HISTORY_HEADERS = ["Time", "File", "Status", "Score", "Flags"]
 SPACE_BANNER = "Demo storage resets on restart."
-_NO_FLAGS = "No compliance flags."
-_EMPTY_DETAIL: tuple[str, str, str, str, str | None, str | None] = ("", "", "", "", None, None)
+_EMPTY_DETAIL: tuple[str, str, str, str | None, str | None] = ("", "", "", None, None)
 _TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
@@ -41,7 +40,6 @@ class CallDetail:
     transcript_text: str
     summary_md: str | None
     qa_md: str | None
-    flags: list[str] = field(default_factory=list)
     pdf_path: str | None = None
     json_path: str | None = None
 
@@ -133,10 +131,6 @@ def get_call_detail(
         transcript_text=mask_pii(transcript),
         summary_md=format_summary(summary) if summary else None,
         qa_md=format_qa(qa) if qa else None,
-        flags=[
-            mask_pii(f"{f.severity} ({f.timestamp_ref}): {f.description}")
-            for f in (qa.compliance_flags if qa else [])
-        ],
         pdf_path=pdf_path,
         json_path=json_path,
     )
@@ -174,8 +168,8 @@ def open_call(
     *,
     config: Config,
     row_value: list[Any] | None = None,
-) -> tuple[str, str, str, str, str | None, str | None]:
-    """Detail for the selected row: ``(transcript, summary, qa, flags, pdf, json)``.
+) -> tuple[str, str, str, str | None, str | None]:
+    """Detail for the selected row: ``(transcript, summary, qa, pdf, json)``.
 
     The shown ``row_value`` picks the row (a sorted table can shift the event index); the
     index is the fallback. A bad index or a call hidden from this viewer gives empty values.
@@ -187,12 +181,10 @@ def open_call(
     detail = get_call_detail(engine, rows[index][-1], session_id, config=config)
     if detail is None:
         return _EMPTY_DETAIL
-    flags = "\n".join(f"- {f}" for f in detail.flags) or _NO_FLAGS
     return (
         detail.transcript_text,
         detail.summary_md or "",
         detail.qa_md or "",
-        flags,
         detail.pdf_path,
         detail.json_path,
     )

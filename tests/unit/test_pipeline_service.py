@@ -1,5 +1,6 @@
 """analyze_audio / format_audio_view / list_samples (M1 S4; P4, P11, REQ-UI-05)."""
 
+import json
 import logging
 import os
 import re
@@ -13,7 +14,7 @@ import src.agents.steps as steps_module
 import src.agents.transcription as tr_module
 from src.agents import intake as intake_module
 from src.database.connection import clear_caches, session_scope
-from src.database.models import TranscriptionCache
+from src.database.models import AuditLogEntry, TranscriptionCache
 from src.graph.workflow import compile_workflow
 from src.services import pipeline, views
 from src.services.pipeline import (
@@ -688,6 +689,28 @@ def test_second_run_is_cached_with_cache_hit_audit(
     assert "- **Cached:** yes" in format_call_view(second)
     with session_scope(db_engine) as s:
         assert len(list(s.scalars(select(TranscriptionCache)))) == 1
+
+
+def test_cache_hit_keeps_redaction_counts_and_audit_consistent(
+    monkeypatch: pytest.MonkeyPatch, db_engine, temp_paths: list[Path]
+) -> None:
+    """A cache hit reports the same redactions as the first run (counted from the placeholders
+    of the cached redacted text): view, audit rows and the meta lines agree, no raw text kept."""
+    _use_model(monkeypatch, [(f"my social is {RAW_SSN} and mail {RAW_EMAIL}", 0, 3)])
+    first = _process(MP3, config=_config(), db_engine=db_engine)
+    second = _process(MP3, config=_config(), db_engine=db_engine)
+    assert second.cached is True
+    assert second.redaction_counts == first.redaction_counts == {"SSN": 1, "EMAIL": 1}
+    with session_scope(db_engine) as s:
+        rows = list(
+            s.scalars(select(AuditLogEntry.details).where(AuditLogEntry.action == "pii_redacted"))
+        )
+    assert len(rows) == 2
+    assert json.loads(rows[0])["counts"] == json.loads(rows[1])["counts"] == first.redaction_counts
+    text = format_call_view(second)
+    assert "- **Redacted:** EMAIL: 1, SSN: 1" in text
+    assert "metadata" in text.split("PII detected:**")[1].splitlines()[0]
+    assert RAW_SSN not in text and RAW_EMAIL not in text
 
 
 def test_injection_routes_to_error_step(

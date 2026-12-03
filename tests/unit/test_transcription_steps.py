@@ -467,7 +467,7 @@ def test_pii_audit_counts_come_from_one_pass_over_raw_text(
     assert json.loads(details)["counts"]["SSN"] == 1
 
 
-def test_pii_audit_counts_empty_on_cache_hit(
+def test_pii_audit_counts_survive_cache_hit(
     monkeypatch: pytest.MonkeyPatch, db_engine: Engine
 ) -> None:
     first = run_to_transcription(monkeypatch, db_engine, RAW_SECRET)
@@ -479,4 +479,6 @@ def test_pii_audit_counts_empty_on_cache_hit(
         all_details = list(
             s.scalars(select(AuditLogEntry.details).where(AuditLogEntry.action == "pii_redacted"))
         )
-    assert json.loads(all_details[-1])["counts"] == {}
+    # Counted from the placeholders of the already-redacted cached text (no raw text, P1/P11).
+    assert json.loads(all_details[-1])["counts"] == {"SSN": 1}
+    assert json.loads(all_details[0])["counts"] == json.loads(all_details[-1])["counts"]

@@ -55,3 +55,60 @@ def test_readme_env_vars_all_exist_in_the_example_file() -> None:
 def test_readme_names_no_space_owner() -> None:
     owners = re.findall(r"huggingface\.co/spaces/([^\s/)>`]+)", README)
     assert all(o.startswith("<") for o in owners), owners
+
+
+IMAGES = ROOT / "docs" / "images"
+FORBIDDEN_CHUNKS = {b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"}
+MAX_IMAGE_BYTES = 400 * 1024
+
+
+def _png_chunks(data: bytes) -> list[bytes]:
+    assert data.startswith(b"\x89PNG\r\n\x1a\n"), "not a PNG"
+    pos, kinds = 8, []
+    while pos < len(data):
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        kinds.append(data[pos + 4 : pos + 8])
+        pos += 12 + length
+    assert pos == len(data), "trailing or truncated bytes"
+    return kinds
+
+
+def test_readme_images_exist_and_are_referenced() -> None:
+    refs = re.findall(r"!\[[^\]]*\]\((docs/images/[^)\s]+\.png)\)", README)
+    assert 1 <= len(refs) <= 5, refs
+    assert len(set(refs)) == len(refs)
+    for ref in refs:
+        assert (ROOT / ref).is_file(), ref
+    on_disk = {f"docs/images/{p.name}" for p in IMAGES.glob("*.png")}
+    assert on_disk == set(refs), "every image is referenced and every reference exists"
+
+
+def test_images_are_small_png_without_text_chunks() -> None:
+    images = sorted(IMAGES.glob("*.png"))
+    assert images
+    for path in images:
+        data = path.read_bytes()
+        assert len(data) <= MAX_IMAGE_BYTES, path.name
+        kinds = _png_chunks(data)
+        assert kinds[0] == b"IHDR" and kinds[-1] == b"IEND", path.name
+        assert not FORBIDDEN_CHUNKS & set(kinds), (path.name, kinds)
+
+
+def test_readme_has_no_milestone_narration() -> None:
+    patterns = [
+        r"\b(?:At|As of|From|Since|Until|By) (?:M\d|v0\.)",
+        r"^#+ .*\bM\d\b",
+        r"arrives? at M\d",
+        r"\bnow (?:runs|shows|has)\b",
+    ]
+    for pattern in patterns:
+        assert not re.search(pattern, README, flags=re.M), pattern
+    assert "<demo link added at v1.0.0>" in README
+
+
+def test_readme_has_evaluation_table() -> None:
+    section = _section("Evaluation")
+    header = "| sample | analysed | overall mean | WER | flags correct |"
+    assert header in section
+    rows = [ln for ln in section.splitlines() if re.match(r"\| 0\d_", ln)]
+    assert len(rows) == 5

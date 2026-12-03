@@ -413,7 +413,7 @@ def test_history_row_select_wired() -> None:
     transcript = _by_label(demo, "Transcript (PII redacted, selected call)")
     (dep,) = _targeting(demo, table, "select")
     assert transcript._id in dep["outputs"] and dep["api_name"] is False
-    assert len(dep["outputs"]) == 6
+    assert len(dep["outputs"]) == 5  # flags live inside the QA Markdown; no separate flags output
 
 
 def test_history_refreshes_on_tab_select_button_and_after_analyze() -> None:

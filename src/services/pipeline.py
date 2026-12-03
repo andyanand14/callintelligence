@@ -11,11 +11,9 @@ and logs carry the exception class only: no path, filename, bytes or message (P1
 """
 
 import logging
-import re
 import threading
 import time
 import uuid
-from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -30,6 +28,7 @@ from src.database.connection import get_engine, init_db
 from src.graph.state import AudioInput, IntakeResult, PipelineState
 from src.graph.workflow import compile_workflow, run_workflow
 from src.security.audit import list_actions
+from src.security.pii_redactor import count_placeholders
 from src.services.demo_limits import _session_id, demo_limits, estimate_message
 from src.services.views import AudioView, IntakeView, PipelineResult, llm_label
 from src.utils.audio import (
@@ -188,7 +187,6 @@ def analyze_intake(
         _sweep_temp_dir(config.temp_file_max)
 
 
-_PLACEHOLDER_RE = re.compile(r"\[REDACTED_([A-Z_]+)\]")
 _TERMINAL = ("completed", "flagged_for_review", "failed")
 _DOWNLOAD_STATUSES = ("completed", "flagged_for_review")
 # Graph node name -> the stage name the view, the smoke check and the eval report use.
@@ -227,9 +225,7 @@ def _build_result(
         status=status,
         reason=state.get("error") if failed else None,
         transcript_text=format_transcript(redacted.segments) if redacted else "",
-        redaction_counts=dict(Counter(_PLACEHOLDER_RE.findall(redacted.full_text)))
-        if redacted
-        else {},
+        redaction_counts=count_placeholders(redacted.full_text) if redacted else {},
         injection_patterns=list(state.get("injection_matches", [])),
         cached=bool(transcription and transcription.cached),
         low_quality=bool(transcription and transcription.low_quality),

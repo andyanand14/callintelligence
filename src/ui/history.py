@@ -25,7 +25,7 @@ def build_history_tab(config: Config, db_engine: Engine, analyzed: Dependency) -
 
     def open_row(
         rows: list[list[Any]], evt: gr.SelectData, request: gr.Request | None = None
-    ) -> tuple[str, str, str, str, str | None, str | None]:
+    ) -> tuple[str, str, str, str | None, str | None]:
         return history.open_call(
             db_engine, rows, evt.index[0], sid(request), config=config, row_value=evt.row_value
         )
@@ -52,11 +52,10 @@ def build_history_tab(config: Config, db_engine: Engine, analyzed: Dependency) -
         with gr.Row():
             summary = gr.Markdown()
             qa = gr.Markdown()
-        flags = gr.Markdown()
         with gr.Row():
             pdf_file = gr.File(label="PDF report (selected call)", interactive=False)
             json_file = gr.File(label="JSON report (selected call)", interactive=False)
-        detail = [transcript, summary, qa, flags, pdf_file, json_file]
+        detail = [transcript, summary, qa, pdf_file, json_file]
         table.select(open_row, inputs=rows_state, outputs=detail, api_name=False)
         tab.select(refresh, outputs=[table, rows_state], api_name=False)
         # Named for smoke: the service filters per viewer session (REQ-SEC-06), redacted data only.

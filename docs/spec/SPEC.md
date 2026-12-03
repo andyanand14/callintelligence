@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.50 · 2026-12-02 |
+| **Version** | 1.51 · 2026-12-02 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -82,7 +82,7 @@ Each requirement has an ID, a source, **one owning milestone** (the gate that mu
 | REQ-STT-04 ✱ | Artifact cleaning: `[BLANK_AUDIO]`, 4+ dots, "thanks for watching"-style footers, non-speech labels, collapsed repeated phrases | RD 5.3, RB2 | M3 | `tests/unit/test_transcription.py::test_clean_text[*]` (parametrized) |
 | REQ-STT-05 ✱ | Per-segment confidence = round(0.7·clamp(1+avg_logprob) + 0.3·(1−no_speech_prob), 4). A segment below `CONFIDENCE_THRESHOLD` is flagged `[LOW CONF]`. If the share of low segments exceeds `LOW_CONFIDENCE_HALT_RATIO`, set `low_quality=True`, write the audit row `low_quality_transcript` (counts only) and show a warning banner. The pipeline continues (the variable name comes from [MF]; nothing halts). | RD 5.3, MF M3 | M3 | `tests/unit/test_transcription.py::test_confidence_*`, `tests/unit/test_cache.py::test_low_quality_*`, `tests/unit/test_transcription_steps.py::test_transcribe_step_flags_low_quality_with_counts_only` |
 | REQ-STT-06 ✱ | Heuristic diarization, Agent/Customer, applying these signals in priority order: content patterns → gap > 1.2 s → previous ends with "?" → short affirmation (**≤ 3 words**) after a long segment (**≥ `LONG_SEGMENT_SECONDS`, default 4.0 s**, a named constant recorded in the M3 ADR). The first segment is Agent unless it matches a customer pattern | RD 5.3, MF M3 | M3 | `tests/unit/test_diarization.py` |
-| REQ-STT-07 ✱ | SHA-256 cache: hash the original file bytes in 8 KB chunks (stored as `audio_hash`). `transcribe_step` **reads** the cache: a hit returns the stored `TranscriptionResult` with the current `call_id` and `cached=True`, and never calls `transcribe`. Injection scanning still runs on a hit. The cache is **written** by `pii_redact_step` with the redacted result (P11), and only when `cached` is false (insert-or-ignore on `audio_hash`), so it never holds raw PII and a hit adds no row. A hit writes the audit row `cache_hit`. | RD 5.3, RB2 | M3 | `tests/unit/test_cache.py`: mock `transcribe` called once; stored JSON has no planted PII |
+| REQ-STT-07 ✱ | SHA-256 cache: hash the original file bytes in 8 KB chunks (stored as `audio_hash`). `transcribe_step` **reads** the cache: a hit returns the stored `TranscriptionResult` with the current `call_id` and `cached=True`, and never calls `transcribe`. Injection scanning still runs on a hit. The cache is **written** by `pii_redact_step` with the redacted result (P11), and only when `cached` is false (insert-or-ignore on `audio_hash`), so it never holds raw PII and a hit adds no row. A hit writes the audit row `cache_hit`, and its `pii_redacted` counts are taken from the `[REDACTED_<TYPE>]` placeholders of the cached text, so they equal the first run's. | RD 5.3, RB2 | M3 | `tests/unit/test_cache.py`: mock `transcribe` called once; stored JSON has no planted PII |
 | **Security** |
 | REQ-SEC-01 ✱ | The injection detector has ≥ 22 named patterns (§7) and scans the full transcript before any LLM call. A match routes to error and returns the matched names (graph wiring re-proven by REQ-ARC-03 at M5) | RD 5.4, RB3, UJ4 | M3 | `tests/security/test_prompt_injection.py` |
 | REQ-SEC-02 ✱ | PII redactor for SSN, CREDIT_CARD, EMAIL and PHONE, producing `[REDACTED_<TYPE>]`. Collect all matches, sort them by start descending, dedupe overlaps (keep the earlier), replace right to left. Applied to `full_text` **and every segment** before any LLM call | RD 5.4, RB3, UJ2 | M3 | `tests/security/test_pii_detection.py` |
@@ -299,7 +299,7 @@ Models are added to `state.py` by the milestone that first needs them: `AudioInp
 **Helper types (dataclasses, not counted in the 14):**
 - `ValidationResult(is_valid, format, error)` in `utils/audio.py`; `RedactionResult(redacted_text, pii_found, counts)` in `security/pii_redactor.py` (`redact_transcript` returns a `TranscriptionResult`, so segments are not a field). §6 uses these definitions.
 - `AudioView(format, duration_seconds, sample_rate, channels, error)` and `PipelineResult(status, call_id, transcript_text, summary_md, qa_md, error, pdf_path, json_path)` in `services/views.py` (in `services/pipeline.py` until the M7 split, ADR-022); from M5 it also keeps the M3/M4 view fields (a superset, ADR-020). `pdf_path`/`json_path` are `None` for a `failed` call.
-- `CallDetail(call_id, status, transcript_text, summary_md, qa_md, flags, pdf_path, json_path)` in `services/history.py`; `ProgressView(milestones, tests, coverage, review_passed)` in `services/progress.py`.
+- `CallDetail(call_id, status, transcript_text, summary_md, qa_md, pdf_path, json_path)` in `services/history.py` (the flags are inside `qa_md`, shown once); `ProgressView(milestones, tests, coverage, review_passed)` in `services/progress.py`.
 
 **`make_steps`** lives in `src/agents/steps.py` (M5); before M5, `services/pipeline.py` calls the plain step functions in order. `agents/steps.py` is the one module allowed to import every agent module, and `services` (including `seed.py`) may import `agents.steps` and `database`; `tests/unit/test_import_rules.py` encodes this as an explicit allow-list.
 
@@ -752,6 +752,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.48 | 2026-12-02 | M7 S2: eval v2 WER. §16.3 defines the WER method (normalise, redacted reference, numbers only) and the `## Summary` table | M7 plan S2 |
 | 1.49 | 2026-12-02 | M7 S3: supply-chain triage. §21.1 lists `tests/fixtures/pip_audit_recorded.json`; `.pip-audit-ignore` carries a dated triage and an expiry; ffmpeg apt-pinned to 7.1.* (REQ-DEP-07); CI lock-drift step | M7 plan S3 |
 | 1.50 | 2026-12-02 | M7 S5: smoke M7, clean clone. §15.1 `--anonymous` (signed-out run, no token, saved token ignored) and the M7 live budget (reuses M6's gate run: 6 analyses nominal, 8 worst case, 16 calls; no cap check); `make clean-clone` (REQ-DEP-02/11) | M7 plan S5 |
+| 1.51 | 2026-12-02 | M7 S6: README v1.0.0, UI display fixes (History detail shows the compliance flags once, inside `qa_md`; a cache hit's `pii_redacted` counts come from the cached text's placeholders; the call view labels metadata PII as such) | M7 plan S6 |
 
 ---
 

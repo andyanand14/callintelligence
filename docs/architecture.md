@@ -19,10 +19,10 @@ flowchart TD
 - `utils`, `security` and `database` never import from `agents`, `graph.workflow`, `services` or `ui`. `security` may import `database` (for the audit logger) and `utils`.
 - `ui` never imports `agents` or `database` directly.
 - `agents` never import `ui`, `services` or `graph.workflow`.
-- An AST-based import test enforces these rules from M2.
+- An AST-based import test enforces these rules.
 - Inside `services` (M7 split, ADR-022): `pipeline.py` holds the runtime (`create_runtime`, `warm_up`, `PIPELINE_LOCK`, `new_run_id`) and `process_call`; `demo_limits.py` holds the session HMAC, rate windows, daily cap, banner and estimate, and never imports the graph; `views.py` holds the view dataclasses, Markdown formatters and the sample list, and imports no database, engine or graph code. Neither imports `pipeline.py`, so there is no cycle. Tests patch a name in the module that defines it (for example `demo_limits._clock`); there are no re-export shims.
 
-## Audio layer (M1)
+## Audio layer
 
 Flow: `src/ui/analyze.py` (wiring, `api_name="analyze"`) calls `src/services/pipeline.analyze_audio`,
 which calls `src/utils/audio.py`. The UI formats nothing itself and never touches the file bytes.
@@ -34,13 +34,13 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
   header).
 - `services/pipeline.analyze_audio` validates, extracts, and returns an `AudioView` (the properties
   or one error message); it never raises. `format_audio_view` renders it as Markdown for the tab.
-- `graph/state.py` holds the data contracts (`AudioProperties`, `AudioInput`, more from M2). It is a
+- `graph/state.py` holds the data contracts (`AudioProperties`, `AudioInput`, and the rest of SPEC section 5). It is a
   leaf module with no project imports, so `ui`, `services` and `utils` can all import it.
-- `scripts/smoke.py --milestone M1` exercises this path live through the Gradio API.
+- `scripts/smoke.py --milestone M1` (and the later milestones, each including the earlier checks) exercises this path live through the Gradio API.
 
-## Data contracts and intake (M2)
+## Data contracts and intake
 
-- `graph/state.py` now holds all SPEC section 5 contracts (`AudioInput`, `IntakeResult`,
+- `graph/state.py` holds all SPEC section 5 contracts (`AudioInput`, `IntakeResult`,
   `PIIScanResult`, `TranscriptionResult`, `SummaryResult`, `QAScoreResult`, `CallReport`, ...) and the
   `PipelineState` TypedDict. It stays a leaf module with no project imports.
 - `agents/intake.py` (`run_intake`) never raises. In order it: assigns a UUID `call_id`, scans
@@ -57,10 +57,9 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
 - `scripts/smoke.py --milestone M2` checks this live: UUID `call_id`, `caller_id` flagged, the
   `[REDACTED_SSN]` mask present and the raw SSN absent.
 
-## Transcription and security stages (M3)
+## Transcription and security stages
 
-`services/pipeline.process_call` runs this flow through the compiled graph (see "The pipeline graph
-(M5)") and never raises: intake, then three steps from `agents/transcription.py` in order, and
+`services/pipeline.process_call` runs this flow through the compiled graph (see "The pipeline graph") and never raises: intake, then three steps from `agents/transcription.py` in order, and
 `agents/report.error_step` after the first failure. The Analyze tab calls it and renders
 `format_call_view`; the transcript box and the status Markdown are outputs of one `/analyze`
 endpoint (`api_name="analyze"`).
@@ -79,12 +78,16 @@ endpoint (`api_name="analyze"`).
 **Cache read/write split.** Reading the cache happens in `transcribe_step` (raw text never leaves
 the step); writing happens only in `pii_redact_step`, and only when the result did not come from the
 cache. So the cache holds redacted text only (P11, ADR-002): a cache hit still goes through the
-injection check and the redactor, and PII never reaches disk in raw form.
+injection check and the redactor, and PII never reaches disk in raw form. On a hit the
+`pii_redacted` audit counts come from the `[REDACTED_<TYPE>]` placeholders of the cached text
+(`pii_redactor.count_placeholders`), so they match the first run without any raw text. The call
+view's `PII detected` line covers the file name and caller fields only; transcript redactions are
+the separate `Redacted` line.
 
 `security/audit.AuditLogger` is append-only (P8) and redacts details; the status line shows this
 call's audit actions. `scripts/smoke.py --milestone M3` checks the path live (see the README).
 
-## LLM stage: summary and QA (M4)
+## LLM stage: summary and QA
 
 `agents/summarization.summarize_and_qa_step` runs after `pii_redact_step` and produces two results
 from the redacted transcript: first the summary, then the QA score. `services/pipeline.process_call`
@@ -144,7 +147,7 @@ sequenceDiagram
   spend your API quota, so they are never part of CI or the agents' runs.
 - `scripts/smoke.py --milestone M4` checks this live (see the README).
 
-## The pipeline graph (M5)
+## The pipeline graph
 
 `services/pipeline.create_runtime(config)` opens the database engine, creates the tables and
 compiles the workflow **once at startup** (`graph/workflow.compile_workflow`, no checkpointer);
@@ -200,7 +203,7 @@ flowchart TD
 - `scripts/smoke.py --milestone M5` checks this live: PDF and JSON downloads that open, a
   `flagged_for_review` call and a failed call with `intake_failed` in its audit line.
 
-## UI, history and the public demo (M6)
+## UI, history and the public demo
 
 - **UI layer.** `ui/app_ui.py` builds the tabs (Analyze, All MP3 History, Observability, and Build
   Progress when enabled); each tab module only wires components to a service function, so the UI
@@ -227,3 +230,18 @@ flowchart TD
   are written, so the cap never counts them.
 - **Run id.** Each run logs `pipeline start: run_id=...` and a matching finish line; the intake
   step logs the same id, so one call's log lines can be correlated (OBS-04).
+- **History detail.** Selecting a row fills five outputs: transcript, summary, QA, PDF and JSON.
+  The compliance flags (with severity icons) are part of the QA Markdown from `format_qa`, the same
+  text the Analyze tab shows, so they appear once.
+
+## Release checks
+
+- `scripts/smoke.py --milestone M7` is the M6 gate run against the public URL. The Build Progress
+  tab must be absent from `/config` and the run adds no extra analysis; `--anonymous` runs it
+  signed out, without a token (a saved token is ignored).
+- `make clean-clone` clones HEAD into a temporary directory and runs `make install`,
+  `make test-all` and `docker build` there, to prove the repository builds on its own (needs
+  network; manual).
+- `make public-check` scans the tracked files for secrets, personal details and course text; it
+  also runs in CI. The README screenshots in `docs/images/` are PNGs without metadata, made from a
+  mock run on synthetic samples.

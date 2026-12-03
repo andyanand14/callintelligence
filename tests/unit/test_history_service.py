@@ -173,7 +173,6 @@ def test_detail_has_downloads_for_completed(db_engine: Engine) -> None:
     assert detail.transcript_text == "hello [REDACTED_SSN]"
     assert "Billing question" in (detail.summary_md or "")
     assert "Overall score" in (detail.qa_md or "")
-    assert len(detail.flags) == 1 and "No ID check" in detail.flags[0]
     assert detail.pdf_path and Path(detail.pdf_path).read_bytes().startswith(b"%PDF")
     assert detail.json_path
     assert json.loads(Path(detail.json_path).read_text())["call_id"] == _uid("c1")
@@ -185,7 +184,7 @@ def test_detail_failed_no_downloads(db_engine: Engine) -> None:
     assert detail is not None
     assert detail.pdf_path is None and detail.json_path is None
     assert detail.summary_md is None and detail.qa_md is None
-    assert detail.transcript_text == "" and detail.flags == []
+    assert detail.transcript_text == ""
 
 
 def test_detail_unknown_or_unparseable(db_engine: Engine) -> None:
@@ -273,10 +272,13 @@ def test_open_call_maps_row_index_to_detail(db_engine: Engine) -> None:
     _add(db_engine, "new", minutes=5, flags=1)
     _, full = history.history_refresh(db_engine, None, config=_cfg())
     out = history.open_call(db_engine, full, 0, None, config=_cfg())
-    transcript, summary, qa, flags, pdf, js = out
+    assert len(out) == 5  # no separate flags output: format_qa already carries them
+    transcript, summary, qa, pdf, js = out
     assert transcript == "hello [REDACTED_SSN]"
     assert "Billing question" in summary and "Overall score" in qa
-    assert "No ID check" in flags and pdf and js
+    assert qa.count("No ID check") == 1
+    assert any(icon in qa for icon in ("🔴", "⚠️", "ℹ️", "🔶"))
+    assert pdf and js
     assert json.loads(Path(js).read_text())["call_id"] == _uid("new")
 
 
@@ -288,16 +290,16 @@ def test_open_call_prefers_the_shown_row_value_over_the_index(db_engine: Engine)
     _, full = history.history_refresh(db_engine, None, config=_cfg())
     shown_old = full[1][:5]
     out = history.open_call(db_engine, full, 0, None, config=_cfg(), row_value=shown_old)
-    assert json.loads(Path(out[5]).read_text())["call_id"] == _uid("old")
+    assert json.loads(Path(out[4]).read_text())["call_id"] == _uid("old")
     unknown = history.open_call(db_engine, full, 0, None, config=_cfg(), row_value=["x"] * 5)
-    assert json.loads(Path(unknown[5]).read_text())["call_id"] == _uid("new")
+    assert json.loads(Path(unknown[4]).read_text())["call_id"] == _uid("new")
 
 
 def test_open_call_bad_index_or_hidden_row(db_engine: Engine) -> None:
     _add(db_engine, "mine", session_id="s1")
     cfg = _cfg("space")
     empty = history.open_call(db_engine, [], 0, None, config=cfg)
-    assert empty == ("", "", "", "", None, None)
+    assert empty == ("", "", "", None, None)
     assert history.open_call(db_engine, [["t"] * 5 + [_uid("mine")]], -1, None, config=cfg) == empty
     stale = [["t"] * 5 + [_uid("mine")]]  # row from another viewer's stale state
     assert history.open_call(db_engine, stale, 0, "other", config=cfg) == empty
@@ -306,7 +308,10 @@ def test_open_call_bad_index_or_hidden_row(db_engine: Engine) -> None:
 def test_open_call_no_flags_text(db_engine: Engine) -> None:
     _add(db_engine, "clean")
     _, full = history.history_refresh(db_engine, None, config=_cfg())
-    assert history.open_call(db_engine, full, 0, None, config=_cfg())[3] == "No compliance flags."
+    assert (
+        "No compliance issues detected."
+        in history.open_call(db_engine, full, 0, None, config=_cfg())[2]
+    )
 
 
 def test_space_banner() -> None:

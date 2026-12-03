@@ -460,3 +460,11 @@ def test_redact_transcript_segment_count_mismatch_is_an_error(
     monkeypatch.setattr(pii_redactor, "_segment_texts_redacted", lambda texts: texts[:-1])
     with pytest.raises(ValueError, match="zip"):
         redact_transcript(_transcript(["one", "two"]))
+
+
+def test_count_placeholders_counts_by_type() -> None:
+    from src.security.pii_redactor import count_placeholders
+
+    text = "a [REDACTED_SSN] b [REDACTED_CARD] c [REDACTED_SSN] [REDACTED] [redacted_x]"
+    assert count_placeholders(text) == {"SSN": 2, "CARD": 1}
+    assert count_placeholders("nothing here") == {}
