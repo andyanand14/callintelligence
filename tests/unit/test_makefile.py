@@ -150,3 +150,14 @@ def test_docker_run_with_env_file_keeps_mount_and_env_file_separate(tmp_path: Pa
         ".en" + "v",
         "callintelligence:local",
     ]
+
+
+def test_mutation_target_includes_compute_overall() -> None:
+    # SPEC §16.1 (M7): mutmut 3.7 selects by file, so compute_overall's whole module is mutated,
+    # and the selected tests include its unit tests so its mutants can be killed.
+    recipe = _recipe("mutation")
+    assert "callint/agents/qa_scoring.py" in recipe
+    assert "callint/security/" in recipe
+    config = (ROOT / "pyproject.toml").read_text()
+    assert '"src/agents/qa_scoring.py"' in config
+    assert '"tests/unit/test_qa_scoring.py"' in config

@@ -35,7 +35,7 @@ from src.services.views import (
 )
 from src.utils.audio import PROPERTIES_ERROR, size_error
 from src.utils.config import Config, load_config
-from tests.helpers import fake_model, seg
+from tests.helpers import MOCK_FIXTURES, fake_model, seg
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "data" / "samples"
@@ -933,7 +933,7 @@ def test_call_01_mock_has_summary_qa_and_formula_overall(
     assert f"**{view.overall_score:.2f}** / 5" in view.qa_md
     import json
 
-    fixture = json.loads((ROOT / "src/utils/mock_fixtures/01_normal.json").read_text())
+    fixture = json.loads((MOCK_FIXTURES / "01_normal.json").read_text())
     from src.agents.qa_scoring import QALLMOutput
 
     expected = compute_overall(QALLMOutput.model_validate(fixture["QALLMOutput"]))

@@ -1977,3 +1977,16 @@ def test_rate_limited_text_matches_the_service_message() -> None:
     from src.services.demo_limits import RATE_LIMIT_MESSAGE
 
     assert RATE_LIMIT_MESSAGE.startswith(smoke.RATE_LIMITED_TEXT)
+
+
+def test_smoke_client_uses_token_kwarg(monkeypatch: pytest.MonkeyPatch) -> None:
+    """make_api_client's keywords must exist on the real Client.__init__ (autospec checks them)."""
+    import gradio_client
+
+    shell = create_autospec(GradioClient, instance=True)
+    factory = create_autospec(GradioClient, return_value=shell)
+    monkeypatch.setattr(gradio_client, "Client", factory)
+    assert smoke.make_api_client("http://127.0.0.1:7860", FAKE_TOKEN) is shell
+    kwargs = factory.call_args.kwargs
+    assert kwargs["hf_token"] == FAKE_TOKEN  # gradio_client 1.14: the parameter is `hf_token`
+    assert kwargs["analytics_enabled"] is False

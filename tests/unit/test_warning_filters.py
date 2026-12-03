@@ -1,7 +1,6 @@
 """REQ-TST-04: the suite runs with warnings as errors; each ignore carries a reason."""
 
 import tomllib
-import warnings
 from pathlib import Path
 
 import pytest
@@ -41,13 +40,23 @@ def test_every_ignore_names_an_exact_message_and_has_a_reason_comment() -> None:
         assert lines[index - 1].lstrip().startswith("#"), f"no reason comment above: {flt}"
 
 
-def test_an_unlisted_warning_fails_the_run() -> None:
-    """The `error::DeprecationWarning` filter is live in this very process."""
-    try:
-        warnings.warn("something new", DeprecationWarning, stacklevel=1)
-    except DeprecationWarning:
-        return
-    raise AssertionError("an unlisted warning did not raise")
+def test_unlisted_warning_fails_with_project_config(pytester: pytest.Pytester) -> None:
+    """End to end with the project's own `filterwarnings`: an unlisted DeprecationWarning fails.
+
+    Fails if the `error::DeprecationWarning` entry is removed from pyproject.toml.
+    """
+    pytester.makeini("[pytest]\nfilterwarnings =\n" + "".join(f"    {f}\n" for f in _filters()))
+    pytester.makepyfile(
+        """
+        import warnings
+
+        def test_new_warning():
+            warnings.warn("x", DeprecationWarning)
+        """
+    )
+    result = pytester.runpytest_inprocess("-p", "no:randomly", "-p", "no:cacheprovider")
+    assert result.ret != 0
+    result.assert_outcomes(failed=1)
 
 
 def test_a_thread_exception_fails_the_test(pytester: pytest.Pytester) -> None:

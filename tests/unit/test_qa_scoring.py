@@ -20,12 +20,14 @@ from src.agents.qa_scoring import (
     DIMENSION_WEIGHTS,
     QALLMOutput,
     QAScoringError,
+    clamp_severities,
     compute_overall,
     run_qa_scoring,
 )
 from src.agents.summarization import load_prompt
 from src.graph.state import (
     ActionItem,
+    ComplianceFlag,
     QAScoreResult,
     ResolutionStatus,
     SummaryResult,
@@ -33,10 +35,12 @@ from src.graph.state import (
     TranscriptionSegment,
 )
 from src.utils.config import Config, load_config
+from src.utils.formatters import format_llm_transcript
 from src.utils.llm_factory import LLMCallError, MockChatModel
+from tests.helpers import MOCK_FIXTURES
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "src" / "utils" / "mock_fixtures"
+FIXTURES = MOCK_FIXTURES
 PROMPTS = ROOT / "src" / "agents" / "prompts"
 FIXTURE_NAMES = sorted(p.stem for p in FIXTURES.glob("0*.json"))
 DIMS = (
@@ -516,3 +520,67 @@ def test_clamp_logs_nothing_when_nothing_lowered(caplog: pytest.LogCaptureFixtur
     caplog.set_level(logging.INFO, logger="src.agents.qa_scoring")
     _severities([_flag("Full SSN read aloud")])
     assert "severity clamp" not in caplog.text
+
+
+def test_clamp_severities_counts_every_lowered_flag() -> None:
+    flags = [
+        ComplianceFlag.model_validate(_flag("The agent never said the call is recorded")),
+        ComplianceFlag.model_validate(_flag("No recording disclosure at the start")),
+    ]
+    out, lowered = clamp_severities(flags)
+    assert lowered == 2
+    assert [f.severity for f in out] == ["medium", "medium"]
+
+
+def test_clamp_log_line_is_exact_for_two_lowered(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="src.agents.qa_scoring")
+    _severities(
+        [_flag("The agent never said the call is recorded"), _flag("No recording disclosure")]
+    )
+    lines = [r.getMessage() for r in caplog.records if "severity clamp" in r.getMessage()]
+    assert lines == ["severity clamp: lowered=2"]
+
+
+def test_no_truncation_warning_at_exact_limit(caplog: pytest.LogCaptureFixture) -> None:
+    total = format_llm_transcript(BASIC.segments, 10_000)[2]
+    caplog.set_level(logging.WARNING, logger="src.agents.qa_scoring")
+    llm, _ = scripted(ok())
+    run_qa_scoring(BASIC, _summary(), llm, config=_cfg(LLM_MAX_TRANSCRIPT_CHARS=str(total)))
+    assert "truncated" not in caplog.text
+
+
+def test_truncation_warning_one_char_over_has_exact_counts(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    limit = format_llm_transcript(BASIC.segments, 10_000)[2] - 1
+    _, kept, total = format_llm_transcript(BASIC.segments, limit)
+    assert kept < total
+    caplog.set_level(logging.WARNING, logger="src.agents.qa_scoring")
+    llm, _ = scripted(ok())
+    run_qa_scoring(BASIC, _summary(), llm, config=_cfg(LLM_MAX_TRANSCRIPT_CHARS=str(limit)))
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == [f"transcript truncated kept={kept} total={total}"]
+
+
+def test_run_id_reaches_retry_log(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="src.utils.llm_factory")
+    llm, _ = scripted(ModelRateLimitError("slow"), ok())
+    run_qa_scoring(BASIC, _summary(), llm, config=_cfg(), run_id="run-abc123")
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("llm_retry")]
+    assert lines == ["llm_retry run_id=run-abc123 attempt=1 error=ModelRateLimitError wait=1s"]
+
+
+def test_overall_recomputed_is_logged_at_debug(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="src.agents.qa_scoring")
+    llm, _ = scripted(ok())
+    run_qa_scoring(BASIC, _summary(), llm, config=_cfg())
+    records = [r for r in caplog.records if r.getMessage() == "overall recomputed in python"]
+    assert [r.levelno for r in records] == [logging.DEBUG]
+
+
+def test_system_prompt_loaded_by_lowercase_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(qa_scoring, "load_prompt", lambda name: seen.append(name) or "prompt")
+    llm, _ = scripted(ok())
+    run_qa_scoring(BASIC, _summary(), llm, config=_cfg())
+    assert seen == ["qa_scoring"]

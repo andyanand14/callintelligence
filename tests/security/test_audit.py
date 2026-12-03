@@ -2,6 +2,7 @@
 
 import ast
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,7 +13,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.database.connection import session_scope
 from src.database.models import AuditLogEntry
 from src.security import audit
-from src.security.audit import AUDIT_ACTIONS, AuditLogger, AuditProtectedError, list_actions
+from src.security.audit import (
+    AUDIT_ACTIONS,
+    AuditLogger,
+    AuditProtectedError,
+    list_actions,
+    log_best_effort,
+)
 
 AUDIT_SOURCE = Path(audit.__file__)
 
@@ -232,3 +239,17 @@ def test_db_no_replace_trigger_allows_a_normal_insert(db_engine: Engine) -> None
         )
     assert "audit_log_no_replace" in names
     assert [r.action for r in _rows(db_engine)] == ["pipeline_started", "completed"]
+
+
+def test_log_best_effort_failure_logs_exact_line_and_does_not_raise(
+    db_engine: Engine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def boom(*_a: object, **_k: object) -> None:
+        raise RuntimeError("secret detail 123-45-6789")
+
+    monkeypatch.setattr(audit, "session_scope", boom)
+    caplog.set_level(logging.WARNING, logger="src.security.audit")
+    log_best_effort(db_engine, "call-1", "qa_completed")  # must not raise
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == ["audit write failed: action=qa_completed error=RuntimeError"]
+    assert "123-45-6789" not in caplog.text  # class name only (P11)

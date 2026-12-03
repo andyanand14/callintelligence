@@ -78,8 +78,9 @@ filterwarnings = [
 # Mutation testing (SPEC §16.1): run `make mutation`. Not part of make test.
 # Known limits (mutmut 3.7): it rejects module names starting with "src." and reads pytest's
 # removed Item._nodeid, so `make mutation` runs in a temp copy with the package renamed.
-source_paths = ["src/security/"]
-pytest_add_cli_args_test_selection = ["tests/security", "tests/unit/test_connection.py"]
+# mutmut 3.7 mutates by file, not function: compute_overall (P3) means all of qa_scoring.py.
+source_paths = ["src/security/", "src/agents/qa_scoring.py"]
+pytest_add_cli_args_test_selection = ["tests/security", "tests/unit/test_connection.py", "tests/unit/test_qa_scoring.py"]
 also_copy = ["src/", "data/samples/", "scripts/"]
 pytest_add_cli_args = ["-p", "no:randomly", "--no-cov"]
 

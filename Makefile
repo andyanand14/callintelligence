@@ -72,14 +72,14 @@ public-check: ## Scan for secrets, personal details, course text
 # mutmut 3.7 rejects a package named `src` and reads pytest's removed Item._nodeid, so the run
 # happens in a temp copy: `src` becomes `callint`, the config is repointed, a _nodeid shim is added.
 # The repo is untouched. (Inline here: SPEC §21.3 lists no extra script for it.)
-mutation: ## Mutation tests on src/security in a scratch copy (slow, manual)
+mutation: ## Mutation tests on src/security + qa_scoring.py in a scratch copy (slow, manual)
 	@set -e; W=$$(mktemp -d); trap 'rm -rf "$$W"' EXIT; \
 	PYA="$(PYABS)"; \
 	cp -R src "$$W/callint"; cp -R tests "$$W/tests"; cp -R data "$$W/data"; cp -R scripts "$$W/scripts"; \
 	cp pyproject.toml "$$W/"; mkdir -p "$$W/pt"; \
 	find "$$W/callint" "$$W/tests" -name __pycache__ -prune -exec rm -rf {} +; \
 	find "$$W/callint" "$$W/tests" -name '*.py' -exec perl -pi -e 's/\bsrc\./callint./g; s/\bfrom src import/from callint import/g; s/"src"/"callint"/g' {} +; \
-	perl -pi -e 's|source_paths = \["src/security/"\]|source_paths = ["callint/security/"]|; s|also_copy = \[.*\]|also_copy = ["callint/", "data/samples/", "scripts/"]|; s|^omit = .*||; s|^source = \["src"\]|source = ["callint"]|' "$$W/pyproject.toml"; \
+	perl -pi -e 's|source_paths = \[.*\]|source_paths = ["callint/security/", "callint/agents/qa_scoring.py"]|; s|also_copy = \[.*\]|also_copy = ["callint/", "data/samples/", "scripts/"]|; s|^omit = .*||; s|^source = \["src"\]|source = ["callint"]|' "$$W/pyproject.toml"; \
 	printf '\n\nimport os as _os\n\nimport pytest as _pt\n\n\n@_pt.hookimpl(tryfirst=True)\ndef pytest_configure(config):\n    from _pytest.nodes import Item\n\n    if not hasattr(Item, "_nodeid"):\n        Item._nodeid = property(lambda self: self.nodeid)\n    if config.option.basetemp is None:\n        config.option.basetemp = _os.path.join("%s", str(_os.getpid()))\n' "$$W/pt" >> "$$W/tests/conftest.py"; \
 	cd "$$W" && PYTEST_ADDOPTS="-p no:cacheprovider" "$$PYA" -m mutmut run; "$$PYA" -m mutmut results | tee "$$W/results.txt" | tail -40; \
 	echo "survived: $$(grep -c 'survived' "$$W/results.txt" || true)"

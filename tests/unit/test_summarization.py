@@ -26,9 +26,10 @@ from src.graph.state import SummaryResult, TranscriptionResult, TranscriptionSeg
 from src.security.injection_detector import detect_injection
 from src.utils.config import Config, load_config
 from src.utils.llm_factory import LLMCallError, MockChatModel
+from tests.helpers import MOCK_FIXTURES
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "src" / "utils" / "mock_fixtures"
+FIXTURES = MOCK_FIXTURES
 PROMPTS = ROOT / "src" / "agents" / "prompts"
 FIXTURE_NAMES = sorted(p.stem for p in FIXTURES.glob("0*.json"))
 

@@ -18,6 +18,7 @@ from faster_whisper.transcribe import Segment
 from sqlalchemy import Engine, func, select
 
 import src.agents.transcription as tr
+import src.utils.llm_factory as _llm_factory
 from src.agents.report import compile_report
 from src.database.connection import session_scope
 from src.database.models import TranscriptionCache
@@ -245,3 +246,8 @@ def _whisper(monkeypatch: pytest.MonkeyPatch, texts: list[str] = DIALOGUE):
     model = fake_model([seg(t, i * 3.0, i * 3.0 + 2) for i, t in enumerate(texts)])
     monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
     return model
+
+
+# Mock LLM fixtures, located from the package itself (not a "src/..." literal), so the suite
+# also runs from the mutation-testing copy, where the package is renamed.
+MOCK_FIXTURES = Path(_llm_factory.__file__).parent / "mock_fixtures"

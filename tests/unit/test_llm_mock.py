@@ -16,9 +16,10 @@ from src.graph.state import QAScoreResult, SummaryResult
 from src.utils.config import load_config
 from src.utils.llm_factory import LLMCallError, MockChatModel, get_llm, invoke_structured
 from src.utils.pii_patterns import find_pii_spans
+from tests.helpers import MOCK_FIXTURES
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "src" / "utils" / "mock_fixtures"
+FIXTURES = MOCK_FIXTURES
 SAMPLES = ROOT / "data" / "samples"
 WEIGHTS = {
     "professionalism": 0.15,

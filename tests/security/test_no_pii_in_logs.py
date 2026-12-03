@@ -15,6 +15,7 @@ from src.graph.state import TranscriptionResult, TranscriptionSegment
 from src.security.audit import AuditLogger
 from src.security.injection_detector import detect_injection
 from src.security.pii_redactor import redact_pii, redact_transcript
+from tests.helpers import MOCK_FIXTURES
 
 PLANTED = [
     "123-45-6789",
@@ -239,7 +240,7 @@ def test_m4_llm_path_with_validation_retry_leaks_nothing(
     model = fake_model([seg("Thanks for calling.", 0, 2), seg(sentence, 3, 6)])
     monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
     root = Path(__file__).resolve().parents[2]
-    fixture = json.loads((root / "src/utils/mock_fixtures/01_normal.json").read_text())
+    fixture = json.loads((MOCK_FIXTURES / "01_normal.json").read_text())
     usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
 
     def ok(schema, data):

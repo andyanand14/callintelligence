@@ -40,9 +40,10 @@ from src.security.audit import AuditLogger
 from src.utils.config import Config, load_config
 from src.utils.llm_factory import RATE_LIMITED, LLMConfigError
 from tests.conftest import RecordingFactory
+from tests.helpers import MOCK_FIXTURES
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = json.loads((ROOT / "src/utils/mock_fixtures/01_normal.json").read_text(encoding="utf-8"))
+FIXTURE = json.loads((MOCK_FIXTURES / "01_normal.json").read_text(encoding="utf-8"))
 CALL_ID = "6f1c2b9e-5d3a-4c8e-9b7a-1e2d3c4b5a69"
 HASH = "ab" * 32
 SECRET_TEXT = "my card is 4111 1111 1111 1111 SECRET-MESSAGE-TEXT"
