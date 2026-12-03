@@ -5,7 +5,7 @@ ALL_SUITES := $(wildcard tests/unit tests/security tests/integration)
 PYABS := $(if $(filter /% python,$(PY)),$(PY),$(CURDIR)/$(PY))
 
 .DEFAULT_GOAL := help
-.PHONY: help install test test-integration test-all lint format run clean smoke eval check-models docker-build docker-run deploy-space public-check lock mutation
+.PHONY: help install test test-integration test-all lint format run clean smoke eval check-models docker-build docker-run deploy-space public-check lock mutation clean-clone
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -44,8 +44,8 @@ clean: ## Remove caches and build artefacts
 	find . -name __pycache__ -type d -not -path "./.venv/*" -prune -exec rm -rf {} +
 
 M ?= M0
-smoke: ## Live smoke checks (manual); URL=<url> M=M<n> (M6 = 7 journeys + isolation); CAP=1 cap check
-	$(PY) scripts/smoke.py --milestone $(M) $(if $(URL),--url $(URL)) $(if $(CAP),--cap-check)
+smoke: ## Live smoke checks (manual); URL=<url> M=M<n> (M6 = 7 journeys + isolation, M7 = public build); CAP=1 cap check; ANON=1 signed out
+	$(PY) scripts/smoke.py --milestone $(M) $(if $(URL),--url $(URL)) $(if $(CAP),--cap-check) $(if $(ANON),--anonymous)
 
 eval: ## Eval harness (manual, spends your API quota)
 	$(PY) scripts/eval.py
@@ -83,3 +83,13 @@ mutation: ## Mutation tests on src/security + qa_scoring.py in a scratch copy (s
 	printf '\n\nimport os as _os\n\nimport pytest as _pt\n\n\n@_pt.hookimpl(tryfirst=True)\ndef pytest_configure(config):\n    from _pytest.nodes import Item\n\n    if not hasattr(Item, "_nodeid"):\n        Item._nodeid = property(lambda self: self.nodeid)\n    if config.option.basetemp is None:\n        config.option.basetemp = _os.path.join("%s", str(_os.getpid()))\n' "$$W/pt" >> "$$W/tests/conftest.py"; \
 	cd "$$W" && PYTEST_ADDOPTS="-p no:cacheprovider" "$$PYA" -m mutmut run; "$$PYA" -m mutmut results | tee "$$W/results.txt" | tail -40; \
 	echo "survived: $$(grep -c 'survived' "$$W/results.txt" || true)"
+
+# REQ-DEP-02 / DEP-11: what a grader does. Clones the committed HEAD (not the working tree) into a
+# temp dir, installs from the lock, runs every suite and builds the image. Needs network (pip, docker).
+# Interpreter for the clean clone's venv: the project needs Python 3.11-3.12 (pyproject).
+BOOT_PY ?= python3.11
+
+clean-clone: ## Fresh clone of HEAD in a temp dir: make install, test-all, docker build (needs network; manual)
+	@set -e; W=$$(mktemp -d); trap 'rm -rf "$$W"' EXIT; \
+	git clone --no-local --quiet "$(CURDIR)" "$$W/clone"; \
+	cd "$$W/clone" && $(BOOT_PY) -m venv .venv && $(MAKE) install && $(MAKE) test-all && docker build .

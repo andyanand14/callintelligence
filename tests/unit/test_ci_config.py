@@ -130,6 +130,13 @@ def test_docker_job_checks_docker_mode_data_volume_smoke_and_restart_persistence
     assert '-v "$vol":/app/data' in run and "test -w /app/data" in run
     assert "scripts/smoke.py --url http://127.0.0.1:7860 --milestone M6" in run
     assert "APP_ENV=space SHOW_PROGRESS_TAB=false python scripts/smoke.py" in run
+    # M7 (public build): the same container, SHOW_PROGRESS_TAB=false, tab absent, after M6
+    m7 = (
+        "APP_ENV=space SHOW_PROGRESS_TAB=false python scripts/smoke.py "
+        "--url http://127.0.0.1:7860 --milestone M7"
+    )
+    assert m7 in run and "-e SHOW_PROGRESS_TAB=false" in run
+    assert run.index("--milestone M6") < run.index("--milestone M7") < run.index("docker restart")
     assert run.index("scripts/smoke.py") < run.index("docker restart")
     assert run.count("count_records") >= 4 and '[ "$before" = "$after" ]' in run
     # a Space start seeds 6 rows: the check waits for them and needs the smoke run to add more

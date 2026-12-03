@@ -505,3 +505,54 @@ def test_history_and_observability_endpoints_are_the_refresh_buttons() -> None:
         button = next(b for b in demo.blocks.values() if getattr(b, "value", None) == text)
         (dep,) = [d for d in _targeting(demo, button, "click") if d["api_name"] == name]
         assert dep["api_name"] == name
+
+
+# --- REQ-DEP-11: the app starts with only the active provider's key; the suite needs none ------
+
+_PROVIDER_KEYS = {
+    "gemini": "GOOGLE_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "groq": "GROQ_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+}
+
+
+@pytest.mark.parametrize("provider", sorted(_PROVIDER_KEYS))
+def test_starts_with_only_active_provider_key(provider: str, tmp_path: Path) -> None:
+    """`python app.py` start path with one provider key and no other: config, runtime, UI and
+    the real chat client build; every other provider reports its own key as missing. No network."""
+    from src.utils.llm_factory import LLMConfigError, get_llm
+
+    env = {
+        "LLM_PROVIDER": provider,
+        _PROVIDER_KEYS[provider]: "test-key-not-real",
+        "DB_PATH": str(tmp_path / "calls.db"),
+        "SHOW_PROGRESS_TAB": "false",
+    }
+    config = load_config(env, dotenv=False)
+    assert config.llm_provider == provider
+    demo = build_demo(INFO, config)
+    assert "Build Progress" not in _tab_labels(demo)
+    assert get_llm(config=config) is not None
+    for other, var in _PROVIDER_KEYS.items():
+        if other != provider:
+            with pytest.raises(LLMConfigError, match=var):
+                get_llm(other, config=config)
+
+
+def test_suite_needs_no_keys(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """With every *_API_KEY scrubbed from the environment, the mock provider still builds config,
+    runtime and client (pytest tests/ -v passes without keys)."""
+    import os
+
+    from src.utils.llm_factory import get_llm
+
+    for name in [n for n in os.environ if n.endswith("_API_KEY")]:
+        monkeypatch.delenv(name)
+    env = {**os.environ, "LLM_PROVIDER": "mock", "DB_PATH": str(tmp_path / "calls.db")}
+    config = load_config(env, dotenv=False)
+    assert not any(k.endswith("_API_KEY") for k in env)
+    assert config.llm_provider == "mock"
+    assert config.google_api_key is None and config.openai_api_key is None
+    assert build_demo(INFO, config) is not None
+    assert get_llm(config=config) is not None

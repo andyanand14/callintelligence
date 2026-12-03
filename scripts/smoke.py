@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live smoke checks against a running CallIntelligence page (SPEC §15.1).
 
-Usage: scripts/smoke.py [--url URL] --milestone {M0,M1,M2,M3,M4,M5} [--ref REF] [--gate] [--no-wait]
+Usage: scripts/smoke.py [--url URL] --milestone {M0..M7} [--ref REF] [--gate] [--no-wait]
 
 Checks are cumulative: M0 = page, footer version, tabs; M1 = M0 plus the Analyze live acceptance
 (upload 01_normal.mp3 and bad.ogg through the Gradio API and assert the format and error text);
@@ -21,6 +21,8 @@ endpoint, the demo banner on a Space, and a second Gradio client, which has its 
 sees the seeded rows but none of the first client's calls). ``--cap-check`` is a separate run
 (2 Analyzes: the quota message and a ``cap_reached`` audit row); start the app with
 ``DAILY_CALL_CAP=1`` for it.
+M7 = M6 on the public build: the Build Progress tab must be absent from /config. ``--anonymous``
+sends no token and ignores a saved one (the Space must be public; 401/403/404 fail with a message).
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
@@ -60,7 +62,7 @@ FIRST_GET_TIMEOUT_S = 120
 HTTP_TIMEOUT_S = 20.0
 PER_CALL_TIMEOUT_S = 300  # one Analyze call; a timeout is exit 4 (EXIT_ASSERT) with no text
 ERROR_STAGES = {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}
-MILESTONES = {"M0", "M1", "M2", "M3", "M4", "M5", "M6"}
+MILESTONES = {"M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7"}
 SAMPLES_DIR = ROOT / "data" / "samples"
 FORMAT_NAMES = ("WAV", "MP3", "FLAC", "M4A")
 
@@ -163,6 +165,9 @@ def fetch(client: httpx.Client, url: str, token: str | None) -> str:
         raise SmokeError(
             scrub(f"GET failed: {type(exc).__name__}: {exc}", token), EXIT_ASSERT
         ) from None
+    if token is False and response.status_code in {401, 403, 404}:
+        # Signed out (--anonymous): a private or missing Space answers like this. Never echo a body.
+        raise SmokeError("Space is private or not found - is it public?", EXIT_ASSERT)
     if response.status_code != 200:
         raise SmokeError(
             f"GET {urlparse(url).path or '/'} returned {response.status_code}", EXIT_ASSERT
@@ -263,7 +268,12 @@ def check_tabs(config_text: str | None, progress_expected: bool) -> None:
 
 
 def check_m0(
-    client: httpx.Client, url: str, token: str | None, expected: tuple[str, str], gate: bool
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    progress_expected: bool | None = None,
 ) -> str:
     """Page loads and the footer shows the expected version and commit. Returns the label."""
     base = url.rstrip("/")
@@ -285,7 +295,9 @@ def check_m0(
             f"{' (gate: exact)' if gate else ''}",
             EXIT_VERSION,
         )
-    check_tabs(config_text, progress_tab_expected(os.environ))
+    if progress_expected is None:
+        progress_expected = progress_tab_expected(os.environ)
+    check_tabs(config_text, progress_expected)
     return f"{footer[0]}+{footer[1]}"
 
 
@@ -294,7 +306,9 @@ def make_api_client(url: str, token: str | None) -> Any:
     try:
         from gradio_client import Client
 
-        # No third-party telemetry from the smoke run (P11).
+        # No third-party telemetry from the smoke run (P11). token=False (--anonymous) reaches
+        # huggingface_hub.build_hf_headers(token=False): no Authorization header and no saved
+        # token (gradio_client/client.py:116-119; None would fall back to the saved token).
         return Client(url, hf_token=token, verbose=False, analytics_enabled=False)
     except Exception as exc:  # noqa: BLE001 - messages may embed request details or the token
         raise SmokeError(f"Gradio API client failed: {type(exc).__name__}", EXIT_DEPLOY) from None
@@ -1014,10 +1028,11 @@ def check_m6_live(
     expected: tuple[str, str],
     gate: bool,
     api_factory: Callable[[str, str | None], Any] | None = None,
+    progress_expected: bool | None = None,
 ) -> str:
     """M0 to M5 checks, then the M6 acceptance. Returns the label."""
     factory = api_factory or make_api_client
-    label = check_m0(client, url, token, expected, gate)
+    label = check_m0(client, url, token, expected, gate, progress_expected)
     api = RunCache(factory(url, token))
     check_analyze(api, SAMPLES_DIR, token)
     check_m2(api, SAMPLES_DIR, token)
@@ -1026,6 +1041,25 @@ def check_m6_live(
     check_m5(api, SAMPLES_DIR, token, gate)
     check_m6(client, url, api, lambda: factory(url, token), token, space_mode(url))
     return label
+
+
+# M7 adds no live analysis: it is the M6 gate run on the public URL with the Build Progress tab
+# absent, so it reuses M6's numbers (SPEC §15.1): 6 analyses nominal, 8 worst case, 2 calls each.
+M7_LIVE_ANALYSES_NOMINAL = M6_LIVE_ANALYSES_NOMINAL
+M7_LIVE_MAX_ANALYSES = M6_LIVE_MAX_ANALYSES
+M7_LIVE_MAX_LLM_CALLS = M7_LIVE_MAX_ANALYSES * LLM_CALLS_PER_ANALYSIS  # 16
+
+
+def check_m7_live(
+    client: httpx.Client,
+    url: str,
+    token: str | None,
+    expected: tuple[str, str],
+    gate: bool,
+    api_factory: Callable[[str, str | None], Any] | None = None,
+) -> str:
+    """M6 checks on the public build: the Build Progress tab must be absent (from /config)."""
+    return check_m6_live(client, url, token, expected, gate, api_factory, progress_expected=False)
 
 
 def check_cap(api: Any, samples_dir: Path = SAMPLES_DIR, token: str | None = None) -> None:
@@ -1063,6 +1097,7 @@ CHECKS = {
     "M4": check_m4_live,
     "M5": check_m5_live,
     "M6": check_m6_live,
+    "M7": check_m7_live,
 }
 
 
@@ -1074,6 +1109,11 @@ def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) 
     parser.add_argument("--gate", action="store_true", help="require an exact tag match")
     parser.add_argument("--no-wait", action="store_true")
     parser.add_argument(
+        "--anonymous",
+        action="store_true",
+        help="signed-out run: send no token and ignore any saved one (public Space)",
+    )
+    parser.add_argument(
         "--cap-check", action="store_true", help="2 Analyzes: quota message and cap_reached row"
     )
     parser.add_argument("--upload-deploy", metavar="DIR", help=argparse.SUPPRESS)
@@ -1081,7 +1121,7 @@ def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
 
-    token: str | None = None
+    token: str | None | bool = None
     try:
         if args.upload_deploy:
             return _upload_deploy(Path(args.upload_deploy), args.message)
@@ -1091,7 +1131,9 @@ def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) 
             space_id = read_space_id(os.environ)
             url = space_url(space_id)
         local = is_local_host(url)
-        if not local:
+        if args.anonymous:
+            token = False  # not None: False is what stops huggingface_hub using a saved token
+        elif not local:
             token = get_token()
             if not token:
                 raise SmokeError(

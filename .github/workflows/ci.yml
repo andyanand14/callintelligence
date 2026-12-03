@@ -172,6 +172,8 @@ jobs:
             || { echo "/app/data is not writable by the runtime user"; exit 1; }
           # the CI checkout has no local progress.json, so the Build Progress tab is off on both sides
           APP_ENV=space SHOW_PROGRESS_TAB=false python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M6
+          # the public build: Build Progress tab absent (SHOW_PROGRESS_TAB=false), M6 checks again
+          APP_ENV=space SHOW_PROGRESS_TAB=false python scripts/smoke.py --url http://127.0.0.1:7860 --milestone M7
           before=$(count_records)
           [ "$before" -gt "$seeded" ] || { echo "smoke added no call records on top of the $seeded seeded"; exit 1; }
           docker restart "$name" >/dev/null

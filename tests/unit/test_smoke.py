@@ -1624,6 +1624,8 @@ def _m6(
     first: FakeM6Api | None = None,
     second: FakeM6Api | None = None,
     *extra: str,
+    milestone: str = "M6",
+    strip_tab: bool = True,
 ) -> int:
     world = world or World()
     first = first or FakeM6Api(tmp_path, world)
@@ -1639,11 +1641,12 @@ def _m6(
     monkeypatch.setattr(smoke, "make_api_client", lambda url, token: next(clients))
     body = config or _space_config()
     cfg = json.loads(body)  # the shell has no Build Progress tab, matching SHOW_PROGRESS_TAB=false
-    cfg["components"] = [
-        c for c in cfg["components"] if c.get("props", {}).get("label") != "Build Progress"
-    ]
+    if strip_tab:
+        cfg["components"] = [
+            c for c in cfg["components"] if c.get("props", {}).get("label") != "Build Progress"
+        ]
     client = _client(lambda r: httpx.Response(200, text=json.dumps(cfg, ensure_ascii=False)))
-    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M6", *extra]
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", milestone, *extra]
     return smoke.main(argv, client=client)
 
 
@@ -1990,3 +1993,123 @@ def test_smoke_client_uses_token_kwarg(monkeypatch: pytest.MonkeyPatch) -> None:
     kwargs = factory.call_args.kwargs
     assert kwargs["hf_token"] == FAKE_TOKEN  # gradio_client 1.14: the parameter is `hf_token`
     assert kwargs["analytics_enabled"] is False
+
+
+# --- M7 (S5): public mode, tab absent, anonymous ------------------------------------------------
+
+
+def test_m7_registered() -> None:
+    assert "M7" in smoke.MILESTONES
+    assert smoke.CHECKS["M7"] is smoke.check_m7_live
+
+
+def test_m7_passes_with_the_progress_tab_absent(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    assert _m6(monkeypatch, tmp_path, milestone="M7") == 0
+    assert "PASS M7" in capsys.readouterr().out
+
+
+def test_m7_progress_tab_present_exit_4_even_if_the_env_would_allow_it(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    """M7 is the public build: the tab must be absent whatever SHOW_PROGRESS_TAB says here."""
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
+    assert _m6(monkeypatch, tmp_path, milestone="M7", strip_tab=False) == 4
+    assert "Build Progress" in capsys.readouterr().out
+
+
+def test_m7_footer_mismatch_exit_3(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    clients = iter([_autospec_client(FakeM6Api(tmp_path, World()))] * 2)
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: next(clients))
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v9.9.9", "zzz"))
+    client = _client(lambda r: httpx.Response(200, text=_space_config()))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M7"]
+    assert smoke.main(argv, client=client) == 3
+
+
+def test_m7_m6_failures_still_fail(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    assert _m6(monkeypatch, tmp_path, milestone="M7", config=_space_config(False)) == 4
+
+
+def test_m7_live_budget_le_8_calls() -> None:
+    """SPEC §15.1: M7 adds no live analysis and its journeys reuse the run's results, so it keeps
+    M5's gate run (6 analyses nominal, 8 worst case = 16 calls). The card's 'le 8 calls' counts
+    analyses; §15.1 states calls (2 per analysis), so the call ceiling is 16 and analyses are 8."""
+    assert smoke.M7_LIVE_ANALYSES_NOMINAL == smoke.M6_LIVE_ANALYSES_NOMINAL == 6
+    assert smoke.M7_LIVE_MAX_ANALYSES == smoke.M6_LIVE_MAX_ANALYSES == 8
+    assert smoke.M7_LIVE_MAX_LLM_CALLS == smoke.M7_LIVE_MAX_ANALYSES * smoke.LLM_CALLS_PER_ANALYSIS
+    assert smoke.M7_LIVE_MAX_LLM_CALLS == 16 <= 32
+    assert smoke.M7_LIVE_MAX_ANALYSES <= 8
+
+
+def test_m7_run_makes_no_more_analyses_than_m6(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    world = World()
+    first = FakeM6Api(tmp_path, world)
+    assert _m6(monkeypatch, tmp_path, world, first=first, milestone="M7") == 0
+    first_m6 = FakeM6Api(tmp_path, World())
+    assert _m6(monkeypatch, tmp_path, World(), first=first_m6, milestone="M6") == 0
+    assert len(first.calls) == len(first_m6.calls)
+
+
+def test_anonymous_sends_no_token_and_never_reads_the_saved_one(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    def boom() -> str:
+        raise AssertionError("anonymous must not read the saved token")
+
+    seen: list[object] = []
+    monkeypatch.setattr(smoke, "get_token", boom)
+    monkeypatch.setattr(smoke, "HfApi", lambda token=None: seen.append(token) or _api("RUNNING"))
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
+    auth: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        auth.append(request.headers.get("authorization"))
+        return httpx.Response(200, text=_tabs_config())
+
+    code = smoke.main(["--milestone", "M0", "--anonymous"], client=_client(handler))
+    assert code == 0 and "PASS M0" in capsys.readouterr().out
+    assert seen == [False]  # HfApi(token=False): no implicit token either
+    assert auth and set(auth) == {None}
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_anonymous_private_or_missing_space_exit_4_without_body(
+    monkeypatch: pytest.MonkeyPatch, capsys, status: int
+) -> None:
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
+    client = _client(lambda r: httpx.Response(status, text="SECRET-BODY-TEXT"))
+    argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M0", "--anonymous"]
+    assert smoke.main(argv, client=client) == 4
+    out = capsys.readouterr().out
+    assert "Space is private or not found" in out and "SECRET-BODY-TEXT" not in out
+
+
+def test_make_api_client_anonymous_disables_the_saved_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """gradio_client builds headers with huggingface_hub.build_hf_headers(token=hf_token): None
+    means 'use the saved token', False means 'send none' (client.py:116-119)."""
+    import gradio_client
+
+    fake = MagicMock()
+    monkeypatch.setattr(gradio_client, "Client", fake)
+    smoke.make_api_client("http://127.0.0.1:7860", False)
+    assert fake.call_args.kwargs["hf_token"] is False
+
+
+def test_api_client_headers_carry_no_authorization_when_anonymous(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from huggingface_hub.utils import build_hf_headers
+
+    monkeypatch.setenv("HF_TOKEN", FAKE_TOKEN)
+    assert "authorization" not in build_hf_headers(token=False)
+    assert "authorization" in build_hf_headers(token=None)

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.49 · 2026-12-02 |
+| **Version** | 1.50 · 2026-12-02 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -582,7 +582,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 - **Exit codes:** 0 pass · 2 build or deploy failure · 3 version mismatch with `BUILD_INFO` · 4 assertion failure.
 - **Deterministic first:** the same checks run locally and in Docker with `LLM_PROVIDER=mock` at every gate, and must pass every time.
 - **Live LLM checks** assert structure and invariants: the overall score equals the formula; flags have an `MM:SS` reference. For severity outcomes (UJ3, UJ3b) it allows **1 retry**. A second failure blocks the gate and is shown to the learner, who decides (fix the prompt, or accept with a note).
-- **LLM budget per run:** only the LLM journeys of the current milestone plus UJ1 run against the real model: at most 4 journeys, ≤ 8 calls (≤ 32 worst case with retries). The M5 cumulative live run (it still includes the M2 and M3 journeys) is ≤ 6 real-LLM analyses nominal (12 calls) and ≤ 8 with the two allowed severity retries (16 calls): a sample repeated within one run reuses its result, except the cache-hit proof, the caller-id journey and retries (`scripts/smoke.py` `M5_LIVE_*` constants). M6 adds no live analysis (its journeys reuse the run's results and read History/Observability) plus the cap check's 2 analyses: ≤ 14 calls nominal, ≤ 18 with the retries (`M6_*` constants). A rate-limit refusal is retried once after one window; it is refused before the graph, so it costs no LLM call. The real-LLM live check runs **once per gate**; debugging reruns use `LLM_PROVIDER=mock` locally. Earlier non-LLM checks always run.
+- **LLM budget per run:** only the LLM journeys of the current milestone plus UJ1 run against the real model: at most 4 journeys, ≤ 8 calls (≤ 32 worst case with retries). The M5 cumulative live run (it still includes the M2 and M3 journeys) is ≤ 6 real-LLM analyses nominal (12 calls) and ≤ 8 with the two allowed severity retries (16 calls): a sample repeated within one run reuses its result, except the cache-hit proof, the caller-id journey and retries (`scripts/smoke.py` `M5_LIVE_*` constants). M6 adds no live analysis (its journeys reuse the run's results and read History/Observability) plus the cap check's 2 analyses: ≤ 14 calls nominal, ≤ 18 with the retries (`M6_*` constants). A rate-limit refusal is retried once after one window; it is refused before the graph, so it costs no LLM call. M7 adds no analysis either: it is the M6 gate run on the public URL with the Build Progress tab asserted absent from `/config` (no cap check): ≤ 12 calls nominal, ≤ 16 with the retries (`M7_*` constants). `--anonymous` sends no token and ignores a saved one (the Space must be public; 401/403/404 fail with "Space is private or not found"). The real-LLM live check runs **once per gate**; debugging reruns use `LLM_PROVIDER=mock` locally. Earlier non-LLM checks always run.
 - **Mock provider:** deterministic fixture outputs per sample (§6 `llm_factory`), so UJ3/UJ3b outcomes are exact in mock runs.
 
 **Sizing.** M3, M5 and M6 are the heaviest milestones: plan 6–7 slices each and split at plan time if a card exceeds 2 h. M4 slice order: `llm_factory` + scripted-fake tests → hand-written mock fixtures in `src/utils/mock_fixtures/`, built through the real Pydantic models (PII-free) → summarization/QA → eval v1, which checks the fixtures against real output.
@@ -751,6 +751,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.47 | 2026-12-02 | M7 S1: services split (demo_limits, views); demo-link exception (ADR-022). §6 rows for `services/demo_limits.py` and `services/views.py` (signatures unchanged), §21.1 tree, §21.4 demo-link exception in `README.md` after the public flip | Learner "go" on the M7 plan (Q1), ADR-022 |
 | 1.48 | 2026-12-02 | M7 S2: eval v2 WER. §16.3 defines the WER method (normalise, redacted reference, numbers only) and the `## Summary` table | M7 plan S2 |
 | 1.49 | 2026-12-02 | M7 S3: supply-chain triage. §21.1 lists `tests/fixtures/pip_audit_recorded.json`; `.pip-audit-ignore` carries a dated triage and an expiry; ffmpeg apt-pinned to 7.1.* (REQ-DEP-07); CI lock-drift step | M7 plan S3 |
+| 1.50 | 2026-12-02 | M7 S5: smoke M7, clean clone. §15.1 `--anonymous` (signed-out run, no token, saved token ignored) and the M7 live budget (reuses M6's gate run: 6 analyses nominal, 8 worst case, 16 calls; no cap check); `make clean-clone` (REQ-DEP-02/11) | M7 plan S5 |
 
 ---
 

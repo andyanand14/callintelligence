@@ -161,3 +161,37 @@ def test_mutation_target_includes_compute_overall() -> None:
     config = (ROOT / "pyproject.toml").read_text()
     assert '"src/agents/qa_scoring.py"' in config
     assert '"tests/unit/test_qa_scoring.py"' in config
+
+
+def test_clean_clone_target_uses_temp_dir_and_cleans_up() -> None:
+    """REQ-DEP-02/11: a fresh clone of HEAD in a temp dir, then install, test-all, docker build."""
+    assert "clean-clone" in _targets()
+    phony: set[str] = set()
+    for line in re.findall(r"^\.PHONY:(.*)$", _makefile(), flags=re.M):
+        phony |= set(line.split())
+    assert "clean-clone" in phony
+    recipe = _recipe("clean-clone")
+    assert "mktemp -d" in recipe and "trap 'rm -rf \"$$W\"' EXIT" in recipe
+    assert 'git clone --no-local --quiet "$(CURDIR)" "$$W/clone"' in recipe
+    # the clone is a different directory from the working tree, and every step runs inside it
+    assert recipe.index("git clone") < recipe.index("cd ")
+    steps = [
+        recipe.index("$(MAKE) install"),
+        recipe.index("$(MAKE) test-all"),
+        recipe.index("docker build ."),
+    ]
+    assert steps == sorted(steps)
+    assert "set -e" in recipe  # a failed step fails the target
+    assert "docker-run" not in recipe and "env-file" not in recipe
+    helps = subprocess.run(
+        ["make", "help"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout
+    assert "clean-clone" in helps
+
+
+def test_clean_clone_venv_uses_a_supported_python() -> None:
+    """pyproject allows 3.11-3.12; a bare `python3` may be newer and fail to install."""
+    text = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "BOOT_PY ?= python3.11" in text
+    recipe = text.split("clean-clone:", 1)[1].split("\n\n", 1)[0]
+    assert "$(BOOT_PY) -m venv .venv" in recipe and "python3 -m venv" not in recipe
