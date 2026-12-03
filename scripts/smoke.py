@@ -147,7 +147,11 @@ def compare(actual: tuple[str, str], expected: tuple[str, str], gate: bool) -> b
 
 
 def is_hf_host(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    """True only for an https Hugging Face host: the token never travels in clear text."""
+    parsed = urlparse(url)
+    if parsed.scheme != "https":
+        return False
+    host = (parsed.hostname or "").lower()
     return host in {"huggingface.co", "hf.space"} or host.endswith((".hf.space", ".huggingface.co"))
 
 

@@ -171,6 +171,8 @@ def _client(handler) -> httpx.Client:
         ("http://127.0.0.1:7860", False),
         ("https://evil.example.com/a.hf.space", False),
         ("https://hf.space.evil.com/", False),
+        ("http://x.hf.space/", False),  # never in clear text, even to an HF host
+        ("http://huggingface.co/x", False),
     ],
 )
 def test_token_only_to_hf_hosts(url: str, expected: bool) -> None:

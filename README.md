@@ -272,7 +272,9 @@ The synthetic sample calls in `data/samples/` are committed. To regenerate them 
 `say` and ffmpeg), run `python scripts/make_samples.py`; there is no make target.
 
 Known accepted advisories: a small set of dependency advisories is accepted on purpose and listed in
-`.pip-audit-ignore` (expiry 2027-03-01); the list is re-triaged at each release.
+`.pip-audit-ignore` (expiry 2027-03-01); the list is re-triaged at each release. They come from the
+Gradio 5.x line (gradio, pillow, starlette caps) and from `cryptography`, which stays below 49 because
+49 ships no Intel-macOS wheel; the single hash-pinned lock applies that cap to the Linux image too.
 
 Tests need no API keys and no network, run in random order, and must keep line coverage at or
 above 90%. Any warning that is not listed (with a reason) in `pyproject.toml` fails the run, so
