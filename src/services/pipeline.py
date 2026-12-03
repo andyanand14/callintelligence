@@ -4,36 +4,34 @@ M3-M4: the flow ran the steps in a loop (intake, transcription, injection check,
 summary and QA score) and called `error_step` inline on the first failure.
 M5: `process_call` only invokes the workflow compiled once at startup (`create_runtime`), writes
 the PDF and JSON downloads and returns a `PipelineResult` (SPEC §6, ADR-020).
+M7: views and formatters moved to `services/views.py`, limits to `services/demo_limits.py`.
 
 Never imports gradio (import rules). Errors are returned as safe messages, never raised (UI-05),
 and logs carry the exception class only: no path, filename, bytes or message (P11).
 """
 
-import hashlib
-import hmac
 import logging
-import math
 import re
 import threading
 import time
 import uuid
-from collections import Counter, deque
+from collections import Counter
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field, replace
-from datetime import UTC, datetime
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from langgraph.graph.state import CompiledStateGraph
-from sqlalchemy import Engine, func, or_, select
+from sqlalchemy import Engine
 
 from src.agents.intake import intake_step
 from src.agents.report import error_step, generate_report_json, generate_report_pdf
 from src.agents.transcription import _get_whisper_model
-from src.database.connection import get_engine, init_db, session_scope
-from src.database.models import AuditLogEntry
+from src.database.connection import get_engine, init_db
 from src.graph.state import AudioInput, IntakeResult, PipelineState
 from src.graph.workflow import compile_workflow, run_workflow
-from src.security.audit import list_actions, log_best_effort
+from src.security.audit import list_actions
+from src.services.demo_limits import _session_id, demo_limits, estimate_message
+from src.services.views import AudioView, IntakeView, PipelineResult, llm_label
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
@@ -47,68 +45,12 @@ from src.utils.temp_files import cleanup_rolling, default_temp_dir, write_temp
 
 logger = logging.getLogger(__name__)
 
-
-def default_samples_dir(module_file: str | Path = __file__) -> Path:
-    """`data/samples` in the source tree, else under the working dir (the installed image)."""
-    in_tree = Path(module_file).resolve().parents[2] / "data" / "samples"
-    return in_tree if in_tree.is_dir() else Path.cwd() / "data" / "samples"
-
-
-SAMPLES_DIR = default_samples_dir()
-SAMPLE_SUFFIXES = (".mp3", ".wav", ".flac", ".m4a", ".ogg")
-
 NO_FILE_ERROR = "Please upload an audio file."
 UNREADABLE_ERROR = "Could not read the uploaded file."
 GENERIC_ERROR = "Something went wrong while analysing the file. Please try another file."
 
-
-CAP_MESSAGE = "Demo quota reached, try tomorrow"
-RATE_LIMIT_MESSAGE = "Too many analyses in a minute. Please wait a moment and try again."
-DEMO_BANNER = "Demo — do not upload real calls; storage resets on restart"
-_RATE_WINDOW_SECONDS = 60.0
-_LIMITS_CALL_ID = "demo-limits"  # audit rows need a call id; a refused request has none
-
-# Sliding window of accepted-call times per `session_id`; in memory, so it resets with the Space.
-_rate_windows: dict[str, deque[float]] = {}
-# One window over all sessions: `session_hash` is client-chosen, so rotating it dodges the
-# per-session window; this one (RATE_LIMIT_GLOBAL_PER_MIN) and the daily cap bound the cost.
-_global_window: deque[float] = deque()
-_rate_lock = threading.Lock()
-# Last time a `rate_limited` audit row was written per scope (session id, or the global key), so a
-# flood of refusals adds at most one row per scope per window (SPEC §17).
-_refusal_logged: dict[str, float] = {}
-_GLOBAL_SCOPE = "\0global"  # cannot collide with a hex session id
 # One graph run at a time: shared with services/seed.py, so seeding never overlaps a visitor.
 PIPELINE_LOCK = threading.Lock()
-
-
-def _clock() -> float:
-    """Monotonic seconds for the rate window; tests patch this instead of sleeping."""
-    return time.monotonic()
-
-
-def reset_rate_windows() -> None:
-    """Empty both rate windows (tests; the Space resets them on restart)."""
-    with _rate_lock:
-        _rate_windows.clear()
-        _global_window.clear()
-        _refusal_logged.clear()
-
-
-def _utcnow() -> datetime:
-    """Wall-clock UTC now for the daily cap's day boundary; tests patch this."""
-    return datetime.now(UTC)
-
-
-@dataclass(frozen=True)
-class AudioView:
-    """What the Analyze tab shows for one audio file (SPEC §5)."""
-
-    format: str | None = None
-    duration_seconds: float | None = None
-    sample_rate: int | None = None
-    channels: int | None = None
-    error: str | None = None
 
 
 def _read_bytes(audio_path: str | Path, limit: int) -> bytes | None:
@@ -130,17 +72,9 @@ def analyze_audio(
     size, not its duration). P4's WAV-duration-before-size ordering still holds inside
     `validate_audio_file` for every file that is read.
     """
-    if not audio_path:
-        return AudioView(error=NO_FILE_ERROR)
-    try:
-        too_big = Path(audio_path).stat().st_size > max_bytes
-    except OSError:
-        return AudioView(error=UNREADABLE_ERROR)
-    if too_big:
-        return AudioView(error=size_error(max_bytes))
-    data = _read_bytes(audio_path, max_bytes + 1)
+    data, problem = _precheck(audio_path, max_bytes)  # no file, unreadable or oversize
     if data is None:
-        return AudioView(error=UNREADABLE_ERROR)
+        return AudioView(error=problem)
     fmt: str | None = None
     try:
         result = validate_audio_file(data, Path(audio_path).name, max_bytes=max_bytes)
@@ -159,23 +93,6 @@ def analyze_audio(
         sample_rate=props.sample_rate,
         channels=props.channels,
     )
-
-
-@dataclass(frozen=True)
-class IntakeView:
-    """What the Analyze tab shows after intake. Metadata is masked; never raw (P11)."""
-
-    call_id: str | None = None
-    validation_passed: bool = False
-    error: str | None = None
-    format: str | None = None
-    duration_seconds: float | None = None
-    sample_rate: int | None = None
-    channels: int | None = None
-    audio_hash: str | None = None
-    pii_fields: tuple[str, ...] = ()
-    masked_caller_id: str | None = None
-    masked_department: str | None = None
 
 
 def _clean(value: str | None) -> str | None:
@@ -271,7 +188,6 @@ def analyze_intake(
         _sweep_temp_dir(config.temp_file_max)
 
 
-CRITICAL_NOTE = "Critical compliance flag — flagged for supervisor review"
 _PLACEHOLDER_RE = re.compile(r"\[REDACTED_([A-Z_]+)\]")
 _TERMINAL = ("completed", "flagged_for_review", "failed")
 _DOWNLOAD_STATUSES = ("completed", "flagged_for_review")
@@ -284,161 +200,14 @@ _STAGE_NAMES = {
 }
 
 
-@dataclass(frozen=True)
-class PipelineResult(IntakeView):
-    """What `process_call` returns (SPEC §5): the intake fields plus the call's outcome.
-
-    Text fields are redacted only (P11). `error` is set when the flow could not run at all
-    (no file, unreadable, unexpected failure); `reason` is why a call ended `failed`.
-    `pdf_path` and `json_path` are set for `completed` and `flagged_for_review` only (ADR-020).
-    """
-
-    status: str = "failed"
-    reason: str | None = None
-    transcript_text: str = ""
-    redaction_counts: dict[str, int] = field(default_factory=dict)
-    injection_patterns: list[str] = field(default_factory=list)
-    cached: bool = False
-    low_quality: bool = False
-    audit_actions: list[str] = field(default_factory=list)
-    stage_seconds: dict[str, float] = field(default_factory=dict)
-    summary_md: str = ""
-    qa_md: str = ""
-    overall_score: float | None = None
-    critical_flag: bool = False
-    llm_label: str = ""
-    pdf_path: str | None = None
-    json_path: str | None = None
-
-
-def _llm_label(config: Config) -> str:
-    """Which provider and model produced the analysis (no keys, P11)."""
-    if config.llm_provider == "mock":
-        return "LLM: mock (fixtures)"
-    return f"LLM: {config.llm_provider} / {getattr(config, f'{config.llm_provider}_model', '')}"
-
-
-def _session_id(config: Config, session_hash: str | None) -> str | None:
-    """HMAC-SHA256(salt, session_hash) as 32 hex chars; None without a hash or a salt.
-
-    The raw Gradio `session_hash` is never stored or logged (P11, REQ-SEC-06). Without a salt
-    (local or docker) there is no session id, so no session filter or cap applies (SPEC §11).
-    """
-    if not session_hash or not config.session_id_salt:
-        return None
-    digest = hmac.new(config.session_id_salt.encode(), session_hash.encode(), hashlib.sha256)
-    return digest.hexdigest()[:32]
-
-
-def viewer_session_id(config: Config, session_hash: str | None) -> str | None:
-    """Public form of the session HMAC, so the UI never hashes (P11, REQ-SEC-06)."""
-    return _session_id(config, session_hash)
-
-
-def estimate_message(duration_seconds: float) -> str:
-    """The status text shown while a call runs: `ceil(10 + 1.0 x seconds)` (REQ-UI-04, §6)."""
-    return f"Processing… est. ~{math.ceil(10 + 1.0 * duration_seconds)} s. Do not refresh."
-
-
 def processing_message(audio_path: str | Path | None) -> str:
     """`estimate_message` for the upload's duration; the base estimate if it can't be read."""
     return estimate_message(analyze_audio(audio_path).duration_seconds or 0.0)
 
 
-def demo_banner(config: Config) -> str:
-    """The Analyze-tab demo banner (REQ-SEC-06); empty off the Space."""
-    return DEMO_BANNER if config.app_env == "space" else ""
-
-
-def _expire(window: deque[float], now: float) -> None:
-    while window and now - window[0] >= _RATE_WINDOW_SECONDS:
-        window.popleft()
-
-
-def _rate_limited(session_id: str, limit: int, global_limit: int) -> str | None:
-    """Record this attempt in the one-minute windows; the name of the limit hit, else None.
-
-    The per-session window is checked first, then the global one. A refused attempt is
-    recorded in neither window, so it never extends a wait.
-    """
-    now = _clock()
-    with _rate_lock:
-        for sid in list(_rate_windows):  # drop sessions whose window has fully expired
-            _expire(_rate_windows[sid], now)
-            if not _rate_windows[sid]:
-                del _rate_windows[sid]
-        _expire(_global_window, now)
-        window = _rate_windows.get(session_id, deque())
-        if len(window) >= limit:
-            return "session"
-        if len(_global_window) >= global_limit:
-            return "global"
-        window.append(now)
-        _rate_windows[session_id] = window
-        _global_window.append(now)
-        return None
-
-
-def _should_log_refusal(scope: str) -> bool:
-    """True once per scope per rate window; the refusal message is returned either way."""
-    now = _clock()
-    with _rate_lock:
-        for key in [k for k, t in _refusal_logged.items() if now - t >= _RATE_WINDOW_SECONDS]:
-            del _refusal_logged[key]
-        if scope in _refusal_logged:
-            return False
-        _refusal_logged[scope] = now
-        return True
-
-
 def new_run_id() -> str:
     """A short id that correlates one run's log lines (REQ-OBS-04); never stored."""
     return uuid.uuid4().hex[:12]
-
-
-def _real_calls_today(engine: Engine) -> int:
-    """`llm_call_made` rows since 00:00 UTC with a session id and a non-mock provider."""
-    midnight = _utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    provider = func.json_extract(AuditLogEntry.details, "$.provider")  # written by summarization
-    stmt = select(func.count()).where(
-        AuditLogEntry.action == "llm_call_made",
-        AuditLogEntry.session_id.is_not(None),
-        AuditLogEntry.timestamp >= midnight,
-        or_(provider.is_(None), provider != "mock"),
-    )
-    with session_scope(engine) as session:
-        return int(session.scalar(stmt) or 0)
-
-
-def demo_limits(engine: Engine, config: Config, session_id: str | None) -> str | None:
-    """The refusal message when the session is rate limited or the daily cap is spent, else None.
-
-    Active only with a `session_id` (Space + salt, SPEC §11). A refusal writes `rate_limited` or
-    `cap_reached` with counts only (P11) and runs before the graph, so no LLM factory call
-    happens. The cap never blocks the mock provider, which makes no LLM call.
-    """
-    if session_id is None:
-        return None
-    hit = _rate_limited(session_id, config.rate_limit_per_min, config.rate_limit_global_per_min)
-    if hit is not None:
-        details = (
-            {"limit_per_min": config.rate_limit_per_min}
-            if hit == "session"
-            else {"global_limit_per_min": config.rate_limit_global_per_min}
-        )
-        if _should_log_refusal(session_id if hit == "session" else _GLOBAL_SCOPE):
-            log_best_effort(engine, _LIMITS_CALL_ID, "rate_limited", details, session_id)
-        return RATE_LIMIT_MESSAGE
-    if config.llm_provider == "mock":
-        return None
-    count = _real_calls_today(engine)
-    if count >= config.daily_call_cap:
-        log_best_effort(
-            engine, _LIMITS_CALL_ID, "cap_reached",
-            {"cap": config.daily_call_cap, "count": count}, session_id,
-        )  # fmt: skip
-        return CAP_MESSAGE
-    return None
 
 
 def _build_result(
@@ -470,7 +239,7 @@ def _build_result(
         qa_md=format_qa(qa) if qa else "",
         overall_score=qa.overall_score if qa else None,
         critical_flag=bool(qa and any(f.severity == "critical" for f in qa.compliance_flags)),
-        llm_label=_llm_label(config) if summary else "",
+        llm_label=llm_label(config) if summary else "",
     )
 
 
@@ -626,98 +395,3 @@ def warm_up(config: Config) -> None:
     model should not start (the Dockerfile bakes the model, so this is a real misconfiguration).
     """
     _get_whisper_model(config)
-
-
-def _channels_label(channels: int) -> str:
-    names = {1: "1 (mono)", 2: "2 (stereo)"}
-    return names.get(channels, str(channels))
-
-
-def format_audio_view(view: AudioView) -> str:
-    """Render an `AudioView` as Markdown."""
-    if view.error:
-        return f"❌ **Error:** {view.error}"
-    return "\n".join(_property_lines(view))
-
-
-def _property_lines(view: AudioView | IntakeView) -> list[str]:
-    seconds = view.duration_seconds or 0.0
-    minutes, secs = divmod(int(seconds), 60)
-    return [
-        f"- **Format:** {(view.format or '').upper()}",
-        f"- **Duration:** {minutes:02d}:{secs:02d} ({seconds:.1f} s)",
-        f"- **Sample rate:** {view.sample_rate or 0:,} Hz",
-        f"- **Channels:** {_channels_label(view.channels or 0)}",
-    ]
-
-
-def format_intake_view(view: IntakeView) -> str:
-    """Render an `IntakeView` as Markdown (masked values only)."""
-    if view.error:
-        text = f"❌ **Error:** {view.error}"
-        return f"{text}\n- **Call ID:** {view.call_id}" if view.call_id else text
-    lines = [
-        f"- **Call ID:** {view.call_id}",
-        "- **Validation:** passed",
-        *_property_lines(view),
-    ]
-    if view.pii_fields:
-        lines.append(f"- **PII detected:** {', '.join(view.pii_fields)}")
-    else:
-        lines.append("- **PII detected:** none")
-    if view.masked_caller_id is not None:
-        lines.append(f"- **Caller ID (masked):** {view.masked_caller_id}")
-    if view.masked_department is not None:
-        lines.append(f"- **Department (masked):** {view.masked_department}")
-    return "\n".join(lines)
-
-
-def format_call_view(view: PipelineResult) -> str:
-    """Render a `PipelineResult` as Markdown (redacted values only); the transcript is apart."""
-    if view.status == "failed":
-        lines = [f"❌ **Error:** {view.reason or view.error}"]
-        if view.call_id:
-            lines.append(f"- **Call ID:** {view.call_id}")
-        if view.injection_patterns:
-            lines.append(f"- **Injection patterns:** {', '.join(view.injection_patterns)}")
-    else:
-        lines = [
-            f"- **Call ID:** {view.call_id}",
-            f"- **Status:** {view.status}",
-            *_property_lines(view),
-            f"- **PII detected:** {', '.join(view.pii_fields) or 'none'}",
-        ]
-        if view.masked_caller_id is not None:
-            lines.append(f"- **Caller ID (masked):** {view.masked_caller_id}")
-        if view.masked_department is not None:
-            lines.append(f"- **Department (masked):** {view.masked_department}")
-        if view.redaction_counts:
-            counts = ", ".join(f"{k}: {v}" for k, v in sorted(view.redaction_counts.items()))
-            lines.append(f"- **Redacted:** {counts}")
-        lines.append(f"- **Cached:** {'yes' if view.cached else 'no'}")
-        if view.low_quality:
-            lines.append("⚠️ **Low-quality transcript:** many segments have low confidence.")
-        if view.llm_label:
-            lines.append(
-                f"- **{view.llm_label.split(':', 1)[0]}:**{view.llm_label.split(':', 1)[1]}"
-            )
-        if view.overall_score is not None:
-            lines.append(f"- **Overall QA score:** {view.overall_score:.2f} / 5")
-        if view.critical_flag:
-            lines.append(f"🔴 **{CRITICAL_NOTE}**")
-    if view.audit_actions:
-        lines.append(f"- **Audit:** {', '.join(view.audit_actions)}")
-    if view.stage_seconds:
-        timing = ", ".join(
-            f"{k.replace('_', ' ')} {v:.1f} s" for k, v in view.stage_seconds.items()
-        )
-        lines.append(f"- **Timing:** {timing}")
-    return "\n".join(lines)
-
-
-def list_samples(samples_dir: Path) -> list[tuple[str, str]]:
-    """(label, path) for each bundled sample audio file; empty when the dir is missing."""
-    if not samples_dir.is_dir():
-        return []
-    files = sorted(p for p in samples_dir.iterdir() if p.suffix.lower() in SAMPLE_SUFFIXES)
-    return [(p.name, str(p)) for p in files]

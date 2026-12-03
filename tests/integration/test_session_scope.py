@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import Engine
 
 from src.graph.workflow import compile_workflow
-from src.services import history, pipeline
+from src.services import demo_limits, history
 from src.services.pipeline import process_call
 from src.utils.config import load_config
 from tests.helpers import SALT, SAMPLES, _whisper
@@ -12,7 +12,7 @@ from tests.helpers import SALT, SAMPLES, _whisper
 
 def test_session_scope(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> None:
     _whisper(monkeypatch)
-    pipeline.reset_rate_windows()
+    demo_limits.reset_rate_windows()
     config = load_config(
         {"LLM_PROVIDER": "mock", "APP_ENV": "space", "SESSION_ID_SALT": SALT}, dotenv=False
     )
@@ -39,7 +39,7 @@ def test_session_scope(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> No
     assert None not in ids
 
     def seen(session_hash: str) -> set[str]:
-        sid = pipeline.viewer_session_id(config, session_hash)
+        sid = demo_limits.viewer_session_id(config, session_hash)
         return {r[-1] for r in history.list_calls(db_engine, sid, config=config)}
 
     assert mine.call_id in seen("A") and theirs.call_id not in seen("A")

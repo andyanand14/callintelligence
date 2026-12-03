@@ -16,8 +16,9 @@ from sqlalchemy import Engine, select
 from src.database.connection import session_scope
 from src.database.models import AuditLogEntry, CallRecord
 from src.graph.workflow import compile_workflow
-from src.services import pipeline
-from src.services.pipeline import GENERIC_ERROR, PipelineResult, create_runtime, process_call
+from src.services import demo_limits, pipeline
+from src.services.pipeline import GENERIC_ERROR, create_runtime, process_call
+from src.services.views import PipelineResult
 from src.utils.config import ConfigError, load_config
 from tests.conftest import make_wav_bytes
 from tests.helpers import DIALOGUE, SALT, SAMPLES, _whisper
@@ -246,10 +247,10 @@ def test_session_id_is_none_without_hash_or_salt(
 
 
 def test_session_id_differs_per_session_and_salt() -> None:
-    a = pipeline._session_id(_config(SESSION_ID_SALT="s1"), "one")
-    assert a == pipeline._session_id(_config(SESSION_ID_SALT="s1"), "one")
-    assert a != pipeline._session_id(_config(SESSION_ID_SALT="s1"), "two")
-    assert a != pipeline._session_id(_config(SESSION_ID_SALT="s2"), "one")
+    a = demo_limits._session_id(_config(SESSION_ID_SALT="s1"), "one")
+    assert a == demo_limits._session_id(_config(SESSION_ID_SALT="s1"), "one")
+    assert a != demo_limits._session_id(_config(SESSION_ID_SALT="s1"), "two")
+    assert a != demo_limits._session_id(_config(SESSION_ID_SALT="s2"), "one")
     assert a is not None
     assert len(a) == 32
 
@@ -503,9 +504,9 @@ def test_pipeline_logs_a_precheck_rejection_without_the_filename(
 
 
 def test_estimate_message() -> None:
-    assert pipeline.estimate_message(0) == "Processing… est. ~10 s. Do not refresh."
-    assert pipeline.estimate_message(20.0) == "Processing… est. ~30 s. Do not refresh."
-    assert pipeline.estimate_message(20.2) == "Processing… est. ~31 s. Do not refresh."  # ceil
+    assert demo_limits.estimate_message(0) == "Processing… est. ~10 s. Do not refresh."
+    assert demo_limits.estimate_message(20.0) == "Processing… est. ~30 s. Do not refresh."
+    assert demo_limits.estimate_message(20.2) == "Processing… est. ~31 s. Do not refresh."  # ceil
 
 
 def test_processing_message_uses_the_audio_duration(tmp_path: Path) -> None:
@@ -517,12 +518,12 @@ def test_processing_message_uses_the_audio_duration(tmp_path: Path) -> None:
 @pytest.mark.parametrize("path", [None, "/nonexistent.wav"])
 def test_processing_message_without_a_readable_file(path: str | None) -> None:
     """The message still shows (the analysis reports the real error), with the base estimate."""
-    assert pipeline.processing_message(path) == pipeline.estimate_message(0)
+    assert pipeline.processing_message(path) == demo_limits.estimate_message(0)
 
 
 def test_demo_banner_only_on_the_space() -> None:
-    assert pipeline.demo_banner(_config()) == ""
+    assert demo_limits.demo_banner(_config()) == ""
     space = _config(APP_ENV="space", SESSION_ID_SALT=SALT)
-    assert pipeline.demo_banner(space) == (
+    assert demo_limits.demo_banner(space) == (
         "Demo — do not upload real calls; storage resets on restart"
     )

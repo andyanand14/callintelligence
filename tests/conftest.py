@@ -48,13 +48,13 @@ def sleep_calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[float]]:
 def fresh_rate_windows() -> Iterator[None]:
     """The demo rate windows are module state; start and end every test with them empty, so no
     test's accepted calls count against another's global limit."""
-    pipeline = sys.modules.get("src.services.pipeline")  # only if some test imported it
-    if pipeline is not None:
-        pipeline.reset_rate_windows()
+    limits = sys.modules.get("src.services.demo_limits")  # only if some test imported it
+    if limits is not None:
+        limits.reset_rate_windows()
     yield
-    pipeline = sys.modules.get("src.services.pipeline")
-    if pipeline is not None:
-        pipeline.reset_rate_windows()
+    limits = sys.modules.get("src.services.demo_limits")
+    if limits is not None:
+        limits.reset_rate_windows()
 
 
 @pytest.fixture(autouse=True)

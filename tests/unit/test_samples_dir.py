@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from src.services.pipeline import SAMPLES_DIR, default_samples_dir
+from src.services.views import SAMPLES_DIR, default_samples_dir
 
 
 def test_source_tree_samples_found() -> None:
@@ -12,7 +12,7 @@ def test_source_tree_samples_found() -> None:
 
 
 def test_falls_back_to_cwd_when_installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = tmp_path / "site" / "src" / "services" / "pipeline.py"
+    fake = tmp_path / "site" / "src" / "services" / "views.py"
     fake.parent.mkdir(parents=True)
     fake.touch()
     monkeypatch.chdir(tmp_path)

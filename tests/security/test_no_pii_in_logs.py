@@ -146,7 +146,7 @@ def test_m3_flow_holds_no_pii_in_logs_audit_rows_or_cache(
     db_engine: Engine,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from src.services.pipeline import format_call_view
+    from src.services.views import format_call_view
     from src.utils.config import load_config
     from tests.helpers import fake_model, seg
 

@@ -2,7 +2,7 @@
 
 The table shows five columns; the full rows (with the call id last) live in a `gr.State`, and the
 selected row index picks the call. Handlers delegate to `services.history`; the viewer's session
-id comes from `services.pipeline.viewer_session_id` (the UI never hashes, P11).
+id comes from `services.demo_limits.viewer_session_id` (the UI never hashes, P11).
 """
 
 from typing import Any
@@ -12,7 +12,7 @@ from gradio.events import Dependency
 from sqlalchemy import Engine
 
 from src.services import history
-from src.services.pipeline import viewer_session_id
+from src.services.demo_limits import viewer_session_id
 from src.utils.config import Config
 
 

@@ -300,8 +300,8 @@ def make_api_client(url: str, token: str | None) -> Any:
         raise SmokeError(f"Gradio API client failed: {type(exc).__name__}", EXIT_DEPLOY) from None
 
 
-# The per-session rate-limit refusal (services.pipeline.RATE_LIMIT_MESSAGE). It is returned before
-# the graph runs, so waiting one window and retrying costs no LLM call.
+# The per-session rate-limit refusal (services.demo_limits.RATE_LIMIT_MESSAGE). It is returned
+# before the graph runs, so waiting one window and retrying costs no LLM call.
 RATE_LIMITED_TEXT = "Too many analyses in a minute"
 RATE_LIMIT_WAIT_S = 61
 
@@ -853,8 +853,9 @@ def check_m5_live(
 
 # --- M6: History, Observability, banner, isolation, cap check (SPEC §3.2, §15 M6) ---------
 
-DEMO_BANNER = "Demo — do not upload real calls; storage resets on restart"  # = pipeline.DEMO_BANNER
-CAP_MESSAGE = "Demo quota reached, try tomorrow"  # = pipeline.CAP_MESSAGE (a unit test pins both)
+# Copies of demo_limits.DEMO_BANNER and demo_limits.CAP_MESSAGE (a unit test pins both).
+DEMO_BANNER = "Demo — do not upload real calls; storage resets on restart"
+CAP_MESSAGE = "Demo quota reached, try tomorrow"
 DEFAULT_RATE_LIMIT_PER_MIN = 10  # config default; the M5 cumulative run makes exactly 10 analyses
 DEFAULT_RATE_LIMIT_GLOBAL_PER_MIN = 30  # config default for all sessions; the run stays below it
 M6_SEED_ROWS = 6  # the six bundled samples the Space seeds on an empty database

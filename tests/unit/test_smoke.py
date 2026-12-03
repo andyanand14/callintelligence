@@ -1653,10 +1653,10 @@ def test_m6_registered() -> None:
 
 
 def test_m6_constants_match_the_product() -> None:
-    from src.services import pipeline
+    from src.services import demo_limits
 
-    assert smoke.DEMO_BANNER == pipeline.DEMO_BANNER == BANNER
-    assert smoke.CAP_MESSAGE == pipeline.CAP_MESSAGE
+    assert smoke.DEMO_BANNER == demo_limits.DEMO_BANNER == BANNER
+    assert smoke.CAP_MESSAGE == demo_limits.CAP_MESSAGE
 
 
 def test_m6_passes_on_space_with_two_sessions(
@@ -1974,6 +1974,6 @@ def test_analyze_gives_up_after_one_rate_limit_retry(monkeypatch: pytest.MonkeyP
 
 
 def test_rate_limited_text_matches_the_service_message() -> None:
-    from src.services.pipeline import RATE_LIMIT_MESSAGE
+    from src.services.demo_limits import RATE_LIMIT_MESSAGE
 
     assert RATE_LIMIT_MESSAGE.startswith(smoke.RATE_LIMITED_TEXT)

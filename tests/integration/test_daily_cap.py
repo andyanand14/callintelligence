@@ -9,8 +9,9 @@ from sqlalchemy import Engine, select
 from src.database.connection import session_scope
 from src.database.models import AuditLogEntry, CallRecord
 from src.graph.workflow import compile_workflow
-from src.services import pipeline
-from src.services.pipeline import CAP_MESSAGE, process_call
+from src.services import demo_limits, pipeline
+from src.services.demo_limits import CAP_MESSAGE
+from src.services.pipeline import process_call
 from src.utils.config import load_config
 from tests.conftest import RecordingFactory
 from tests.helpers import SALT, SAMPLES, _whisper
@@ -38,8 +39,8 @@ def _run(engine: Engine, factory, session_hash: str, **env: str):
 def test_daily_cap(monkeypatch: pytest.MonkeyPatch, db_engine: Engine, llm_factory) -> None:
     _whisper(monkeypatch)
     start = datetime.now(UTC)  # "today" fixed at the start: no flake across 00:00 UTC
-    monkeypatch.setattr(pipeline, "_utcnow", lambda: start)
-    pipeline.reset_rate_windows()
+    monkeypatch.setattr(demo_limits, "_utcnow", lambda: start)
+    demo_limits.reset_rate_windows()
     first = _run(db_engine, llm_factory, "viewer-1", DAILY_CALL_CAP="1")
     assert first.status in {"completed", "flagged_for_review"}, first.reason
     calls_after_first = len(llm_factory.calls)
@@ -59,17 +60,17 @@ def test_rate_limit_refuses_before_the_graph(
     monkeypatch: pytest.MonkeyPatch, db_engine: Engine, llm_factory: RecordingFactory
 ) -> None:
     _whisper(monkeypatch)
-    pipeline.reset_rate_windows()
+    demo_limits.reset_rate_windows()
     first = _run(db_engine, llm_factory, "v", RATE_LIMIT_PER_MIN="1", DAILY_CALL_CAP="50")
     assert first.error is None
     second = _run(db_engine, llm_factory, "v", RATE_LIMIT_PER_MIN="1", DAILY_CALL_CAP="50")
-    assert second.error == pipeline.RATE_LIMIT_MESSAGE
+    assert second.error == demo_limits.RATE_LIMIT_MESSAGE
     assert len(llm_factory.calls) == 1
 
 
 def test_limits_do_not_run_for_rejected_uploads(db_engine: Engine) -> None:
     """The precheck comes first, so a missing file never consumes a rate-limit slot."""
-    pipeline.reset_rate_windows()
+    demo_limits.reset_rate_windows()
     config = load_config(
         {"LLM_PROVIDER": "mock", "APP_ENV": "space", "SESSION_ID_SALT": SALT}, dotenv=False
     )
@@ -81,7 +82,7 @@ def test_limits_do_not_run_for_rejected_uploads(db_engine: Engine) -> None:
         db_engine=db_engine,
     )
     assert result.error == pipeline.UNREADABLE_ERROR
-    assert pipeline._rate_windows == {}
+    assert demo_limits._rate_windows == {}
 
 
 def test_global_rate_limit_refuses_rotating_sessions(
@@ -93,5 +94,5 @@ def test_global_rate_limit_refuses_rotating_sessions(
     first = _run(db_engine, llm_factory, "rotate-1", **env)
     assert first.error is None
     second = _run(db_engine, llm_factory, "rotate-2", **env)
-    assert second.error == pipeline.RATE_LIMIT_MESSAGE and second.call_id is None
+    assert second.error == demo_limits.RATE_LIMIT_MESSAGE and second.call_id is None
     assert len(llm_factory.calls) == 1  # the refused call never reached the graph

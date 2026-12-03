@@ -43,7 +43,8 @@ if str(ROOT) not in sys.path:  # `python scripts/eval.py` puts scripts/ first, n
 from src.agents.qa_scoring import DIMENSION_WEIGHTS  # noqa: E402
 from src.database.connection import get_engine, init_db  # noqa: E402
 from src.graph.workflow import compile_workflow  # noqa: E402
-from src.services.pipeline import PipelineResult, process_call  # noqa: E402
+from src.services.pipeline import process_call  # noqa: E402
+from src.services.views import PipelineResult  # noqa: E402
 from src.utils.config import Config, load_config  # noqa: E402
 from src.utils.llm_factory import RATE_LIMITED, LLMConfigError, get_llm, structured_runnable  # noqa: E402
 

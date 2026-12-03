@@ -17,7 +17,8 @@ import pytest
 
 from src.agents.report import generate_report_json, generate_report_pdf
 from src.graph.workflow import compile_workflow
-from src.services.pipeline import PipelineResult, process_call
+from src.services.pipeline import process_call
+from src.services.views import PipelineResult
 from src.utils.config import load_config
 from src.utils.temp_files import APP_TEMP_DIR_NAME
 from tests.helpers import _report, fake_model, seg

@@ -146,9 +146,9 @@ def test_sample_dropdown_visible_with_samples() -> None:
 def test_sample_dropdown_hidden_without_samples(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from src.services import pipeline
+    from src.services import views
 
-    monkeypatch.setattr(pipeline, "SAMPLES_DIR", tmp_path / "none")
+    monkeypatch.setattr(views, "SAMPLES_DIR", tmp_path / "none")
     dds = [b for b in _analyze_demo().blocks.values() if type(b).__name__ == "Dropdown"]
     assert dds[0].visible is False
 
@@ -179,9 +179,9 @@ def test_analyze_fn_honours_config_limit(tmp_path: Path) -> None:
 def test_analyze_fn_returns_transcript_status_and_downloads_from_process_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.services import pipeline
+    from src.services import pipeline, views
 
-    result = pipeline.PipelineResult(
+    result = views.PipelineResult(
         call_id="0b6f3c9e-5a4d-4e0f-9a7b-2f1d8c3e4a56",
         status="completed",
         transcript_text="[00:01] Agent: hello [REDACTED_SSN]\n[00:03] Customer: [LOW CONF] hi",
@@ -213,9 +213,9 @@ def test_analyze_fn_returns_transcript_status_and_downloads_from_process_call(
 def test_analyze_fn_passes_the_gradio_session_hash_on(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
 
-    from src.services import pipeline
+    from src.services import pipeline, views
 
-    fake = create_autospec(pipeline.process_call, return_value=pipeline.PipelineResult(error="x"))
+    fake = create_autospec(pipeline.process_call, return_value=views.PipelineResult(error="x"))
     monkeypatch.setattr(pipeline, "process_call", fake)
     _fn(_analyze_demo())("a.mp3", None, None, SimpleNamespace(session_hash="sess-1"))
     assert fake.call_args.args[3] == "sess-1"  # hashed inside process_call, never stored raw
@@ -233,9 +233,9 @@ def test_analyze_fn_takes_a_gradio_request_by_annotation() -> None:
 
 
 def test_analyze_fn_optional_arguments_default_to_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    from src.services import pipeline
+    from src.services import pipeline, views
 
-    fake = create_autospec(pipeline.process_call, return_value=pipeline.PipelineResult(error="x"))
+    fake = create_autospec(pipeline.process_call, return_value=views.PipelineResult(error="x"))
     monkeypatch.setattr(pipeline, "process_call", fake)
     _fn(_analyze_demo())("a.mp3")  # the one-argument M1 call shape
     assert fake.call_args.args == ("a.mp3", None, None, None)

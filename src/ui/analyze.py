@@ -11,7 +11,7 @@ from gradio.events import Dependency
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 
-from src.services import pipeline
+from src.services import demo_limits, pipeline, views
 from src.utils.config import Config
 
 
@@ -19,7 +19,7 @@ def build_analyze_tab(
     config: Config, workflow: CompiledStateGraph, db_engine: Engine
 ) -> tuple[gr.Tab, Dependency]:
     """The tab and its Analyze event, so History can refresh with `.then` once it completes."""
-    samples = pipeline.list_samples(pipeline.SAMPLES_DIR)
+    samples = views.list_samples(views.SAMPLES_DIR)
 
     def analyze(
         audio_path: str | None,
@@ -38,7 +38,7 @@ def build_analyze_tab(
         )
         return (
             result.transcript_text,
-            pipeline.format_call_view(result),
+            views.format_call_view(result),
             result.summary_md,
             result.qa_md,
             result.pdf_path,
@@ -52,7 +52,7 @@ def build_analyze_tab(
         return gr.update(visible=False)
 
     with gr.Tab("Analyze") as tab:
-        banner = pipeline.demo_banner(config)
+        banner = demo_limits.demo_banner(config)
         if banner:
             gr.Markdown(banner)
         audio = gr.Audio(type="filepath", sources=["upload", "microphone"], label="Call audio")

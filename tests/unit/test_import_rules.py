@@ -249,6 +249,31 @@ def test_services_may_import_the_workflow_and_steps() -> None:
     assert violations("services", "from src.agents.steps import make_steps") == set()
 
 
+# --- the M7 S1 services split (ADR-022): small modules, limits off the graph, pure views ---
+
+SERVICES = ROOT / "src" / "services"
+
+
+def test_pipeline_module_under_400_lines() -> None:
+    """`pipeline.py` keeps the runtime and `process_call` only; no services module regrows."""
+    assert (SERVICES / "pipeline.py").is_file()
+    for path in sorted(SERVICES.glob("*.py")):
+        assert len(path.read_text().splitlines()) < 400, path.name
+
+
+def test_demo_limits_has_no_graph_import() -> None:
+    """Rate windows and the daily cap run before the graph and never touch it (SEC-06)."""
+    mods = _imports((SERVICES / "demo_limits.py").read_text())
+    assert not _under(mods, "src.graph", "langgraph", "src.agents", "src.services.pipeline")
+
+
+def test_views_are_pure() -> None:
+    """View types and formatters: no database, engine, graph or agent import (and no cycle)."""
+    mods = _imports((SERVICES / "views.py").read_text())
+    banned = ("src.database", "sqlalchemy", "src.graph", "langgraph", "src.agents")
+    assert not _under(mods, *banned, "src.security", "src.services")
+
+
 # --- test modules never import each other (M6 gate; shared builders live in tests/helpers.py) ---
 
 _TEST_SUITE_IMPORT = re.compile(r"\b(?:from|import)\s+tests\.(?:unit|integration|security)\b")

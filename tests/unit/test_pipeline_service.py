@@ -15,21 +15,23 @@ from src.agents import intake as intake_module
 from src.database.connection import clear_caches, session_scope
 from src.database.models import TranscriptionCache
 from src.graph.workflow import compile_workflow
-from src.services import pipeline
+from src.services import pipeline, views
 from src.services.pipeline import (
     GENERIC_ERROR,
     NO_FILE_ERROR,
     UNREADABLE_ERROR,
+    analyze_audio,
+    analyze_intake,
+    process_call,
+)
+from src.services.views import (
     AudioView,
     IntakeView,
     PipelineResult,
-    analyze_audio,
-    analyze_intake,
     format_audio_view,
     format_call_view,
     format_intake_view,
     list_samples,
-    process_call,
 )
 from src.utils.audio import PROPERTIES_ERROR, size_error
 from src.utils.config import Config, load_config
@@ -178,8 +180,8 @@ def test_list_samples_missing_dir(tmp_path: Path) -> None:
 
 
 def test_samples_dir_points_at_repo_samples() -> None:
-    assert pipeline.SAMPLES_DIR == SAMPLES
-    assert any(label == "01_normal.mp3" for label, _ in list_samples(pipeline.SAMPLES_DIR))
+    assert views.SAMPLES_DIR == SAMPLES
+    assert any(label == "01_normal.mp3" for label, _ in list_samples(views.SAMPLES_DIR))
 
 
 def test_oversize_file_rejected_without_reading(
@@ -1009,7 +1011,7 @@ def test_call_real_provider_label_and_single_llm_call_made_row(
 
 
 def test_viewer_session_id_is_the_hmac_wrapper() -> None:
-    from src.services.pipeline import _session_id, viewer_session_id
+    from src.services.demo_limits import _session_id, viewer_session_id
     from src.utils.config import load_config
 
     salted = load_config({"SESSION_ID_SALT": "s" * 32, "LLM_PROVIDER": "mock"}, dotenv=False)

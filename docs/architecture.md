@@ -5,7 +5,7 @@
 ```mermaid
 flowchart TD
     app["app.py (thin entrypoint)"] --> ui["src/ui: Gradio tabs, wiring only"]
-    ui --> services["src/services: process_call, history, observability, seed, progress"]
+    ui --> services["src/services: process_call, demo_limits, views, history, observability, seed, progress"]
     services --> graph["src/graph: workflow (StateGraph), edges, state (models)"]
     graph --> agents["src/agents: intake, transcription, summarization, qa_scoring, report"]
     agents --> security["src/security: injection_detector, pii_redactor, audit"]
@@ -20,6 +20,7 @@ flowchart TD
 - `ui` never imports `agents` or `database` directly.
 - `agents` never import `ui`, `services` or `graph.workflow`.
 - An AST-based import test enforces these rules from M2.
+- Inside `services` (M7 split, ADR-022): `pipeline.py` holds the runtime (`create_runtime`, `warm_up`, `PIPELINE_LOCK`, `new_run_id`) and `process_call`; `demo_limits.py` holds the session HMAC, rate windows, daily cap, banner and estimate, and never imports the graph; `views.py` holds the view dataclasses, Markdown formatters and the sample list, and imports no database, engine or graph code. Neither imports `pipeline.py`, so there is no cycle. Tests patch a name in the module that defines it (for example `demo_limits._clock`); there are no re-export shims.
 
 ## Audio layer (M1)
 

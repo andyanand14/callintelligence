@@ -1,7 +1,7 @@
 """Observability tab: metrics, LangSmith status, recent audit events (REQ-UI-03). Wiring only.
 
 Refreshes when the tab is selected and on the Refresh button; the viewer's session id comes from
-`services.pipeline.viewer_session_id` (the UI never hashes, P11).
+`services.demo_limits.viewer_session_id` (the UI never hashes, P11).
 """
 
 from typing import Any
@@ -9,8 +9,8 @@ from typing import Any
 import gradio as gr
 from sqlalchemy import Engine
 
+from src.services.demo_limits import viewer_session_id
 from src.services.observability import get_observability_dashboard
-from src.services.pipeline import viewer_session_id
 from src.utils.config import Config
 
 EVENT_HEADERS = ["Time", "Call", "Action", "Details"]
