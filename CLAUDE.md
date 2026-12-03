@@ -15,7 +15,7 @@ Built as a LangGraph pipeline with a Gradio UI.
 - **Milestones and FAQ:** `docs/source/milestones.md`.
 - All three are local only: the learner adds the course files to `docs/source/` at setup, and the first session converts them to these generic names (git-ignored).
 - **Precedence:** rubric > requirements > milestones doc > SPEC. Record decisions in `docs/decisions/ADR-*.md` (local, git-ignored).
-- `docs/source/` is git-ignored (course material). Never open the reference solution repo before v1.0.0.
+- `docs/source/` is git-ignored (course material). Never open any reference solution repo before v1.0.0.
 
 ## Stack
 - **Language:** Python 3.11 in Docker and CI; `pyproject.toml` allows 3.11–3.12

@@ -43,7 +43,7 @@ The learner wants two things equally:
   - 3 random clauses per docx copy.
   - Never edit the originals.
 - `docs/source/` is **git-ignored from day 1**: it is course material and the repo becomes public.
-- **Never open the reference solution** repo linked in the course material, or its Space, before v1.0.0. Tell every subagent the same.
+- **Never open any reference solution** repo or its Space before v1.0.0. Tell every subagent the same.
 - **Check current docs** (context7 or official docs) before using APIs from LangGraph, Gradio 5, faster-whisper, langchain-*, ReportLab or SQLAlchemy.
   - If a model named in the spec has been retired, keep the provider, read the model name from env, and pick the closest current model.
   - Record that choice in an ADR and as a dated comment in `.env.example`.
@@ -55,8 +55,8 @@ The learner wants two things equally:
 **Product:** follow **CLAUDE.md P1–P11**. Cite them by number in briefs and reviews.
 
 **Process:**
-- **R1 Working-hours rule.** During the restricted window defined in the learner's global CLAUDE.md (weekday daytime; read the exact hours there each session), none of these: `commit`, `push`, `merge`, `rebase`, `tag`, `gh pr create/merge`, `gh release`, or a Space push.
-  - Days the learner's global rules exempt (their local holiday list, named in their global CLAUDE.md, outside this repo) are free.
+- **R1 Working-hours rule.** During the restricted window defined in the learner's global CLAUDE.md (read the exact hours there each session), none of these: `commit`, `push`, `merge`, `rebase`, `tag`, `gh pr create/merge`, `gh release`, or a Space push.
+  - Days the learner's global rules exempt (configured outside this repo) are free.
   - A hook enforces the rule. Never work around it: no aliases, scripts, other tools, or a subagent doing it instead.
   - §6.0 is the procedure for this window.
   - Before `make deploy-space`, a release, or any tag push, run the §5 step-2 window check yourself: the hook may not see a push made inside a script.
@@ -226,7 +226,7 @@ Trigger: the learner says "resume" or types `/ec-resume` (not Claude Code's buil
 
 
 1. Read `CLAUDE.md`, `STATE.md`, the latest daily log and the current `PLAN.md`. Then `grep -n '^##\|^###'` this prompt and read §3.1–3.2 and §6–6.1 by line range (§7 only when a gate is due). If SPEC §20 has no approval date, go to §15 step 2 and do not start M0.
-2. Run `date` and check the learner's local holiday list (see R1). State whether the window is **open or closed, and until when**.
+2. Run `date` and check the learner's configured exempt days (see R1). State whether the window is **open or closed, and until when**.
 2a. Ask the learner to run `/context` and record `Window: <size> · tiers <slice>/<gate>/<max>` in `STATE.md` (on the first session, when `STATE.md` is created in §15 step 3).
 3. Run `git status`, `git log --oneline -5`, `git branch --show-current`, `ls .queue/` and `make test`. Before M0 S1 there is no repo or Makefile: skip these and report "M0 not started". If reality differs from `STATE.md`, fix `STATE.md` first and say what differed.
 4. If the window is open and the queue or a pending release is non-empty, offer to **drain it first** (§6.0).
