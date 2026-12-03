@@ -6,6 +6,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-02
+
+Milestone M7: the final release. Evaluation v2, supply-chain triage, test hardening, the M7 smoke checks, a
+clean-clone build, and the v1.0.0 README.
+
+### Added
+- `scripts/eval.py`: transcript word error rate (word-level Levenshtein against the reference script, redacted
+  the same way as the pipeline output) and a summary table; the README has an Evaluation section.
+- `scripts/smoke.py --milestone M7`: the M6 journeys plus a check that the Build Progress tab is absent.
+  `--anonymous` runs signed out and never sends or reads a saved token (`make smoke ANON=1`).
+- `make clean-clone`: a fresh clone of HEAD in a temp dir runs install, the full suite and a Docker build.
+- Tests that the app starts with only the active provider's key, and that the suite needs no keys (DEP-11).
+- A CI lock-drift step, a recorded pip-audit fixture with tests for stale, uncovered and expired ignores,
+  and an expiry date (2027-03-01) on `.pip-audit-ignore`.
+- README screenshots (local mock run) and a single usage walkthrough.
+
+### Changed
+- `src/services/pipeline.py` is split into `pipeline.py` (runtime and `process_call`), `demo_limits.py`
+  (session id, rate windows, daily cap) and `views.py` (view and format helpers).
+- `SHOW_PROGRESS_TAB` now defaults to `false`.
+- The Dockerfile pins ffmpeg to the 7.1 series.
+- Mutation testing also covers `src/agents/qa_scoring.py`; new tests kill the survivors that were not
+  equivalent mutants.
+
+### Fixed
+- The smoke script sends a saved Hugging Face token only to Hugging Face hosts over https; before, a local or
+  other URL could receive it.
+- History shows compliance flags once, and masks PII in its summary and QA text.
+- On a cache hit, the `pii_redacted` audit counts and the "Redacted" line come from the placeholders in the
+  stored redacted text, so they match the first run.
+- QA score table headers no longer wrap mid-word.
+
+### Removed
+- The unused M2 `analyze_intake` helper.
+
 ## [0.9.0] - 2026-12-02
 
 Milestone M6: History and Observability tabs, the public demo, and the release candidate (pre-release).
