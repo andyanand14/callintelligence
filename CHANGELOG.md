@@ -6,6 +6,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-02
+
+Milestone M6: History and Observability tabs, the public demo, and the release candidate (pre-release).
+
+### Added
+- `src/services/history.py`: `list_calls` (newest first) and `get_call_detail` (redacted transcript, summary,
+  QA scores, flags, and regenerated PDF and JSON reports; none for failed calls).
+- `src/services/observability.py`: metrics, the 20 newest audit events and the LangSmith status, read in one
+  session scope.
+- History tab: past calls in a table; selecting a row opens its transcript, summary, QA scores, flags and
+  PDF and JSON downloads.
+- Observability tab: metrics, LangSmith status and recent audit events, refreshed on tab select and Refresh.
+- Session isolation on a Space: each viewer sees the seeded demo rows plus their own calls, and no other
+  session's rows (REQ-SEC-06).
+- Demo banner on the Analyze tab (Space only), and a "Processing… est. ~N s. Do not refresh." estimate while
+  a call runs.
+- Demo limits, checked before the graph runs: a per-session window (`RATE_LIMIT_PER_MIN`, default 10), a
+  global per-minute window (`RATE_LIMIT_GLOBAL_PER_MIN`, default 30), and a daily cap on real-LLM analyses
+  (`DAILY_CALL_CAP`, default 100, counted from 00:00 UTC). Refusals write `rate_limited` or `cap_reached`
+  audit rows with counts only.
+- Demo seeding: on a Space with an empty database, the six sample calls run through `run_workflow` with the
+  mock provider in a background thread. Seeded rows have no session id, so every viewer sees them.
+- `LANGSMITH_UI_URL` sets the LangSmith link on Observability (default `https://smith.langchain.com`).
+- `scripts/smoke.py --milestone M6` checks the seven journeys, session isolation and the daily cap
+  (`--cap-check`) against a deployed URL.
+- `run_id` (12 hex characters) on pipeline start, finish, retry and failure log lines, and on seeded runs.
+- Deploy uploads the export and the sample audio in one commit, and a reminder lists the Space variables.
+
+### Changed
+- A pure recording-disclosure compliance flag is lowered from critical to medium unless it names an identity,
+  card, SSN, password or PIN term. Account, authentication and legal-requirement flags stay critical.
+- Zero test warnings: one source fix, and third-party filters with reasons in `pyproject.toml`. Any other
+  warning category fails the run.
+- The CI Docker job installs only the smoke client's packages from the lock and runs the M6 checks as a
+  Space, including a restart check that seeding does not repeat.
+- README covers setup, configuration, GPU deployment and usage with History and Observability.
+
+### Security
+- Requests to the Gradio component server are capped at 64 KB; other non-upload POSTs are capped at 1 MB.
+- History and Observability use named read-only endpoints; other internal events are hidden from the API
+  docs. Every handler derives the viewer from the request's own session, so no endpoint can read another
+  session's rows.
+- The global per-minute limit exists because Gradio's session hash is chosen by the client.
+- Refused requests write at most one `rate_limited` audit row per scope per window.
+- Mock runs are excluded from the daily cap by exact provider match, not a substring test.
+
+### Fixed
+- Seeded runs now get a real `run_id`, not a placeholder.
+- The daily cap uses an injectable UTC clock, with midnight tests.
+- The deploy salt reminder shows again when its text changes.
+- Dataframes pass an integer row count (Gradio's tuple default is deprecated).
+
 ## [0.6.0] - 2026-11-30
 
 Milestone M5: database, reports and the LangGraph pipeline.
