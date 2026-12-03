@@ -43,6 +43,7 @@ if str(ROOT) not in sys.path:  # `python scripts/eval.py` puts scripts/ first, n
 from src.agents.qa_scoring import DIMENSION_WEIGHTS  # noqa: E402
 from src.database.connection import get_engine, init_db  # noqa: E402
 from src.graph.workflow import compile_workflow  # noqa: E402
+from src.security.pii_redactor import redact_pii  # noqa: E402
 from src.services.pipeline import process_call  # noqa: E402
 from src.services.views import PipelineResult  # noqa: E402
 from src.utils.config import Config, load_config  # noqa: E402
@@ -111,6 +112,7 @@ class RunRecord:
     input_tokens: int = 0
     output_tokens: int = 0
     stage_seconds: dict[str, float] = field(default_factory=dict)
+    wer: float | None = None
     formula: float | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
@@ -143,6 +145,48 @@ class EvalResult:
 
 
 # ---- pure analysis -----------------------------------------------------------------------------
+
+_TIMESTAMP = re.compile(r"\[\d+:\d{2}(?:-\d+:\d{2})?\]")
+_SPEAKER = re.compile(r"^\s*[A-Za-z][A-Za-z_]*(?: ?\d+)?:\s*", re.MULTILINE)
+_TOKEN = re.compile(r"\[REDACTED_[A-Z_]+\]|[a-z0-9]+")
+
+
+def normalise(text: str) -> str:
+    """Words for WER: no timestamps, speaker labels or ``[LOW CONF]``, lower-case, no punctuation.
+    ``[REDACTED_*]`` placeholders stay single tokens (they are upper-case, so they are cut out
+    before the rest is lower-cased)."""
+    text = _TIMESTAMP.sub(" ", text).replace("[LOW CONF]", " ")
+    text = _SPEAKER.sub("", text).replace("'", "")
+    tokens = re.findall(r"\[REDACTED_[A-Z_]+\]|[^\[\]]+|\[|\]", text)
+    out: list[str] = []
+    for tok in tokens:
+        out += [tok] if tok.startswith("[REDACTED_") else _TOKEN.findall(tok.lower())
+    return " ".join(out)
+
+
+def wer(ref: str, hyp: str) -> float:
+    """Word error rate: word-level Levenshtein (substitutions + insertions + deletions) over the
+    reference length. An empty reference scores 0.0 if the hypothesis is empty too, else 1.0."""
+    r, h = ref.split(), hyp.split()
+    if not r:
+        return 0.0 if not h else 1.0
+    prev = list(range(len(h) + 1))
+    for i, rw in enumerate(r, 1):
+        cur = [i]
+        for j, hw in enumerate(h, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (rw != hw)))
+        prev = cur
+    return prev[-1] / len(r)
+
+
+def sample_wer(sample: str, transcript_text: str, samples_dir: Path) -> float | None:
+    """WER of the pipeline transcript against the sample's script, or None without a script.
+    The script goes through the pipeline's own redactor first, so placeholders line up (P1)."""
+    script = samples_dir / "scripts" / f"{sample}.txt"
+    if not script.is_file():
+        return None
+    reference = redact_pii(script.read_text(encoding="utf-8")).redacted_text
+    return wer(normalise(reference), normalise(transcript_text))
 
 
 def determinism(runs: Sequence[RunRecord]) -> Determinism:
@@ -320,7 +364,12 @@ def _model_label(config: Config) -> str:
 
 
 def _record_from(
-    view: PipelineResult, tracker: Tracker, sample: str, run: int, before: Any
+    view: PipelineResult,
+    tracker: Tracker,
+    sample: str,
+    run: int,
+    before: Any,
+    samples_dir: Path = SAMPLES_DIR,
 ) -> RunRecord:
     qa = tracker.qa if view.overall_score is not None else None
     dims = {d: getattr(qa, d).score for d in DIMENSION_WEIGHTS} if qa is not None else {}
@@ -335,6 +384,7 @@ def _record_from(
         input_tokens=tracker.input_tokens - before[1],
         output_tokens=tracker.output_tokens - before[2],
         stage_seconds=dict(view.stage_seconds),
+        wer=sample_wer(sample, view.transcript_text, samples_dir) if view.transcript_text else None,
     )
 
 
@@ -385,7 +435,7 @@ def run_eval(
             before = (tracker.calls, tracker.input_tokens, tracker.output_tokens)
             tracker.qa, tracker.severities = None, []
             view = analyse(sample)
-            record = _record_from(view, tracker, sample, run, before)
+            record = _record_from(view, tracker, sample, run, before, samples_dir)
             result.runs.append(record)
             per_analysis = max(per_analysis, record.input_tokens + record.output_tokens)
             logger.info("analysed %s run %d status=%s", sample, run, record.status)
@@ -449,6 +499,20 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
             mean, var = statistics.fmean(values), statistics.pvariance(values)
             lines.append(f"| {sample} | {len(values)} | {mean:.2f} | {var:.3f} |")
     stats = _dimension_stats(scored)
+    lines += [
+        "",
+        "## Transcript WER",
+        "",
+        "Word error rate against the script (lower is better).",
+        "",
+    ]
+    lines += ["| sample | runs | WER mean |", "|---|---|---|"]
+    wer_mean: dict[str, float] = {}
+    for sample in LLM_SAMPLES:
+        values = [r.wer for r in runs if r.sample == sample and r.wer is not None]
+        if values:
+            wer_mean[sample] = statistics.fmean(values)
+            lines.append(f"| {sample} | {len(values)} | {wer_mean[sample]:.3f} |")
     lines += ["", "## Dimension mean and variance", ""]
     lines += ["| dimension | mean | variance |", "|---|---|---|"]
     lines += [f"| {d} | {mean:.2f} | {var:.3f} |" for d, (mean, var) in stats.items()]
@@ -472,6 +536,16 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
     fp = round(100 * correct / total) if total else 0
     verdict = "PASS" if total and correct == total else "FAIL"
     lines += ["", f"Flag precision: {correct}/{total} ({fp}%) {verdict}", ""]
+    lines += ["## Summary", "", "| sample | analysed | overall mean | WER | flags correct |"]
+    lines += ["|---|---|---|---|---|"]
+    for sample in LLM_SAMPLES:
+        values = [r.overall for r in scored if r.sample == sample and r.overall is not None]
+        if not values:
+            continue
+        hit = f"{rows[sample][0]}/{rows[sample][1]}" if sample in rows else "n/a"
+        w = f"{wer_mean[sample]:.3f}" if sample in wer_mean else "n/a"
+        lines.append(f"| {sample} | {len(values)} | {statistics.fmean(values):.2f} | {w} | {hit} |")
+    lines.append("")
     lines += ["## Injection block", "", f"{BLOCK_SAMPLE}: {result.block}", ""]
     lines += ["## Latency per stage (median seconds)", "", "| stage | median |", "|---|---|"]
     for stage in STAGES:
@@ -644,6 +718,7 @@ def main(
             base_factory=base_factory,
             clock=clock,
             sleep=sleep or time.sleep,
+            samples_dir=SAMPLES_DIR,
         )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(render_report(result, day=today(), previous=previous), encoding="utf-8")

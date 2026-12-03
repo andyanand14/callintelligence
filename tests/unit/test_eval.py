@@ -692,3 +692,98 @@ def test_check_models_default_factory_builds_real_client_object(
     capsys.readouterr()
     assert code == 0
     assert [p for p, _ in built] == ["groq"]
+
+
+# ---- transcript WER (M7 S2) -------------------------------------------------------------------
+
+
+def test_wer_known_values() -> None:
+    assert ev.wer("a b c d", "a b c d") == 0.0
+    assert ev.wer("a b c d", "a x c d") == 0.25  # one substitution
+    assert ev.wer("a b c d", "a b c d e") == 0.25  # one insertion
+    assert ev.wer("a b c d", "a b d") == 0.25  # one deletion
+    assert ev.wer("a b", "") == 1.0
+    assert ev.wer("", "") == 0.0  # empty reference, empty hypothesis
+    assert ev.wer("", "anything") == 1.0  # empty reference, any hypothesis
+
+
+def test_normalise_strips_labels_timestamps_and_punctuation() -> None:
+    raw = (
+        "[01:03"
+        "-01:09] Agent: Hello, I'm Sam! [LOW CONF]\n"
+        "[00:10] Speaker 2: Card [REDACTED_CREDIT_CARD]."
+    )
+    assert ev.normalise(raw) == "hello im sam card [REDACTED_CREDIT_CARD]"
+    assert ev.normalise("Customer: It IS 5.") == "it is 5"
+
+
+def _scripts_dir(tmp_path: Path, name: str, text: str) -> Path:
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    (tmp_path / "scripts" / f"{name}.txt").write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_reference_is_redacted_before_wer(tmp_path: Path) -> None:
+    sdir = _scripts_dir(tmp_path, "s", "Customer: My card is 4111 1111 1111 1111, thanks.")
+    hyp = "[00:01] Customer: My card is [REDACTED_CREDIT_CARD], thanks."
+    assert ev.sample_wer("s", hyp, sdir) == 0.0
+
+
+def test_sample_wer_without_script_is_none(tmp_path: Path) -> None:
+    assert ev.sample_wer("nope", "[00:00] Agent: hi", tmp_path) is None
+
+
+def test_wer_report_has_no_transcript_words(
+    whisper: SimpleNamespace, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sdir = tmp_path / "samples"
+    sdir.mkdir()
+    for f in SAMPLES.glob("*.mp3"):
+        (sdir / f.name).write_bytes(f.read_bytes())
+    planted = "Customer: my ssn is 123-45-6789 and my walrus pineapple secret is here."
+    for stem in LLM_STEMS:
+        _scripts_dir(sdir, stem, planted)
+    ev.SAMPLES_DIR = sdir
+    try:
+        out = tmp_path / "eval.md"
+        assert run_main(out) == 0
+    finally:
+        ev.SAMPLES_DIR = SAMPLES
+    text = out.read_text(encoding="utf-8")
+    streams = capsys.readouterr()
+    for blob in (text, streams.out, streams.err):
+        for word in ("123-45-6789", "walrus", "pineapple", "6789", SECRET_SENTENCE):
+            assert word not in blob
+    assert "## Transcript WER" in text
+
+
+def test_summary_table_columns(whisper: SimpleNamespace, tmp_path: Path) -> None:
+    out = tmp_path / "eval.md"
+    run_main(out)
+    text = out.read_text(encoding="utf-8")
+    assert "## Summary" in text
+    assert "| sample | analysed | overall mean | WER | flags correct |" in text
+    assert re.search(r"\| 01_normal \| 1 \| \d\.\d\d \| \d\.\d{3} \| 1/1 \|", text)
+    assert re.search(r"\| 02_pii_card \| 1 \| \d\.\d\d \| \d\.\d{3} \| n/a \|", text)
+
+
+def test_mock_eval_complete_with_wer(whisper: SimpleNamespace, tmp_path: Path) -> None:
+    out = tmp_path / "eval.md"
+    assert run_main(out, runs="2") == 0
+    text = out.read_text(encoding="utf-8")
+    assert "**Status: COMPLETE**" in text and "## Transcript WER" in text
+    wer_rows = re.findall(r"^\| (0\d_\w+) \| 2 \| (\d\.\d{3}) \|$", text, re.MULTILINE)
+    assert [s for s, _ in wer_rows] == LLM_STEMS
+
+
+def test_missing_scripts_leave_wer_out(
+    whisper: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdir = tmp_path / "samples"
+    sdir.mkdir()
+    for f in SAMPLES.glob("*.mp3"):
+        (sdir / f.name).write_bytes(f.read_bytes())
+    monkeypatch.setattr(ev, "SAMPLES_DIR", sdir)
+    out = tmp_path / "eval.md"
+    assert run_main(out) == 0
+    assert "| n/a | 1/1 |" in out.read_text(encoding="utf-8")

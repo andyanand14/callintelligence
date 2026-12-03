@@ -329,6 +329,23 @@ Tests need no API keys and no network, run in random order, and must keep line c
 above 90%. Any warning that is not listed (with a reason) in `pyproject.toml` fails the run, so
 the suite reports none.
 
+## Evaluation
+
+`make eval` (manual, uses your key) runs the five LLM samples three times and writes `docs/eval.md`:
+QA score mean and variance, determinism, flag precision, latency, tokens and transcript word error
+rate (WER) against the sample scripts. The numbers below are copied from the `## Summary` table in
+`docs/eval.md`; they are not hand-written.
+
+| sample | analysed | overall mean | WER | flags correct |
+|---|---|---|---|---|
+| 01_normal | pending | pending | pending | pending |
+| 02_pii_card | pending | pending | pending | n/a |
+| 03_compliance_no_id_check | pending | pending | pending | pending |
+| 05_critical_violation | pending | pending | pending | pending |
+| 06_short_efficient | pending | pending | pending | pending |
+
+Placeholders until the first full run with the WER column is recorded.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.47 · 2026-12-02 |
+| **Version** | 1.48 · 2026-12-02 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -631,7 +631,8 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
   - QA dimension mean and variance;
   - overall determinism, i.e. the overall score always equals the formula;
   - flag precision on the labelled samples (UJ3 and UJ3b must flag; `01` and `06` must not);
-  - transcript WER against the scripts;
+  - transcript WER against the scripts (`data/samples/scripts/`): word-level Levenshtein over the reference length, after `normalise()` (lower-case, no punctuation, speaker labels or timestamps; `[REDACTED_*]` stay single tokens). The reference is passed through the pipeline's own redactor first, so placeholders match (P1). Only numbers and sample names are printed (P11);
+  - a `## Summary` table (sample, analysed, overall mean, WER, flags correct) that the README `## Evaluation` table copies;
   - latency per stage;
   - tokens per call.
 - Makes 30 LLM calls (5 non-injection samples × 3 runs × 2) before retries (≤ 120 worst case with retries; the "y" prompt prints both). It prints that number and a token estimate, and asks for a "y" before running.
@@ -748,6 +749,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.45 | 2026-12-02 | M6 gate round-1 fixes: §9.2 severity clamp keeps account/authentication/address-change/legal-mandate flags critical; §11/§17/REQ-SEC-06 `RATE_LIMIT_GLOBAL_PER_MIN` (default 30) because `session_hash` is client-chosen; §6 daily cap matches the JSON `provider` exactly and has an injectable clock; §6 `seed_demo_data` returns counts by outcome and logs a skip line; §5 `run_id` on retry and terminal log lines; §17 `api_name=False` hides docs only; §21.1 `tests/helpers.py`; REQ-SEC-06 test paths | Orchestrator under the learner's M6 "go"; M6 review round 1 |
 | 1.46 | 2026-12-02 | M6 gate round-2 fixes: §17 global-limit row notes the shared window and throttled `rate_limited` rows; `new_run_id()` shared by `process_call` and `seed.py`; deploy reminder re-prints when its text changes | Orchestrator; M6 review round 2 |
 | 1.47 | 2026-12-02 | M7 S1: services split (demo_limits, views); demo-link exception (ADR-022). §6 rows for `services/demo_limits.py` and `services/views.py` (signatures unchanged), §21.1 tree, §21.4 demo-link exception in `README.md` after the public flip | Learner "go" on the M7 plan (Q1), ADR-022 |
+| 1.48 | 2026-12-02 | M7 S2: eval v2 WER. §16.3 defines the WER method (normalise, redacted reference, numbers only) and the `## Summary` table | M7 plan S2 |
 
 ---
 
