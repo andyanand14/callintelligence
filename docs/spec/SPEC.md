@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.51 · 2026-12-02 |
+| **Version** | 1.52 · 2026-12-02 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -441,7 +441,7 @@ The summarization prompt (`prompts/summarization.md`) has the same grounding rul
 | `DAILY_CALL_CAP` | `100` | Real-LLM analyses per day on the Space; at the cap the UI says "Demo quota reached, try tomorrow". Sized under the provider's RPD in ADR-001. Counts `llm_call_made` rows (one per analysis, i.e. 2 LLM calls) with `session_id IS NOT NULL` (never mock or seeded runs); best effort, since a Space restart resets storage, and the provider's RPD stays the hard limit and resets at 00:00 UTC |
 | `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` | `false` / — / `callintelligence` | LangSmith tracing; off by default (P11) |
 | `LANGSMITH_UI_URL` | `https://smith.langchain.com` | Base URL of the LangSmith project link shown on the Observability tab when tracing is enabled (REQ-OBS-03; P9). Must be documented in `.env.example` |
-| `SHOW_PROGRESS_TAB` | `true` (until M7), then `false` | Build Progress tab |
+| `SHOW_PROGRESS_TAB` | `false` | Build Progress tab |
 | `HF_SPACE_ID` | none | `<owner>/<space>` for `deploy_space.sh` and `smoke.py`; local `.env` only, never in a tracked file |
 | `SESSION_ID_SALT` | none (required when `APP_ENV=space` from M5, at least 32 characters, when `process_call` first uses it; the error names the rule, never the value; the learner adds the Space secret before the M5 deploy; M0–M4 Spaces start without it) | Salt for `session_id` (REQ-SEC-06). A Space secret; never logged, never hard-coded |
 | `APP_ENV` | `local` | `local` \| `docker` \| `space` (sets the bind address, seeding, REQ-SEC-06 isolation, the cap and the salt requirement). The Dockerfile default is `docker`; `config.py` sets `space` when HF's `SPACE_ID` is present, and an explicit `APP_ENV` overrides it. `smoke.py` at M6 asserts the demo banner, so isolation can't be silently off |
@@ -753,6 +753,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.49 | 2026-12-02 | M7 S3: supply-chain triage. §21.1 lists `tests/fixtures/pip_audit_recorded.json`; `.pip-audit-ignore` carries a dated triage and an expiry; ffmpeg apt-pinned to 7.1.* (REQ-DEP-07); CI lock-drift step | M7 plan S3 |
 | 1.50 | 2026-12-02 | M7 S5: smoke M7, clean clone. §15.1 `--anonymous` (signed-out run, no token, saved token ignored) and the M7 live budget (reuses M6's gate run: 6 analyses nominal, 8 worst case, 16 calls; no cap check); `make clean-clone` (REQ-DEP-02/11) | M7 plan S5 |
 | 1.51 | 2026-12-02 | M7 S6: README v1.0.0, UI display fixes (History detail shows the compliance flags once, inside `qa_md`; a cache hit's `pii_redacted` counts come from the cached text's placeholders; the call view labels metadata PII as such) | M7 plan S6 |
+| 1.52 | 2026-12-02 | M7 gate R1 fixes: `SHOW_PROGRESS_TAB` defaults to `false`; smoke sends the HF token only to Hugging Face hosts (`token=False` elsewhere); History detail masks `summary_md`/`qa_md` | M7 gate R1 |
 
 ---
 

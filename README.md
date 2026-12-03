@@ -160,6 +160,8 @@ and which model produced the analysis (`LLM: mock (fixtures)` when the mock is a
 
 ![A normal call analysed: transcript, summary and QA score](docs/images/analyze-normal.png)
 
+*The screenshots in this section come from a local Docker run with the mock provider (`LLM: mock (fixtures)`) and cached samples, so the footer version and the scores are illustrative.*
+
 Everything on screen is redacted: card numbers, SSNs, emails and phone numbers (also when spoken
 as digit words) become labels such as `[REDACTED_CARD]`, and the raw values never reach the
 screen, the logs, the audit log or the cache. The optional **Caller ID** and **Department**
@@ -206,7 +208,7 @@ Set `LLM_PROVIDER`; the matching key goes in your local env file, never in the r
 
 | `LLM_PROVIDER` | Key variable | Model variable (default) | Notes |
 |---|---|---|---|
-| `groq` (default) | `GROQ_API_KEY` | `GROQ_MODEL` (`openai/gpt-oss-120b`) | Free tier, about 8K tokens per minute |
+| `groq` | `GROQ_API_KEY` | `GROQ_MODEL` (`openai/gpt-oss-120b`) | Free tier, about 8K tokens per minute |
 | `gemini` | `GOOGLE_API_KEY` | `GEMINI_MODEL` (`gemini-3.5-flash-lite`) | Default provider. Free tier; Lite models answer in about 1 s, full Flash models are often overloaded |
 | `openai` | `OPENAI_API_KEY` | `OPENAI_MODEL` (`gpt-4o`) | Paid |
 | `anthropic` | `ANTHROPIC_API_KEY` | `ANTHROPIC_MODEL` (`claude-haiku-5-5`) | Paid only, no free tier; Haiku is the cheapest Claude tier |
@@ -265,6 +267,12 @@ make test              # unit + security
 make test-integration  # integration
 make test-all          # all suites with coverage (fails under 90%)
 ```
+
+The synthetic sample calls in `data/samples/` are committed. To regenerate them (macOS only, it uses
+`say` and ffmpeg), run `python scripts/make_samples.py`; there is no make target.
+
+Known accepted advisories: a small set of dependency advisories is accepted on purpose and listed in
+`.pip-audit-ignore` (expiry 2027-03-01); the list is re-triaged at each release.
 
 Tests need no API keys and no network, run in random order, and must keep line coverage at or
 above 90%. Any warning that is not listed (with a reason) in `pyproject.toml` fails the run, so

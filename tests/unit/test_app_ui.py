@@ -556,3 +556,10 @@ def test_suite_needs_no_keys(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     assert config.google_api_key is None and config.openai_api_key is None
     assert build_demo(INFO, config) is not None
     assert get_llm(config=config) is not None
+
+
+def test_table_headers_do_not_wrap() -> None:
+    """The QA scorecard's 'Weight' and 'Score' headers must not break mid-word."""
+    demo = build_demo(config=_cfg(False))
+    styles = [str(b.value) for b in demo.blocks.values() if type(b).__name__ == "HTML"]
+    assert any("table th" in s and "white-space: nowrap" in s for s in styles)

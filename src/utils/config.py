@@ -241,7 +241,7 @@ def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) ->
         langchain_api_key=_optional(e, "LANGCHAIN_API_KEY"),
         langchain_project=_text(e, "LANGCHAIN_PROJECT", "callintelligence"),
         langsmith_ui_url=_text(e, "LANGSMITH_UI_URL", "https://smith.langchain.com"),
-        show_progress_tab=_bool(e, "SHOW_PROGRESS_TAB", True),
+        show_progress_tab=_bool(e, "SHOW_PROGRESS_TAB", False),
         hf_space_id=_optional(e, "HF_SPACE_ID"),
         session_id_salt=_session_salt(e, app_env),
         app_env=app_env,

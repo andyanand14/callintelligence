@@ -465,6 +465,8 @@ def test_redact_transcript_segment_count_mismatch_is_an_error(
 def test_count_placeholders_counts_by_type() -> None:
     from src.security.pii_redactor import count_placeholders
 
-    text = "a [REDACTED_SSN] b [REDACTED_CARD] c [REDACTED_SSN] [REDACTED] [redacted_x]"
-    assert count_placeholders(text) == {"SSN": 2, "CARD": 1}
+    text = "a [REDACTED_SSN] b [REDACTED_CREDIT_CARD] c [REDACTED_SSN] [REDACTED] [redacted_x]"
+    assert count_placeholders(text) == {"SSN": 2, "CREDIT_CARD": 1}
+    # a label the redactor never writes (the real one is CREDIT_CARD) is not a redaction
+    assert count_placeholders("[REDACTED_CARD] [REDACTED_PASSPORT]") == {}
     assert count_placeholders("nothing here") == {}

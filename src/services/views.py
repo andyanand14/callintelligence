@@ -1,8 +1,8 @@
 """View types and Markdown formatters for the Analyze tab (SPEC §5, §6; ADR-022).
 
-Split out of `services/pipeline.py` at M7: pure dataclasses and string formatting only, so this
-module imports no database, engine, graph or agent code. Text it renders is redacted or masked
-already (P11); nothing here reads the upload.
+Split out of `services/pipeline.py` at M7: view helpers. The format functions are pure; the
+sample listing reads the samples folder. It imports no database, engine, graph or agent code.
+Text it renders is redacted or masked already (P11); nothing here reads the upload.
 """
 
 from dataclasses import dataclass, field

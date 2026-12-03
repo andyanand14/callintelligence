@@ -293,6 +293,26 @@ def test_warm_up_loads_model_once(model_cls: MagicMock) -> None:
     model_cls.assert_called_once_with("tiny", device="cpu", compute_type="int8")
 
 
+def test_preload_whisper_model_is_the_public_loader(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.agents import transcription
+
+    seen: list[object] = []
+    monkeypatch.setattr(transcription, "_get_whisper_model", lambda c=None: seen.append(c))
+    config = cfg()
+    transcription.preload_whisper_model(config)
+    assert seen == [config]
+
+
+def test_warm_up_uses_the_public_preload(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.services import pipeline
+
+    seen: list[object] = []
+    monkeypatch.setattr(pipeline, "preload_whisper_model", seen.append)
+    config = cfg()
+    pipeline.warm_up(config)
+    assert seen == [config]
+
+
 def test_app_warms_up_before_launch() -> None:
     from pathlib import Path
 

@@ -129,8 +129,8 @@ def get_call_detail(
         call_id=call_id,
         status=status,
         transcript_text=mask_pii(transcript),
-        summary_md=format_summary(summary) if summary else None,
-        qa_md=format_qa(qa) if qa else None,
+        summary_md=mask_pii(format_summary(summary)) if summary else None,
+        qa_md=mask_pii(format_qa(qa)) if qa else None,
         pdf_path=pdf_path,
         json_path=json_path,
     )

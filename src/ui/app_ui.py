@@ -83,6 +83,11 @@ def queue_options(config: Config) -> dict[str, int]:
     return {"default_concurrency_limit": QUEUE_CONCURRENCY, "max_size": QUEUE_MAX_SIZE}
 
 
+# Markdown tables (the QA scorecard) must not break header words such as "Weight" mid-word.
+# (A <style> block in gr.HTML: Gradio 5.50 deprecates the Blocks `css` and `head` arguments.)
+_TABLE_STYLE = "<style>.prose table th { white-space: nowrap; }</style>"
+
+
 def build_demo(
     info: BuildInfo | None = None,
     config: Config | None = None,
@@ -99,6 +104,7 @@ def build_demo(
     # at the same interval (P10, P11). One env setting drives both numbers.
     clean = config.gradio_cache_clean_seconds
     with gr.Blocks(title="CallIntelligence", delete_cache=(clean, clean)) as demo:
+        gr.HTML(_TABLE_STYLE, elem_id="table-style", padding=False)
         with gr.Tabs():
             _, analyzed = build_analyze_tab(config, workflow, db_engine)
             build_history_tab(config, db_engine, analyzed)

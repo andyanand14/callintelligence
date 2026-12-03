@@ -22,7 +22,6 @@ from src.services.pipeline import (
     NO_FILE_ERROR,
     UNREADABLE_ERROR,
     analyze_audio,
-    analyze_intake,
     process_call,
 )
 from src.services.views import (
@@ -304,7 +303,7 @@ def test_read_is_bounded_when_file_grows_after_stat(
     assert reads == [limit + 1]
 
 
-# ---- M2 S4: analyze_intake / format_intake_view (REQ-SEC-04, P11) ----
+# ---- M2 S4: format_intake_view (REQ-SEC-04, P11) ----
 
 
 RAW_SSN = "123-45-6789"
@@ -331,164 +330,23 @@ def temp_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
     return written
 
 
-def test_intake_mp3_sample_shows_call_id_and_properties(temp_paths: list[Path]) -> None:
-    view = analyze_intake(MP3, config=_config())
-    assert view.error is None
-    assert view.validation_passed is True
-    assert uuid.UUID(str(view.call_id)).version == 4
-    assert view.format == "mp3"
-    assert (view.sample_rate, view.channels) == (16000, 1)
-    assert view.duration_seconds == pytest.approx(68.98, abs=0.1)
-    assert view.audio_hash
-    assert view.pii_fields == ()
-    text = format_intake_view(view)
-    assert f"- **Call ID:** {view.call_id}" in text
-    assert "- **Validation:** passed" in text
-    assert "- **Format:** MP3" in text
-    assert re.search(r"\d\d:\d\d \(\d+\.\d s\)", text)
-    assert "16,000 Hz" in text
-    assert "1 (mono)" in text
-    assert "- **PII detected:** none" in text
-
-
-def test_intake_ssn_caller_id_is_flagged_and_masked(
-    temp_paths: list[Path], caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.DEBUG)
-    view = analyze_intake(MP3, RAW_SSN, None, config=_config())
-    assert "caller_id" in view.pii_fields
-    text = format_intake_view(view)
-    assert "[REDACTED_SSN]" in text
-    assert "PII detected:** caller_id" in text
-    for blob in (text, repr(view), caplog.text):
-        assert RAW_SSN not in blob
-
-
-def test_intake_department_email_is_masked(temp_paths: list[Path]) -> None:
-    view = analyze_intake(MP3, "ACME-42", f"Billing {RAW_EMAIL}", config=_config())
-    assert view.pii_fields == ("department",)
-    assert view.masked_caller_id == "ACME-42"
-    text = format_intake_view(view)
-    assert "[REDACTED_EMAIL]" in text
-    assert "ACME-42" in text
-    assert RAW_EMAIL not in text + repr(view)
-
-
-def test_intake_filename_pii_is_never_shown(tmp_path: Path, temp_paths: list[Path]) -> None:
-    path = tmp_path / f"call_{RAW_SSN}.mp3"
-    path.write_bytes(MP3.read_bytes())
-    view = analyze_intake(path, config=_config())
-    assert "filename" in view.pii_fields
-    assert RAW_SSN not in format_intake_view(view) + repr(view)
-
-
-def test_intake_bad_ogg_names_four_formats_and_leaves_no_temp(temp_paths: list[Path]) -> None:
-    view = analyze_intake(SAMPLES / "bad.ogg", config=_config())
-    assert view.validation_passed is False
-    assert view.error is not None
-    text = format_intake_view(view)
-    assert text.startswith("❌ **Error:**")
-    for name in ("WAV", "MP3", "FLAC", "M4A"):
-        assert name in text
-    assert view.call_id is not None
-    assert view.call_id in text
-    assert temp_paths == []
-
-
-@pytest.mark.parametrize("value", [None, ""])
-def test_intake_no_path(value: str | None) -> None:
-    view = analyze_intake(value, config=_config())
-    assert view.error == NO_FILE_ERROR
-    assert format_intake_view(view) == f"❌ **Error:** {NO_FILE_ERROR}"
-
-
-def test_intake_missing_path(tmp_path: Path) -> None:
-    assert analyze_intake(tmp_path / "x.mp3", config=_config()).error == UNREADABLE_ERROR
-
-
-def test_intake_unreadable_after_stat(
-    monkeypatch: pytest.MonkeyPatch, temp_paths: list[Path]
-) -> None:
-    monkeypatch.setattr(pipeline, "_read_bytes", lambda *_a, **_k: None)
-    assert analyze_intake(MP3, config=_config()).error == UNREADABLE_ERROR
-    assert temp_paths == []
-
-
-def test_intake_oversize_rejected_by_stat_before_reading(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tests.conftest import make_wav_bytes
-
-    wav = tmp_path / "big.wav"
-    wav.write_bytes(make_wav_bytes(seconds=40.0))
-    cfg = _config(MAX_FILE_SIZE_MB="1")
-
-    def boom(*_a: object, **_k: object) -> bytes:
-        raise AssertionError("must not read an oversize file")
-
-    monkeypatch.setattr(pipeline, "_read_bytes", boom)
-    assert analyze_intake(wav, config=cfg).error == size_error(cfg.max_file_size_bytes)
-
-
-def test_intake_temp_file_deleted_after_success(temp_paths: list[Path]) -> None:
-    view = analyze_intake(MP3, config=_config())
-    assert view.validation_passed
-    assert len(temp_paths) == 1
-    assert not temp_paths[0].exists()
-
-
-def test_intake_temp_file_deleted_when_view_building_raises(
-    monkeypatch: pytest.MonkeyPatch, temp_paths: list[Path], caplog: pytest.LogCaptureFixture
-) -> None:
-    class Kaboom(RuntimeError):
-        pass
-
-    def boom(*_a: object, **_k: object) -> IntakeView:
-        raise Kaboom(f"secret {RAW_SSN}")
-
-    monkeypatch.setattr(pipeline, "_build_intake_view", boom)
-    caplog.set_level(logging.DEBUG)
-    view = analyze_intake(MP3, RAW_SSN, config=_config())
-    assert view.error == GENERIC_ERROR
-    assert len(temp_paths) == 1
-    assert not temp_paths[0].exists()
-    assert "Kaboom" in caplog.text
-    assert "secret" not in caplog.text
-    assert RAW_SSN not in caplog.text
-
-
-def test_intake_unexpected_step_error_is_generic(
-    monkeypatch: pytest.MonkeyPatch, temp_paths: list[Path]
-) -> None:
-    def boom(*_a: object, **_k: object) -> dict:
-        raise ValueError("x")
-
-    monkeypatch.setattr(pipeline, "intake_step", boom)
-    assert analyze_intake(MP3, config=_config()).error == GENERIC_ERROR
-
-
-@pytest.mark.parametrize("blank", ["", "   ", "\t"])
-def test_intake_blank_metadata_is_none(
-    monkeypatch: pytest.MonkeyPatch, temp_paths: list[Path], blank: str
-) -> None:
-    seen: list[object] = []
-    real = pipeline.intake_step
-
-    def spy(state: dict, **kw: object) -> dict:
-        seen.append(state["audio_input"])
-        return real(state, **kw)
-
-    monkeypatch.setattr(pipeline, "intake_step", spy)
-    view = analyze_intake(MP3, blank, blank, config=_config())
-    assert view.validation_passed
-    assert seen[0].caller_id is None
-    assert seen[0].department is None
-    assert view.masked_caller_id is None
-    assert view.masked_department is None
-
-
 def test_format_intake_view_error_without_call_id() -> None:
     assert format_intake_view(IntakeView(error="nope")) == "❌ **Error:** nope"
+
+
+def test_format_intake_view_shows_masked_metadata_lines() -> None:
+    view = IntakeView(
+        call_id="c1",
+        validation_passed=True,
+        pii_fields=("caller_id",),
+        masked_caller_id="[REDACTED_SSN]",
+        masked_department="Billing",
+    )
+    out = format_intake_view(view)
+    assert "- **PII detected:** caller_id" in out
+    assert "- **Caller ID (masked):** [REDACTED_SSN]" in out
+    assert "- **Department (masked):** Billing" in out
+    assert "none" in format_intake_view(IntakeView(call_id="c2", validation_passed=True))
 
 
 # ---- M2 gate fixes: P10 rolling sweep, P11 canary ----
@@ -513,33 +371,10 @@ def _prefill(target: Path, count: int) -> list[Path]:
     return files
 
 
-def test_p10_sweep_trims_temp_dir_to_cap(sweep_dir: Path, temp_paths: list[Path]) -> None:
-    cap = 2
-    files = _prefill(sweep_dir, cap + 3)
-    view = analyze_intake(MP3, config=_config(TEMP_FILE_MAX=str(cap)))
-    assert view.validation_passed
-    left = [p for p in sweep_dir.iterdir() if p.is_file()]
-    assert len(left) <= cap
-    assert not files[0].exists()
-    assert files[-1].exists()
-
-
-def test_p10_sweep_runs_even_when_view_building_raises(
-    monkeypatch: pytest.MonkeyPatch, sweep_dir: Path, temp_paths: list[Path]
-) -> None:
-    def boom(*_a: object, **_k: object) -> IntakeView:
-        raise RuntimeError("x")
-
-    monkeypatch.setattr(pipeline, "_build_intake_view", boom)
-    _prefill(sweep_dir, 5)
-    view = analyze_intake(MP3, config=_config(TEMP_FILE_MAX="1"))
-    assert view.error == GENERIC_ERROR
-    assert len([p for p in sweep_dir.iterdir() if p.is_file()]) <= 1
-
-
 @pytest.mark.parametrize("exc_type", [PermissionError, ValueError])
 def test_p10_sweep_failure_never_raises_and_logs_class_only(
     monkeypatch: pytest.MonkeyPatch,
+    db_engine,
     temp_paths: list[Path],
     caplog: pytest.LogCaptureFixture,
     exc_type: type[Exception],
@@ -549,25 +384,31 @@ def test_p10_sweep_failure_never_raises_and_logs_class_only(
 
     monkeypatch.setattr(pipeline, "cleanup_rolling", boom)
     caplog.set_level(logging.DEBUG)
-    view = analyze_intake(MP3, config=_config())
+    view = _process(MP3, config=_config(), db_engine=db_engine)
     assert view.validation_passed
     assert exc_type.__name__ in caplog.text
     assert "secret-dir-name" not in caplog.text
 
 
 def test_p11_canary_no_raw_pii_in_logs_view_or_repr(
-    tmp_path: Path, temp_paths: list[Path], caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch,
+    db_engine,
+    tmp_path: Path,
+    temp_paths: list[Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    _use_model(monkeypatch, DIALOGUE)
     raw_card = "4111 1111 1111 1111"
     raw_phone = "(555) 123-4567"
     path = tmp_path / f"{RAW_EMAIL}.mp3"
     path.write_bytes(MP3.read_bytes())
     caplog.set_level(logging.DEBUG)
-    view = analyze_intake(
+    view = _process(
         path,
         RAW_SSN,
         f"Billing {raw_card} {RAW_EMAIL} {raw_phone}",
         config=_config(),
+        db_engine=db_engine,
     )
     assert view.validation_passed
     assert set(view.pii_fields) == {"caller_id", "department", "filename"}

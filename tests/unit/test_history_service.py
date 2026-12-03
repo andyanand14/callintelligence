@@ -46,7 +46,13 @@ def _cfg(app_env: str = "local", **extra: str) -> Config:
     return load_config(env, dotenv=False)
 
 
-def _report(call_id: str, status: str = "completed", flags: int = 0, **over: Any) -> CallReport:
+def _report(
+    call_id: str,
+    status: str = "completed",
+    flags: int = 0,
+    flag_text: str = "No ID check",
+    **over: Any,
+) -> CallReport:
     call_id = _uid(call_id)
     dim = QADimensionScore(score=4, justification="Clear at 00:05.")
     seg = TranscriptionSegment(
@@ -100,7 +106,7 @@ def _report(call_id: str, status: str = "completed", flags: int = 0, **over: Any
             compliance=dim,
             communication_clarity=dim,
             compliance_flags=[
-                ComplianceFlag(description="No ID check", severity="high", timestamp_ref="00:05")
+                ComplianceFlag(description=flag_text, severity="high", timestamp_ref="00:05")
                 for _ in range(flags)
             ],
             overall_score=4.0,
@@ -123,8 +129,9 @@ def _add(
     flags: int = 0,
     raw_json: str | None = "auto",
     transcript: str | None = "hello [REDACTED_SSN]",
+    flag_text: str = "No ID check",
 ) -> None:
-    report = _report(call_id, status, flags)
+    report = _report(call_id, status, flags, flag_text)
     with session_scope(engine) as s:
         s.add(
             CallRecord(
@@ -176,6 +183,14 @@ def test_detail_has_downloads_for_completed(db_engine: Engine) -> None:
     assert detail.pdf_path and Path(detail.pdf_path).read_bytes().startswith(b"%PDF")
     assert detail.json_path
     assert json.loads(Path(detail.json_path).read_text())["call_id"] == _uid("c1")
+
+
+def test_detail_masks_raw_pii_in_summary_and_qa_flags(db_engine: Engine) -> None:
+    _add(db_engine, "p1", flags=1, flag_text="Agent read back 123-45-6789 aloud")
+    detail = get_call_detail(db_engine, _uid("p1"), None, config=_cfg())
+    assert detail is not None
+    assert "123-45-6789" not in (detail.summary_md or "") + (detail.qa_md or "")
+    assert "[REDACTED_SSN]" in (detail.qa_md or "")
 
 
 def test_detail_failed_no_downloads(db_engine: Engine) -> None:

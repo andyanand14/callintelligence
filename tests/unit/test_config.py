@@ -102,7 +102,7 @@ def test_defaults_with_empty_env() -> None:
     assert c.langchain_tracing_v2 is False
     assert c.langchain_project == "callintelligence"
     assert c.langsmith_ui_url == "https://smith.langchain.com"
-    assert c.show_progress_tab is True
+    assert c.show_progress_tab is False
     assert c.app_env == "local"
     assert c.max_file_size_mb == 50
     assert c.max_file_size_bytes == 52_428_800
@@ -157,6 +157,10 @@ def test_blank_value_counts_as_unset() -> None:
     assert c.llm_provider == "gemini"
     assert c.groq_api_key is None
     assert c.max_file_size_mb == 50
+
+
+def test_show_progress_defaults_to_false() -> None:
+    assert _load({}).show_progress_tab is False
 
 
 @pytest.mark.parametrize("raw", ["true", "TRUE", "1", "yes", "Yes", " true "])

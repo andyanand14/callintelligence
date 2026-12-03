@@ -26,7 +26,8 @@ sends no token and ignores a saved one (the Space must be public; 401/403/404 fa
 
 Exit codes: 0 pass, 2 build/deploy failure, 3 version mismatch, 4 assertion failure.
 The Hugging Face token (huggingface_hub.get_token()) is sent only to huggingface.co / hf.space
-hosts and is never printed or logged. ``--upload-deploy`` is the helper deploy_space.sh uses.
+hosts (every other host, localhost included, gets token=False, so no saved token is picked up)
+and is never printed or logged. ``--upload-deploy`` is the helper deploy_space.sh uses.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -78,7 +79,7 @@ class SmokeError(Exception):
         self.code = code
 
 
-def scrub(text: str, token: str | None) -> str:
+def scrub(text: str, token: str | Literal[False] | None) -> str:
     return text.replace(token, "***") if token else text
 
 
@@ -150,6 +151,15 @@ def is_hf_host(url: str) -> bool:
     return host in {"huggingface.co", "hf.space"} or host.endswith((".hf.space", ".huggingface.co"))
 
 
+def scoped_token(url: str, token: str | Literal[False] | None) -> str | Literal[False]:
+    """The token to send to ``url``: the real one only for a Hugging Face host, else ``False``.
+
+    ``False`` (never ``None``) is what stops gradio_client/huggingface_hub falling back to the
+    saved token, so localhost and any other host get no Authorization header at all.
+    """
+    return token if token and is_hf_host(url) else False
+
+
 def is_local_host(url: str) -> bool:
     return (urlparse(url).hostname or "") in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 
@@ -157,8 +167,9 @@ def is_local_host(url: str) -> bool:
 # --- network ------------------------------------------------------------------------------------
 
 
-def fetch(client: httpx.Client, url: str, token: str | None) -> str:
-    headers = {"Authorization": f"Bearer {token}"} if token and is_hf_host(url) else {}
+def fetch(client: httpx.Client, url: str, token: str | Literal[False] | None) -> str:
+    sent = scoped_token(url, token)
+    headers = {"Authorization": f"Bearer {sent}"} if sent else {}
     try:
         response = client.get(url, headers=headers, timeout=HTTP_TIMEOUT_S, follow_redirects=True)
     except httpx.HTTPError as exc:
@@ -175,7 +186,7 @@ def fetch(client: httpx.Client, url: str, token: str | None) -> str:
     return response.text
 
 
-def fetch_with_retry(client: httpx.Client, url: str, token: str | None) -> str:
+def fetch_with_retry(client: httpx.Client, url: str, token: str | Literal[False] | None) -> str:
     """First GET, retried for up to FIRST_GET_TIMEOUT_S to cover a cold wake."""
     attempts = FIRST_GET_TIMEOUT_S // FIRST_GET_INTERVAL_S
     last: SmokeError | None = None
@@ -216,8 +227,8 @@ PROGRESS_TAB = "Build Progress"
 
 
 def progress_tab_expected(env: Mapping[str, str]) -> bool:
-    """SHOW_PROGRESS_TAB off (false/0/no) means the tab must be absent (M7 behaviour)."""
-    return env.get("SHOW_PROGRESS_TAB", "true").strip().lower() not in {"false", "0", "no"}
+    """SHOW_PROGRESS_TAB unset or off (false/0/no) means the tab must be absent (M7 behaviour)."""
+    return env.get("SHOW_PROGRESS_TAB", "false").strip().lower() not in {"false", "0", "no"}
 
 
 def _tab_texts(config: dict) -> dict[str, str]:
@@ -301,15 +312,18 @@ def check_m0(
     return f"{footer[0]}+{footer[1]}"
 
 
-def make_api_client(url: str, token: str | None) -> Any:
+def make_api_client(url: str, token: str | Literal[False] | None) -> Any:
     """Gradio API client; any failure becomes exit 2 with no message text (hub errors leak)."""
     try:
         from gradio_client import Client
 
         # No third-party telemetry from the smoke run (P11). token=False (--anonymous) reaches
         # huggingface_hub.build_hf_headers(token=False): no Authorization header and no saved
-        # token (gradio_client/client.py:116-119; None would fall back to the saved token).
-        return Client(url, hf_token=token, verbose=False, analytics_enabled=False)
+        # token (gradio_client/client.py:116-119; None would fall back to the saved token). Only a
+        # Hugging Face host gets the real token; every other host, localhost included, gets False.
+        return Client(
+            url, hf_token=scoped_token(url, token), verbose=False, analytics_enabled=False
+        )
     except Exception as exc:  # noqa: BLE001 - messages may embed request details or the token
         raise SmokeError(f"Gradio API client failed: {type(exc).__name__}", EXIT_DEPLOY) from None
 
@@ -1121,7 +1135,7 @@ def main(argv: Sequence[str] | None = None, client: httpx.Client | None = None) 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
 
-    token: str | None | bool = None
+    token: str | Literal[False] | None = None
     try:
         if args.upload_deploy:
             return _upload_deploy(Path(args.upload_deploy), args.message)

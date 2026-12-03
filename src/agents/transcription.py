@@ -136,6 +136,11 @@ _NUMERIC_RE = re.compile(r"\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eig
 _SPACE_RE = re.compile(r"\s+")
 
 
+def preload_whisper_model(config: Config | None = None) -> None:
+    """Load the shared Whisper model now (startup warm-up); a load failure propagates."""
+    _get_whisper_model(config)
+
+
 def _collapse_repeat(match: re.Match[str]) -> str:
     """Collapse a runaway repeat, unless the phrase is numeric (P1)."""
     phrase = match.group(1)

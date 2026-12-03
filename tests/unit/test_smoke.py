@@ -298,7 +298,9 @@ def _main(
     status: int = 200,
     extra=(),
     expected: tuple[str, str] = ("v0.0.0-abc", "abc"),
+    tab: str = "true",
 ) -> int:
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", tab)  # _tabs_config() carries the Build Progress tab
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: expected)
     client = _client(lambda r: httpx.Response(status, text=body))
@@ -446,37 +448,41 @@ def test_upload_deploy_failure_never_leaks_the_token(
 
 
 def test_tabs_all_present_pass_exit_0(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     assert _main(monkeypatch, _tabs_config()) == 0
 
 
+def test_progress_tab_expected_defaults_to_absent_like_the_app() -> None:
+    assert smoke.progress_tab_expected({}) is False
+    assert smoke.progress_tab_expected({"SHOW_PROGRESS_TAB": "true"}) is True
+
+
 def test_missing_core_tab_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     body = _tabs_config(tabs=("Analyze", "Observability", "Build Progress"))
     assert _main(monkeypatch, body) == 4
 
 
 def test_missing_progress_tab_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     body = _tabs_config(tabs=("Analyze", "All MP3 History", "Observability"))
     assert _main(monkeypatch, body) == 4
 
 
 def test_progress_tab_without_m0_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     assert _main(monkeypatch, _tabs_config(progress_text="No progress data yet")) == 4
 
 
 @pytest.mark.parametrize("raw", ["false", "0", "No"])
 def test_progress_tab_off_asserts_absent(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
-    monkeypatch.setenv("SHOW_PROGRESS_TAB", raw)
     absent = _tabs_config(tabs=("Analyze", "All MP3 History", "Observability"))
-    assert _main(monkeypatch, absent) == 0
-    assert _main(monkeypatch, _tabs_config()) == 4
+    assert _main(monkeypatch, absent, tab=raw) == 0
+    assert _main(monkeypatch, _tabs_config(), tab=raw) == 4
 
 
 def test_non_json_config_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     assert _main(monkeypatch, "CallIntelligence · v0.0.0-abc+abc") == 4
 
 
@@ -555,7 +561,7 @@ def test_autospec_client_rejects_a_renamed_keyword_or_method() -> None:
 
 
 def _m1(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) -> int:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
     monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
@@ -657,7 +663,7 @@ def test_make_api_client_error_exit_2_no_message_text(
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     client = _client(lambda r: httpx.Response(200, text=_tabs_config()))
     argv = ["--url", SPACE_HOST, "--milestone", "M1", "--no-wait"]
     assert smoke.main(argv, client=client) == 2
@@ -667,7 +673,7 @@ def test_make_api_client_error_exit_2_no_message_text(
     assert "hub said" not in out.out
 
 
-def test_make_api_client_passes_token_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+def _capture_client(monkeypatch: pytest.MonkeyPatch) -> dict:
     import gradio_client
 
     seen: dict = {}
@@ -677,13 +683,40 @@ def test_make_api_client_passes_token_quietly(monkeypatch: pytest.MonkeyPatch) -
         return "client"
 
     monkeypatch.setattr(gradio_client, "Client", fake)
-    assert smoke.make_api_client("http://x", FAKE_TOKEN) == "client"
+    return seen
+
+
+def test_make_api_client_hf_space_host_gets_saved_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _capture_client(monkeypatch)
+    assert smoke.make_api_client("https://x.hf.space", FAKE_TOKEN) == "client"
     assert seen == {
-        "url": "http://x",
+        "url": "https://x.hf.space",
         "hf_token": FAKE_TOKEN,
         "verbose": False,
         "analytics_enabled": False,
     }
+
+
+@pytest.mark.parametrize(
+    ("url", "token"),
+    [
+        ("https://example.com", FAKE_TOKEN),
+        ("https://hf.space.evil.com", FAKE_TOKEN),
+        ("http://localhost:7860", None),
+        ("http://127.0.0.1:7860", FAKE_TOKEN),
+        ("https://x.hf.space", False),
+        ("https://x.hf.space", None),
+    ],
+)
+def test_make_api_client_other_hosts_get_token_false(
+    monkeypatch: pytest.MonkeyPatch, url: str, token: object
+) -> None:
+    seen = _capture_client(monkeypatch)
+    called: list[int] = []
+    monkeypatch.setattr(smoke, "get_token", lambda: called.append(1) or FAKE_TOKEN)
+    smoke.make_api_client(url, token)  # type: ignore[arg-type]
+    assert seen["hf_token"] is False
+    assert called == []
 
 
 def test_analyze_uploads_file_and_returns_text(tmp_path: Path) -> None:
@@ -713,7 +746,7 @@ def test_analyze_timeout_exits_4_without_echo_and_cancels(tmp_path: Path) -> Non
 
 
 def _m2(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) -> int:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
     monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
@@ -837,7 +870,7 @@ class FakeM3Api(FakeApi):
 
 
 def _m3(monkeypatch: pytest.MonkeyPatch, api: FakeApi, body: str | None = None) -> int:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
     monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
@@ -1096,7 +1129,7 @@ class FakeM4Api(FakeM3Api):
 
 
 def _m4(monkeypatch: pytest.MonkeyPatch, api: FakeApi, *extra: str, body: str | None = None) -> int:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
     monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
@@ -1335,7 +1368,7 @@ class FakeM5Api(FakeM4Api):
 
 
 def _m5(monkeypatch: pytest.MonkeyPatch, api: FakeApi, *extra: str, body: str | None = None) -> int:
-    monkeypatch.delenv("SHOW_PROGRESS_TAB", raising=False)
+    monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v0.0.0-abc", "abc"))
     monkeypatch.setattr(smoke, "make_api_client", lambda url, token: _autospec_client(api))
@@ -1989,7 +2022,7 @@ def test_smoke_client_uses_token_kwarg(monkeypatch: pytest.MonkeyPatch) -> None:
     shell = create_autospec(GradioClient, instance=True)
     factory = create_autospec(GradioClient, return_value=shell)
     monkeypatch.setattr(gradio_client, "Client", factory)
-    assert smoke.make_api_client("http://127.0.0.1:7860", FAKE_TOKEN) is shell
+    assert smoke.make_api_client("https://x.hf.space", FAKE_TOKEN) is shell
     kwargs = factory.call_args.kwargs
     assert kwargs["hf_token"] == FAKE_TOKEN  # gradio_client 1.14: the parameter is `hf_token`
     assert kwargs["analytics_enabled"] is False
@@ -2020,8 +2053,8 @@ def test_m7_progress_tab_present_exit_4_even_if_the_env_would_allow_it(
 
 
 def test_m7_footer_mismatch_exit_3(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    clients = iter([_autospec_client(FakeM6Api(tmp_path, World()))] * 2)
-    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: next(clients))
+    fake = _autospec_client(FakeM6Api(tmp_path, World()))
+    monkeypatch.setattr(smoke, "make_api_client", lambda url, token: fake)  # any number of calls
     monkeypatch.setattr(smoke, "expected_version", lambda ref, cwd=ROOT: ("v9.9.9", "zzz"))
     client = _client(lambda r: httpx.Response(200, text=_space_config()))
     argv = ["--url", "http://127.0.0.1:7860", "--milestone", "M7"]
@@ -2032,15 +2065,18 @@ def test_m7_m6_failures_still_fail(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert _m6(monkeypatch, tmp_path, milestone="M7", config=_space_config(False)) == 4
 
 
-def test_m7_live_budget_le_8_calls() -> None:
-    """SPEC §15.1: M7 adds no live analysis and its journeys reuse the run's results, so it keeps
-    M5's gate run (6 analyses nominal, 8 worst case = 16 calls). The card's 'le 8 calls' counts
-    analyses; §15.1 states calls (2 per analysis), so the call ceiling is 16 and analyses are 8."""
-    assert smoke.M7_LIVE_ANALYSES_NOMINAL == smoke.M6_LIVE_ANALYSES_NOMINAL == 6
-    assert smoke.M7_LIVE_MAX_ANALYSES == smoke.M6_LIVE_MAX_ANALYSES == 8
-    assert smoke.M7_LIVE_MAX_LLM_CALLS == smoke.M7_LIVE_MAX_ANALYSES * smoke.LLM_CALLS_PER_ANALYSIS
-    assert smoke.M7_LIVE_MAX_LLM_CALLS == 16 <= 32
-    assert smoke.M7_LIVE_MAX_ANALYSES <= 8
+def test_m7_live_budget_le_8_calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """SPEC §15.1: counted from the run, not the constants. Every Analyze submit across both
+    clients stays within the M7 ceiling, and the LLM-reaching ones within the nominal budget."""
+    world = World()
+    first, second = FakeM6Api(tmp_path, world), FakeM6Api(tmp_path, world)
+    assert _m6(monkeypatch, tmp_path, world, first=first, second=second, milestone="M7") == 0
+    analyses = [*first.calls, *second.calls]
+    no_llm = {"bad.ogg", "text_as.wav", "04_injection.mp3"}  # refused before any LLM call
+    llm_analyses = [name for name in analyses if name not in no_llm]
+    assert llm_analyses, "the fake run made no analyses"
+    assert len(llm_analyses) <= smoke.M7_LIVE_ANALYSES_NOMINAL
+    assert len(llm_analyses) * smoke.LLM_CALLS_PER_ANALYSIS <= smoke.M7_LIVE_MAX_LLM_CALLS <= 32
 
 
 def test_m7_run_makes_no_more_analyses_than_m6(

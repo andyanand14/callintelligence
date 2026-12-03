@@ -20,7 +20,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from src.graph.state import TranscriptionResult
-from src.utils.pii_patterns import find_pii_spans, replace_pii_spans
+from src.utils.pii_patterns import PII_PATTERNS, find_pii_spans, replace_pii_spans
 
 __all__ = ["REDACTOR_VERSION", "RedactionResult", "redact_pii", "redact_transcript"]
 
@@ -162,7 +162,10 @@ def redact_pii(text: str) -> RedactionResult:
     return RedactionResult(replace_pii_spans(text, spans), bool(spans), counts)
 
 
-_PLACEHOLDER_RE = re.compile(r"\[REDACTED_([A-Z_]+)\]")
+# Built from the redactor's own type names, so a label it never writes is not counted.
+_PLACEHOLDER_RE = re.compile(
+    r"\[REDACTED_(" + "|".join(re.escape(key) for key in PII_PATTERNS) + r")\]"
+)
 
 
 def count_placeholders(redacted_text: str) -> dict[str, int]:

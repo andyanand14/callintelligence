@@ -1,5 +1,4 @@
 """Pipeline service. M1: `analyze_audio` reports the format and properties of an audio file.
-M2: `analyze_intake` runs the intake step and shows its result (masked metadata only).
 M3-M4: the flow ran the steps in a loop (intake, transcription, injection check, redaction,
 summary and QA score) and called `error_step` inline on the first failure.
 M5: `process_call` only invokes the workflow compiled once at startup (`create_runtime`), writes
@@ -21,15 +20,14 @@ from pathlib import Path
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 
-from src.agents.intake import intake_step
 from src.agents.report import error_step, generate_report_json, generate_report_pdf
-from src.agents.transcription import _get_whisper_model
+from src.agents.transcription import preload_whisper_model
 from src.database.connection import get_engine, init_db
 from src.graph.state import AudioInput, IntakeResult, PipelineState
 from src.graph.workflow import compile_workflow, run_workflow
 from src.security.audit import list_actions
 from src.security.pii_redactor import count_placeholders
-from src.services.demo_limits import _session_id, demo_limits, estimate_message
+from src.services.demo_limits import demo_limits, estimate_message, viewer_session_id
 from src.services.views import AudioView, IntakeView, PipelineResult, llm_label
 from src.utils.audio import (
     MAX_FILE_SIZE_BYTES,
@@ -147,44 +145,6 @@ def _precheck(audio_path: str | Path | None, max_bytes: int) -> tuple[bytes | No
     if data is None:
         return None, UNREADABLE_ERROR
     return data, None
-
-
-def analyze_intake(
-    audio_path: str | Path | None,
-    caller_id: str | None = None,
-    department: str | None = None,
-    *,
-    config: Config,
-) -> IntakeView:
-    """Run the intake agent on the file at `audio_path`; never raises.
-
-    Keeps the M1 guards (stat pre-check, bounded read). The temp file intake writes is
-    deleted in `finally` (REQ-SEC-04), even if building the view fails. The same `finally`
-    then sweeps the app temp dir down to `config.temp_file_max` (P10), which clears audio
-    temp files an earlier crash left behind.
-    """
-    data, problem = _precheck(audio_path, config.max_file_size_bytes)
-    if data is None:
-        return IntakeView(error=problem)
-    temp_path: str | None = None
-    try:
-        audio = AudioInput(
-            audio_data=data,
-            filename=Path(audio_path).name,
-            caller_id=_clean(caller_id),
-            department=_clean(department),
-        )
-        update = intake_step({"audio_input": audio}, config=config)
-        intake = update["intake"]
-        temp_path = intake.audio_path
-        return _build_intake_view(intake, update["audio_input"], update.get("error"))
-    except Exception as exc:  # noqa: BLE001 - last line of defence: class name only (P11)
-        logger.error("analyze_intake failed: %s", type(exc).__name__)
-        return IntakeView(error=GENERIC_ERROR)
-    finally:
-        if temp_path:
-            Path(temp_path).unlink(missing_ok=True)
-        _sweep_temp_dir(config.temp_file_max)
 
 
 _TERMINAL = ("completed", "flagged_for_review", "failed")
@@ -331,7 +291,7 @@ def process_call(
         "pipeline start: run_id=%s", run_id
     )  # no call id yet; nothing about the upload (P11)
     try:
-        session_id = _session_id(config, session_hash)
+        session_id = viewer_session_id(config, session_hash)
         refusal = demo_limits(db_engine, config, session_id)  # before any graph run (SEC-06)
         if refusal is not None:
             logger.info("pipeline refused by demo limits")
@@ -390,4 +350,4 @@ def warm_up(config: Config) -> None:
     Called once from `app.py` before launch. A load failure propagates: a server without its
     model should not start (the Dockerfile bakes the model, so this is a real misconfiguration).
     """
-    _get_whisper_model(config)
+    preload_whisper_model(config)
