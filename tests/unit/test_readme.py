@@ -103,7 +103,10 @@ def test_readme_has_no_milestone_narration() -> None:
     ]
     for pattern in patterns:
         assert not re.search(pattern, README, flags=re.M), pattern
-    assert "<demo link added at v1.0.0>" in README
+    # Before the public flip: the placeholder. After it (ADR-022 item 10): the https Space link.
+    assert re.search(
+        r"Demo: (?:<demo link added at v1\.0\.0>|https://[a-z0-9-]+\.hf\.space)(?=\s|$)", README
+    )
 
 
 def test_readme_has_evaluation_table() -> None:
