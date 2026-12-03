@@ -276,3 +276,17 @@ def test_ci_docker_job_installs_the_smoke_client_pinned_by_the_lock() -> None:
         "python-dotenv",
     ]:
         assert pkg in cmd, pkg
+
+
+def test_ci_has_lock_drift_step() -> None:
+    """A lock-drift step recompiles with the `make lock` flags and diffs the pins."""
+    steps = [s for s in _steps(_ci()) if "drift" in s.get("name", "").lower()]
+    assert len(steps) == 1
+    run = steps[0]["run"]
+    make_lock = next(
+        line for line in (ROOT / "Makefile").read_text().splitlines() if "piptools compile" in line
+    )
+    flags = re.findall(r"--(?:generate-hashes|no-emit-index-url|strip-extras)", make_lock)
+    assert "pip-compile" in run or "piptools compile" in run
+    assert all(f in run for f in flags) and "--upgrade" not in run
+    assert "diff" in run and "pyproject.toml" in run

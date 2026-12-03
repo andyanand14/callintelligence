@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.48 · 2026-12-02 |
+| **Version** | 1.49 · 2026-12-02 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -750,6 +750,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.46 | 2026-12-02 | M6 gate round-2 fixes: §17 global-limit row notes the shared window and throttled `rate_limited` rows; `new_run_id()` shared by `process_call` and `seed.py`; deploy reminder re-prints when its text changes | Orchestrator; M6 review round 2 |
 | 1.47 | 2026-12-02 | M7 S1: services split (demo_limits, views); demo-link exception (ADR-022). §6 rows for `services/demo_limits.py` and `services/views.py` (signatures unchanged), §21.1 tree, §21.4 demo-link exception in `README.md` after the public flip | Learner "go" on the M7 plan (Q1), ADR-022 |
 | 1.48 | 2026-12-02 | M7 S2: eval v2 WER. §16.3 defines the WER method (normalise, redacted reference, numbers only) and the `## Summary` table | M7 plan S2 |
+| 1.49 | 2026-12-02 | M7 S3: supply-chain triage. §21.1 lists `tests/fixtures/pip_audit_recorded.json`; `.pip-audit-ignore` carries a dated triage and an expiry; ffmpeg apt-pinned to 7.1.* (REQ-DEP-07); CI lock-drift step | M7 plan S3 |
 
 ---
 
@@ -790,6 +791,7 @@ callintelligence/                                   M
 │   ├── conftest.py            fixtures, no-network, tmp DB, fakes          M0
 │   ├── helpers.py             shared test builders (no test module imports another)  M6
 │   ├── fixtures/audio/        tiny FLAC/M4A files for format tests         M1
+│   ├── fixtures/pip_audit_recorded.json  recorded pip-audit run (no ignores) behind the ignore-list tests  M7
 │   ├── unit/                  one test file per module                     M0 → M6
 │   ├── integration/           PII-never-reaches-LLM (M4); pipeline, persistence, node failures (M5)
 │   └── security/              injection, PII, audit, no-PII-in-logs        M3

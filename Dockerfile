@@ -1,7 +1,9 @@
 FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c
 
+# ffmpeg is pinned to the major.minor (7.1.x, Debian 13) with an apt wildcard: exact Debian revisions leave the
+# archive after security updates and would break builds. Re-check the pin when the base image digest changes.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends "ffmpeg=7:7.1.*" \
     && rm -rf /var/lib/apt/lists/*
 
 # Non-root user, Hugging Face Spaces convention (uid 1000). Code stays root-owned (read-only to the

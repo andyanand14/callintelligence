@@ -10,6 +10,12 @@
 #   gradio: file upload and download paths are reachable; the OAuth, gr.load, FileExplorer and proxy classes are not.
 #   starlette: multipart upload parsing is reachable (bounded by max_file_size and the queue); static and Windows classes are not.
 #   cryptography: not reachable (no TLS termination, no PKCS7 or X.509 parsing of user input).
+# M7 triage (2026-12-02): no upgrade is possible, so the list is unchanged (74 entries, 0 stale, 0 uncovered).
+#   Gradio 5.50.0 is the newest 5.x and requires pillow<12 and starlette<1.0; installed pillow 11.3.0 and starlette 0.52.1
+#   are the newest in those ranges; cryptography 48.0.1 is capped by ADR-003 (fixes need >=49). Gradio 6 stays out (ADR-022 Q3).
+#   Reachability per package is unchanged from the M5 notes above. Evidence: tests/fixtures/pip_audit_recorded.json
+#   (raw pip-audit, no ignores: 105 vulns in 4 packages), checked by tests/unit/test_pip_audit_ignore.py.
+# Expiry: re-triage by 2027-03-01 or on any lock change, whichever first (re-record the fixture, re-approve the list).
 PYSEC-2026-3552  # cryptography
 PYSEC-2026-3553  # cryptography
 PYSEC-2026-3554  # cryptography

@@ -51,6 +51,13 @@ jobs:
             requirements.lock
       - name: Install
         run: make install
+      - name: Lock drift (pyproject.toml vs requirements.lock)
+        run: |
+          # Recompile onto a copy of the lock with the `make lock` flags (pins are kept unless pyproject needs a change)
+          # and fail if the pins differ: pyproject.toml changed without `make lock`.
+          cp requirements.lock "$RUNNER_TEMP/lock.check"
+          python -m piptools compile --generate-hashes --no-emit-index-url --output-file="$RUNNER_TEMP/lock.check" --pip-args='--prefer-binary' --strip-extras pyproject.toml
+          diff <(grep -E '^[A-Za-z0-9_.-]+==' requirements.lock) <(grep -E '^[A-Za-z0-9_.-]+==' "$RUNNER_TEMP/lock.check")
       - name: Tests with coverage (fails under 90%)
         run: make test-all
 

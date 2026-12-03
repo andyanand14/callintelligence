@@ -181,3 +181,9 @@ def test_sample_mp3s_are_copied_for_seeding() -> None:
     i = _index("COPY", r"dat\[a\]/samples/\*\.mp3")
     assert "--chown" not in _instructions()[i][1]  # root-owned, read-only to the app user
     assert _instructions()[i][1].endswith("/app/data/samples/")
+
+
+def test_ffmpeg_apt_version_pinned() -> None:
+    """ffmpeg is pinned to a major.minor wildcard (exact Debian revisions leave the archive)."""
+    installs = [a for n, a in _instructions() if n == "RUN" and "apt-get install" in a]
+    assert installs and all(re.search(r"\bffmpeg=\d+:\d+\.\d+\.\*", a) for a in installs)
