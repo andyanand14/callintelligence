@@ -213,7 +213,7 @@ flowchart TD
 - **Session ids.** `process_call` derives `session_id` from Gradio's `session_hash` and
   `SESSION_ID_SALT` (never the raw hash, never the client IP) and stores it on records and audit
   rows. Without a Space and a salt it is `None` and the limits below are off.
-- **Demo limits (SEC-06).** `pipeline.demo_limits` runs before the graph. A per-session sliding
+- **Demo limits (SEC-06).** `demo_limits.demo_limits` (in `services/demo_limits.py`) runs before the graph. A per-session sliding
   window (`RATE_LIMIT_PER_MIN`, in memory, expired entries pruned on each call), a global window
   over all sessions (`RATE_LIMIT_GLOBAL_PER_MIN`; the client chooses `session_hash`, so only this
   and the cap bound cost) and a global daily cap (`DAILY_CALL_CAP`) counted from `llm_call_made`

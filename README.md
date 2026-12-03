@@ -24,7 +24,7 @@ the five dimension scores.
 ```
 app.py          # thin entrypoint
 src/ui/         # Gradio tabs (wiring only)
-src/services/   # logic the UI calls: pipeline, history, observability, seed
+src/services/   # logic the UI calls: pipeline, demo_limits, views, history, observability, seed
 src/graph/      # state contracts, routing edges, the workflow
 src/agents/     # intake, transcription, summarization, QA scoring, report, prompts/*.md
 src/security/   # injection detector, PII redactor, append-only audit log

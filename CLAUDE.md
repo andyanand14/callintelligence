@@ -31,7 +31,7 @@ The full tree, which milestone creates each item, and what may go public are in 
 ```
 app.py                 # thin entrypoint, < 50 lines
 src/ui/                # Gradio tabs only (wiring, no logic)
-src/services/          # progress.py, pipeline.py (M1 → process_call at M5), seed.py, history.py, observability.py
+src/services/          # progress.py, pipeline.py (M1 → process_call at M5), demo_limits.py, views.py, seed.py, history.py, observability.py
 src/agents/            # intake, transcription, summarization, qa_scoring, report, steps (make_steps, M5); prompts/*.md
 src/graph/             # state.py (contracts, leaf module), edges.py, workflow.py
 src/security/          # injection_detector, pii_redactor, audit
@@ -101,7 +101,7 @@ make public-check      # scan for secrets, personal details, course text (runs i
 - **While the window is closed:** work on `m<n>/wip`, run `git add -N .`, save `.queue/M<n>-S<k>.patch`, and record the slice, its file list and work date in the `STATE.md` queue. Drain in milestone order, then FIFO, at the next open window (ORCHESTRATOR §6.0). Tags and releases also go out in milestone order.
 - **Visibility:** the repo and the HF Space stay **private** until the v1.0.0 release, which needs the learner's explicit yes.
 - **Everything committed becomes public** at v1.0.0 (SPEC §21.4): no personal details, home paths, course text or reference-solution links; repo-relative paths only.
-- **Never commit:** `BUILD_INFO` (generated), `docs/decisions/` (ADRs), `docs/progress/progress.json`, `.env`, `.claude/settings.local.json`, `.public-check.local`, `docs/progress/STATE.md`, `docs/progress/daily/`, keys, `data/audio/`, `data/*.db`, model caches, `docs/source/`, `.queue/`, `docs/reviews/` (all reviews, scores and the rubric matrix are private), `docs/learn/` (local study notes), `docs/plan/`, deploy logs and the Space ID (local `.env` only). No HF account name or Space ID in any tracked file; use `<owner>/<space>`.
+- **Never commit:** `BUILD_INFO` (generated), `docs/decisions/` (ADRs), `docs/progress/progress.json`, `.env`, `.claude/settings.local.json`, `.public-check.local`, `docs/progress/STATE.md`, `docs/progress/daily/`, keys, `data/audio/`, `data/*.db`, model caches, `docs/source/`, `.queue/`, `docs/reviews/` (all reviews, scores and the rubric matrix are private), `docs/learn/` (local study notes), `docs/plan/`, deploy logs and the Space ID (local `.env` only). No HF account name or Space ID in any tracked file; use `<owner>/<space>` (one exception after the public flip: the demo link in README.md, SPEC §21.4).
 - **Check in only what the product needs:** the allowlist in SPEC §21.3. Show `git status --short` before every check-in; anything off the list stays local.
 - **Secrets stay out of chat:** never ask for them. The learner sets them via `.env`, `gh auth login`, `huggingface-cli login` or Space secrets.
 
