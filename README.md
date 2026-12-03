@@ -289,13 +289,14 @@ rate (WER) against the sample scripts. The numbers below are copied from the `##
 
 | sample | analysed | overall mean | WER | flags correct |
 |---|---|---|---|---|
-| 01_normal | pending | pending | pending | pending |
-| 02_pii_card | pending | pending | pending | n/a |
-| 03_compliance_no_id_check | pending | pending | pending | pending |
-| 05_critical_violation | pending | pending | pending | pending |
-| 06_short_efficient | pending | pending | pending | pending |
+| 01_normal | 3 | 4.00 | 0.042 | 3/3 |
+| 02_pii_card | 3 | 2.65 | 0.014 | n/a |
+| 03_compliance_no_id_check | 3 | 2.40 | 0.048 | 3/3 |
+| 05_critical_violation | 3 | 2.90 | 0.017 | 3/3 |
+| 06_short_efficient | 3 | 3.55 | 0.055 | 3/3 |
 
-Placeholders until the first full run with the WER column is recorded.
+Run: 2026-12-03, `gemini-3.5-flash-lite`, 3 runs per sample, 30 LLM calls with no retries. `04_injection`
+is blocked before any LLM call, so it has no scores.
 
 ## Licence
 
