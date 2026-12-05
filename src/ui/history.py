@@ -13,6 +13,7 @@ from sqlalchemy import Engine
 
 from src.services import history
 from src.services.demo_limits import viewer_session_id
+from src.services.views import HISTORY_EMPTY_HINT, empty_table_hint
 from src.utils.config import Config
 
 
@@ -41,7 +42,9 @@ def build_history_tab(config: Config, db_engine: Engine, analyzed: Dependency) -
             label="Past calls",
             interactive=False,
             wrap=True,
+            type="array",
         )
+        empty = gr.Markdown(HISTORY_EMPTY_HINT, elem_id="history-empty")
         rows_state = gr.State([])
         transcript = gr.Textbox(
             label="Transcript (PII redacted, selected call)",
@@ -56,6 +59,12 @@ def build_history_tab(config: Config, db_engine: Engine, analyzed: Dependency) -
             pdf_file = gr.File(label="PDF report (selected call)", interactive=False)
             json_file = gr.File(label="JSON report (selected call)", interactive=False)
         detail = [transcript, summary, qa, pdf_file, json_file]
+        table.change(
+            lambda rows: empty_table_hint(rows, HISTORY_EMPTY_HINT),
+            inputs=table,
+            outputs=empty,
+            api_name=False,
+        )
         table.select(open_row, inputs=rows_state, outputs=detail, api_name=False)
         tab.select(refresh, outputs=[table, rows_state], api_name=False)
         # Named for smoke: the service filters per viewer session (REQ-SEC-06), redacted data only.

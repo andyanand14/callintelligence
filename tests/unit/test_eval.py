@@ -353,6 +353,86 @@ def test_flag_precision(whisper: SimpleNamespace, tmp_path: Path) -> None:
     assert "Flag precision: 3/4 (75%) FAIL" in text
 
 
+def test_supervisor_routing_pure() -> None:
+    """L2: 03/05 must route to the supervisor (a final critical flag); 01/06 must not."""
+    runs = [
+        _record(sample="03_compliance_no_id_check", severities=["high"], routed=True),
+        _record(sample="05_critical_violation", severities=["high"], routed=False),  # wrong
+        _record(sample="01_normal", routed=False),
+        _record(sample="06_short_efficient", routed=True),  # wrong
+        _record(sample="02_pii_card", routed=True),  # unconstrained
+        _record(sample="01_normal", status="failed", overall=None, dims={}, routed=None),
+    ]
+    rows, correct, total = ev.supervisor_routing(runs)
+    assert (correct, total) == (2, 4)
+    assert rows["03_compliance_no_id_check"] == (1, 1)
+    assert rows["05_critical_violation"] == (0, 1)
+    assert rows["06_short_efficient"] == (0, 1)
+    assert "02_pii_card" not in rows
+
+
+def test_score_flag_consistency_pure() -> None:
+    """L2: the model's compliance 1 must come with a critical flag, and only then."""
+
+    def dims(compliance: int) -> dict[str, int]:
+        return {**dict.fromkeys(DIMENSION_WEIGHTS, 4), "compliance": compliance}
+
+    runs = [
+        _record(sample="05_critical_violation", dims=dims(1), severities=["critical"]),  # ok
+        _record(sample="05_critical_violation", dims=dims(1), severities=["high"]),  # bad
+        _record(sample="03_compliance_no_id_check", dims=dims(2), severities=["critical"]),  # bad
+        _record(sample="02_pii_card", dims=dims(3), severities=["medium"]),  # ok
+        _record(sample="01_normal", status="failed", overall=None, dims={}),  # not scored
+    ]
+    rows, consistent, total = ev.score_flag_consistency(runs)
+    assert (consistent, total) == (2, 4)
+    assert rows == {
+        "05_critical_violation": (1, 2),
+        "03_compliance_no_id_check": (0, 1),
+        "02_pii_card": (1, 1),
+    }
+
+
+def test_routing_and_consistency_reported(whisper: SimpleNamespace, tmp_path: Path) -> None:
+    """End to end with the mock fixtures: every fixture keeps compliance 1 and a critical flag
+    together, so routing and consistency are both complete."""
+    out = tmp_path / "eval.md"
+    run_main(out)
+    text = out.read_text(encoding="utf-8")
+    routing = text.split("## Supervisor routing", 1)[1].split("\n## ", 1)[0]
+    assert "Supervisor routing: 4/4 (100%) PASS" in routing
+    consistency = text.split("## Score/flag consistency", 1)[1].split("\n## ", 1)[0]
+    assert "| 03_compliance_no_id_check | 1/1 |" in consistency
+    assert "Score/flag consistency: 5/5 (100%)" in consistency
+    per_run = text.split("## Per-sample results", 1)[1].split("\n## ", 1)[0]
+    assert re.search(
+        r"^\| 05_critical_violation \| 1 \| analysed \|.*\| yes \| yes \|$", per_run, re.M
+    )
+    assert re.search(r"^\| 01_normal \| 1 \| analysed \|.*\| no \| yes \|$", per_run, re.M)
+    assert re.search(r"^\| 03_compliance_no_id_check \| 1 \|.*\| yes \| yes \|$", per_run, re.M)
+
+
+def test_record_routed_comes_from_the_final_result(
+    whisper: SimpleNamespace, tmp_path: Path
+) -> None:
+    """The Python fail-safe (L1) is what routes: a raw compliance-1 run with only a `high` flag
+    still counts as routed, while consistency (raw model output) shows the mismatch."""
+
+    def edit(stem: str, parsed: Any) -> Any:
+        if stem == "05_critical_violation":
+            flags = [f.model_copy(update={"severity": "high"}) for f in parsed.compliance_flags]
+            return parsed.model_copy(update={"compliance_flags": flags})
+        return parsed
+
+    out = tmp_path / "eval.md"
+    run_main(out, plan=Plan(qa_edit=edit))
+    text = out.read_text(encoding="utf-8")
+    routing = text.split("## Supervisor routing", 1)[1].split("\n## ", 1)[0]
+    assert "| 05_critical_violation | 1/1 |" in routing
+    consistency = text.split("## Score/flag consistency", 1)[1].split("\n## ", 1)[0]
+    assert "| 05_critical_violation | 0/1 |" in consistency
+
+
 def test_determinism_failure_is_reported(whisper: SimpleNamespace, tmp_path: Path) -> None:
     out = tmp_path / "eval.md"
     run_main(out, plan=Plan())
@@ -762,9 +842,16 @@ def test_summary_table_columns(whisper: SimpleNamespace, tmp_path: Path) -> None
     run_main(out)
     text = out.read_text(encoding="utf-8")
     assert "## Summary" in text
-    assert "| sample | analysed | overall mean | WER | flags correct |" in text
-    assert re.search(r"\| 01_normal \| 1 \| \d\.\d\d \| \d\.\d{3} \| 1/1 \|", text)
-    assert re.search(r"\| 02_pii_card \| 1 \| \d\.\d\d \| \d\.\d{3} \| n/a \|", text)
+    header = (
+        "| sample | analysed | overall mean | WER | flags correct | supervisor routed "
+        "| score/flag consistent |"
+    )
+    assert header in text
+    assert re.search(r"\| 01_normal \| 1 \| \d\.\d\d \| \d\.\d{3} \| 1/1 \| 1/1 \| 1/1 \|", text)
+    assert re.search(r"\| 02_pii_card \| 1 \| \d\.\d\d \| \d\.\d{3} \| n/a \| n/a \| 1/1 \|", text)
+    assert re.search(
+        r"\| 03_compliance_no_id_check \| 1 \| \d\.\d\d \| \d\.\d{3} \| 1/1 \| 1/1 \| 1/1 \|", text
+    )
 
 
 def test_mock_eval_complete_with_wer(whisper: SimpleNamespace, tmp_path: Path) -> None:

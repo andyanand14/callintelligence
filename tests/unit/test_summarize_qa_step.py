@@ -14,6 +14,7 @@ import pytest
 from langchain_core.exceptions import ModelAuthenticationError, ModelRateLimitError
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import Runnable
 from sqlalchemy import Engine, select
 
 import src.agents.summarization as summ
@@ -121,7 +122,10 @@ def _ok(parsed: Any) -> dict[str, Any]:
 def _scripted(summary: list[object], qa: list[object]) -> tuple[Any, MagicMock, MagicMock]:
     """A fake chat model whose runnable depends on the schema it is asked for."""
     llm = create_autospec(BaseChatModel, instance=True)
-    runnables = {SummaryLLMOutput.__name__: MagicMock(), QALLMOutput.__name__: MagicMock()}
+    runnables = {
+        SummaryLLMOutput.__name__: create_autospec(Runnable, instance=True),
+        QALLMOutput.__name__: create_autospec(Runnable, instance=True),
+    }
     runnables[SummaryLLMOutput.__name__].invoke.side_effect = summary
     runnables[QALLMOutput.__name__].invoke.side_effect = qa
     llm.with_structured_output.side_effect = lambda schema, **kw: runnables[schema.__name__]

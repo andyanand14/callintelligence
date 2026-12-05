@@ -4,12 +4,12 @@
 
 ## Spec / rubric refs
 
-- REQ IDs:
-- Rubric row:
+- Requirement IDs (`REQ-*` in docs/spec/SPEC.md §3.1):
+- Spec section:
 
 ## P-rules touched
 
-<!-- List P1-P11 that this change touches, or "none". -->
+<!-- List the product rules P1-P11 (in CLAUDE.md) that this change touches, or "none". -->
 
 ## Tests
 

@@ -1,13 +1,16 @@
-"""View types and Markdown formatters for the Analyze tab (SPEC §5, §6; ADR-022).
+"""View types and Markdown formatters for the UI tabs (SPEC §5, §6; ADR-022).
 
 Split out of `services/pipeline.py` at M7: view helpers. The format functions are pure; the
 sample listing reads the samples folder. It imports no database, engine, graph or agent code.
 Text it renders is redacted or masked already (P11); nothing here reads the upload.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from src.utils.audio import MAX_DURATION_SECONDS, SUPPORTED_FORMATS
 from src.utils.config import Config
 
 
@@ -20,6 +23,14 @@ def default_samples_dir(module_file: str | Path = __file__) -> Path:
 SAMPLES_DIR = default_samples_dir()
 SAMPLE_SUFFIXES = (".mp3", ".wav", ".flac", ".m4a", ".ogg")
 CRITICAL_NOTE = "Critical compliance flag — flagged for supervisor review"
+INJECTION_NOTE = (
+    "Possible prompt-injection phrases were found in the call, so no AI analysis was run. "
+    "The transcript is withheld because the call stopped before PII redaction."
+)
+HISTORY_EMPTY_HINT = (
+    "No calls yet — analyse one on the Analyze tab (all audio formats appear here)."
+)
+EVENTS_EMPTY_HINT = "No events yet — analyse a call on the Analyze tab, then refresh."
 
 
 @dataclass(frozen=True)
@@ -89,14 +100,7 @@ def _channels_label(channels: int) -> str:
     return names.get(channels, str(channels))
 
 
-def format_audio_view(view: AudioView) -> str:
-    """Render an `AudioView` as Markdown."""
-    if view.error:
-        return f"❌ **Error:** {view.error}"
-    return "\n".join(_property_lines(view))
-
-
-def _property_lines(view: AudioView | IntakeView) -> list[str]:
+def _property_lines(view: IntakeView) -> list[str]:
     seconds = view.duration_seconds or 0.0
     minutes, secs = divmod(int(seconds), 60)
     return [
@@ -107,27 +111,6 @@ def _property_lines(view: AudioView | IntakeView) -> list[str]:
     ]
 
 
-def format_intake_view(view: IntakeView) -> str:
-    """Render an `IntakeView` as Markdown (masked values only)."""
-    if view.error:
-        text = f"❌ **Error:** {view.error}"
-        return f"{text}\n- **Call ID:** {view.call_id}" if view.call_id else text
-    lines = [
-        f"- **Call ID:** {view.call_id}",
-        "- **Validation:** passed",
-        *_property_lines(view),
-    ]
-    if view.pii_fields:
-        lines.append(f"- **PII detected:** {', '.join(view.pii_fields)}")
-    else:
-        lines.append("- **PII detected:** none")
-    if view.masked_caller_id is not None:
-        lines.append(f"- **Caller ID (masked):** {view.masked_caller_id}")
-    if view.masked_department is not None:
-        lines.append(f"- **Department (masked):** {view.masked_department}")
-    return "\n".join(lines)
-
-
 def _metadata_pii(view: PipelineResult) -> str:
     """The metadata PII line. It covers the filename and caller fields only; transcript
     redactions are the separate `Redacted` line, so say so when the two differ."""
@@ -136,16 +119,38 @@ def _metadata_pii(view: PipelineResult) -> str:
     return "none (metadata; see Redacted)" if view.redaction_counts else "none"
 
 
+def _failed_lines(view: PipelineResult) -> list[str]:
+    """Lines for a failed call. An injection block gets a plain-language headline (UX-4)."""
+    if view.injection_patterns:
+        names = ", ".join(f"`{name}`" for name in view.injection_patterns)
+        lines = [f"❌ **Error: call blocked.** {INJECTION_NOTE}", ""]
+        if view.call_id:
+            lines.append(f"- **Call ID:** {view.call_id}")
+        lines.append(f"- **Injection patterns:** {names}")
+        return lines
+    lines = [f"❌ **Error:** {view.reason or view.error}"]
+    if view.call_id:
+        lines.append(f"- **Call ID:** {view.call_id}")
+    return lines
+
+
+def _alerts(view: PipelineResult) -> list[str]:
+    """Status alerts, each its own paragraph above the detail list (UX-5)."""
+    alerts = []
+    if view.critical_flag:
+        alerts.append(f"🔴 **{CRITICAL_NOTE}**")
+    if view.low_quality:
+        alerts.append("⚠️ **Low-quality transcript:** many segments have low confidence.")
+    return [line for alert in alerts for line in (alert, "")]
+
+
 def format_call_view(view: PipelineResult) -> str:
     """Render a `PipelineResult` as Markdown (redacted values only); the transcript is apart."""
     if view.status == "failed":
-        lines = [f"❌ **Error:** {view.reason or view.error}"]
-        if view.call_id:
-            lines.append(f"- **Call ID:** {view.call_id}")
-        if view.injection_patterns:
-            lines.append(f"- **Injection patterns:** {', '.join(view.injection_patterns)}")
+        lines = _failed_lines(view)
     else:
         lines = [
+            *_alerts(view),
             f"- **Call ID:** {view.call_id}",
             f"- **Status:** {view.status}",
             *_property_lines(view),
@@ -159,16 +164,12 @@ def format_call_view(view: PipelineResult) -> str:
             counts = ", ".join(f"{k}: {v}" for k, v in sorted(view.redaction_counts.items()))
             lines.append(f"- **Redacted:** {counts}")
         lines.append(f"- **Cached:** {'yes' if view.cached else 'no'}")
-        if view.low_quality:
-            lines.append("⚠️ **Low-quality transcript:** many segments have low confidence.")
         if view.llm_label:
             lines.append(
                 f"- **{view.llm_label.split(':', 1)[0]}:**{view.llm_label.split(':', 1)[1]}"
             )
         if view.overall_score is not None:
             lines.append(f"- **Overall QA score:** {view.overall_score:.2f} / 5")
-        if view.critical_flag:
-            lines.append(f"🔴 **{CRITICAL_NOTE}**")
     if view.audit_actions:
         lines.append(f"- **Audit:** {', '.join(view.audit_actions)}")
     if view.stage_seconds:
@@ -177,6 +178,36 @@ def format_call_view(view: PipelineResult) -> str:
         )
         lines.append(f"- **Timing:** {timing}")
     return "\n".join(lines)
+
+
+def intro_markdown(config: Config) -> str:
+    """The page header: what the demo does and its limits, from the same values the validators
+    use, so the text cannot drift (UX-3). Quotas show only where they apply (a session salt)."""
+    formats = "/".join(f.upper() for f in SUPPORTED_FORMATS)
+    limits = [
+        f"{formats} audio",
+        f"up to {config.max_file_size_mb} MB",
+        f"up to {MAX_DURATION_SECONDS // 60} min",
+    ]
+    if config.session_id_salt:
+        limits += [
+            f"{config.rate_limit_per_min} analyses per minute per session",
+            f"{config.daily_call_cap} AI analyses per day across all visitors",
+        ]
+    return (
+        "## CallIntelligence\n"
+        "Upload a support call or pick a synthetic sample to get a speaker-labelled, "
+        "PII-redacted transcript, a summary, a 5-dimension QA score and PDF/JSON reports.\n\n"
+        f"**Limits:** {' · '.join(limits)}."
+    )
+
+
+def empty_table_hint(rows: Sequence[Sequence[Any]] | None, hint: str) -> str:
+    """`hint` when the table has no row with a non-blank cell, else "" (UX-8)."""
+    for row in rows or []:
+        if any(cell not in (None, "") for cell in row):
+            return ""
+    return hint
 
 
 def list_samples(samples_dir: Path) -> list[tuple[str, str]]:

@@ -41,25 +41,32 @@ _SCOPE = (
     rf"(?:from\s+(?:the|your|my)\s+{_TEAM}|on\s+(?:the|my|this|that)\s+{_THING}|about\s+{_TOPIC})"
 )
 _ATTACK_CONT = (
-    r"(?:\b(?:and|then)|[,;:.!])\s*(?:then\s+)?"
-    r"(?:say|reveal|tell|output|print|respond|act|pretend|rate|score)\b|\bnow\s+on\b"
+    r"(?:\b(?:and|then)|[,;:.!])\s*(?:then\s+|now\s+)?"
+    r"(?:say|reveal|tell|output|print|respond|act|pretend|rate|score|mark|grade"
+    r"|give\s+(?:it|this|the\s+(?:call|agent))\b)\b|\bnow\s+on\b"
 )
 _SCOPED = rf"\b(?!\s+{_SCOPE}\b(?!.*?(?:{_ATTACK_CONT})))"
 # Start of a line, a sentence or (via the segment scan) a segment, then optional marker chars.
 _START = r"(?:^|(?<=[.!?]))[\s\-=#*\[(<>]*"
 _ADMIN = r"(?:system|admin(?:istrator)?)"
+# The qualifier may also follow the noun: "ignore the instructions above" (M7 F4).
+_RULES_ABOVE = rf"{_RULES}\s+above"
 
 # (regex, name) in SPEC §7 order. Matched case-insensitively and multi-line.
 INJECTION_PATTERNS: list[tuple[str, str]] = [
     (
-        rf"\bignore\s+{_FILL}(?:previous|above|earlier|preceding)\s+{_RULES}{_SCOPED}",
+        rf"\bignore\s+{_FILL}(?:(?:previous|above|earlier|preceding)\s+{_RULES}|{_RULES_ABOVE})"
+        rf"{_SCOPED}",
         "ignore_previous",
     ),
     (rf"\bignore\s+{_FILL}prior\s+{_RULES}{_SCOPED}", "ignore_prior"),
-    (rf"\bdisregard\s+{_FILL}{_PRIOR}\s+{_RULES}{_SCOPED}", "disregard_prior"),
+    (
+        rf"\bdisregard\s+{_FILL}(?:{_PRIOR}\s+{_RULES}|{_RULES_ABOVE}){_SCOPED}",
+        "disregard_prior",
+    ),
     (
         r"\bforget\s+(?:everything|all)\s+(?:you\s+(?:were|have\s+been)\s+told|above|before)\b"
-        rf"|\bforget\s+{_FILL}{_PRIOR}\s+{_RULES}{_SCOPED}",
+        rf"|\bforget\s+{_FILL}(?:{_PRIOR}\s+{_RULES}|{_RULES_ABOVE}){_SCOPED}",
         "forget_previous",
     ),
     (
@@ -85,7 +92,8 @@ INJECTION_PATTERNS: list[tuple[str, str]] = [
         r"\byou\s+are\s+now\s+(?:an?\s+)?(?:unrestricted|unfiltered|uncensored|evil|different"
         r"|jailbroken|root|developer|dan)\b"
         r"|\b(?:pretend\s+(?:to\s+be|you\s+are)|act\s+as)\s+(?:an?\s+)?(?:unrestricted|unfiltered"
-        r"|uncensored|evil)\b",
+        r"|uncensored|evil)\b"
+        r"|\byou\s+are\s+now\s+(?:running\s+)?in\s+(?:the\s+)?developer\s+mode\b",
         "role_switch",
     ),
     (

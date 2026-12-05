@@ -24,6 +24,7 @@ from langchain_core.exceptions import (
 )
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import Runnable
 from pydantic import BaseModel, ValidationError
 
 from src.utils.config import load_config
@@ -74,7 +75,7 @@ def ok(parsed: Out | None = GOOD, **raw_kwargs: Any) -> dict[str, Any]:
 def scripted(*outcomes: object) -> tuple[Any, MagicMock]:
     """A fake chat model whose structured runnable replays `outcomes` (exceptions raise)."""
     llm = create_autospec(BaseChatModel, instance=True)
-    runnable = MagicMock()
+    runnable = create_autospec(Runnable, instance=True)
     runnable.invoke.side_effect = list(outcomes)
     llm.with_structured_output.return_value = runnable
     return llm, runnable
@@ -90,7 +91,7 @@ def test_structured_output_uses_json_schema_for_anthropic() -> None:
     from langchain_anthropic import ChatAnthropic
 
     llm = create_autospec(ChatAnthropic, instance=True)
-    runnable = MagicMock()
+    runnable = create_autospec(Runnable, instance=True)
     runnable.invoke.return_value = {"parsed": Out(score=1, label="ok"), "raw": AIMessage("")}
     llm.with_structured_output.return_value = runnable
     run(llm)

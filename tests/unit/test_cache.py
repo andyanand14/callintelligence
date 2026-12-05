@@ -5,14 +5,16 @@ import logging
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 import src.agents.transcription as tr
+from src.agents.intake import run_intake
 from src.database.connection import session_scope
 from src.database.models import TranscriptionCache
-from src.graph.state import TranscriptionResult
+from src.graph.state import AudioInput, TranscriptionResult
 from src.security.pii_redactor import redact_transcript
+from tests.conftest import make_wav_bytes
 from tests.helpers import CALL_ID, cfg, fake_model, intake, patch_model, rows, seg, stored_json
 
 VER = tr.cache_version(cfg())
@@ -20,17 +22,21 @@ PLANTED_SSN = "123-45-6789"
 PLANTED_EMAIL = "jane.doe@example.com"
 
 
-def test_hash_8kb_chunks_matches_intake_hash(tmp_path: Path) -> None:
-    data = bytes(range(256)) * 100  # 25,600 bytes: three full chunks and a remainder
-    f = tmp_path / "a.wav"
-    f.write_bytes(data)
-    assert tr._compute_audio_hash(str(f)) == hashlib.sha256(data).hexdigest()
-
-
-def test_hash_empty_file(tmp_path: Path) -> None:
-    f = tmp_path / "e.wav"
-    f.write_bytes(b"")
-    assert tr._compute_audio_hash(str(f)) == hashlib.sha256(b"").hexdigest()
+def test_cache_key_is_sha256_of_the_original_upload(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine
+) -> None:
+    """End to end: intake hashes the uploaded bytes once; that digest is the cache key."""
+    data = make_wav_bytes(0.5)
+    passed = run_intake(AudioInput(audio_data=data, filename="a.wav"))
+    digest = hashlib.sha256(data).hexdigest()
+    assert passed.audio_hash == digest
+    assert passed.audio_path is not None
+    assert hashlib.sha256(Path(passed.audio_path).read_bytes()).hexdigest() == digest
+    patch_model(monkeypatch, fake_model([seg("hello there")]))
+    first = tr.run_transcription(passed, db_engine, config=cfg())
+    tr._save_cache(db_engine, redact_transcript(first), VER)
+    with session_scope(db_engine) as s:
+        assert s.scalars(select(TranscriptionCache.audio_hash)).all() == [digest]
 
 
 def test_mf_2_second_run_hits_cache(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> None:
@@ -211,11 +217,11 @@ def _result_json(version: str | None) -> str:
     return json.dumps(data)
 
 
-def test_version_string_has_redactor_model_and_beam() -> None:
+def test_version_string_has_redactor_transcript_model_and_beam() -> None:
     from src.security.pii_redactor import REDACTOR_VERSION
 
     assert tr.cache_version(cfg(WHISPER_MODEL_SIZE="base", WHISPER_BEAM_SIZE="3")) == (
-        f"r{REDACTOR_VERSION}-base-b3"
+        f"r{REDACTOR_VERSION}-t{tr.TRANSCRIPT_VERSION}-base-b3"
     )
 
 

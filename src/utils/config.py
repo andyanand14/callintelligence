@@ -175,6 +175,7 @@ class Config:
     db_path: Path
     db_encryption_key: str | None = field(repr=False)
     temp_file_max: int
+    temp_file_grace_seconds: int
     daily_call_cap: int
     langchain_tracing_v2: bool
     langchain_api_key: str | None = field(repr=False)
@@ -236,6 +237,7 @@ def load_config(env: Mapping[str, str] | None = None, *, dotenv: bool = True) ->
         db_path=Path(_text(e, "DB_PATH", SPACE_DB_PATH if app_env == "space" else DEFAULT_DB_PATH)),
         db_encryption_key=_optional(e, "DB_ENCRYPTION_KEY"),
         temp_file_max=_int(e, "TEMP_FILE_MAX", 50),
+        temp_file_grace_seconds=_int(e, "TEMP_FILE_GRACE_SECONDS", 600, minimum=0),
         daily_call_cap=_int(e, "DAILY_CALL_CAP", 100),
         langchain_tracing_v2=_bool(e, "LANGCHAIN_TRACING_V2", False),
         langchain_api_key=_optional(e, "LANGCHAIN_API_KEY"),

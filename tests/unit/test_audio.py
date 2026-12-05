@@ -1,12 +1,14 @@
 """Format detection and validation (REQ-AUD-01..03, P4)."""
 
 import hashlib
+import struct
 from pathlib import Path
 
 import pytest
 
 from src.graph.state import AudioProperties
 from src.utils.audio import (
+    DURATION_ERROR,
     MAX_DURATION_SECONDS,
     MAX_FILE_SIZE_BYTES,
     PROPERTIES_ERROR,
@@ -20,7 +22,7 @@ from src.utils.audio import (
     validate_audio_file,
 )
 from tests.conftest import make_wav_bytes
-from tests.helpers import wav_claiming
+from tests.helpers import riff_wav, wav_claiming
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "audio"
@@ -198,6 +200,79 @@ def test_wav_zero_framerate() -> None:
     assert res.error == "Could not read WAV header."
 
 
+# --- non-PCM WAV (telephony codecs; audio review F2) -------------------------------------
+
+FLOAT_EXT = struct.pack("<H", 0)  # cbSize = 0, as most float writers emit
+FACT = b"fact" + struct.pack("<II", 4, 8000)
+EXTENSIBLE = struct.pack("<HHI", 22, 16, 0x4) + b"\x01\x00" + b"\x00" * 14  # PCM sub-format
+ODD_LIST = b"LIST" + struct.pack("<I", 3) + b"abc" + b"\x00"  # odd size + pad byte
+
+NON_PCM = [
+    pytest.param(7, 8000, 1, 8, b"", b"", id="mu-law-8k"),
+    pytest.param(6, 8000, 1, 8, b"", b"", id="a-law-8k"),
+    pytest.param(3, 16000, 1, 32, FLOAT_EXT, FACT, id="float32"),
+    pytest.param(0xFFFE, 16000, 2, 16, EXTENSIBLE, b"", id="extensible-stereo"),
+    pytest.param(7, 8000, 1, 8, b"", ODD_LIST, id="odd-chunk-padding"),
+]
+
+
+@pytest.mark.parametrize(("codec", "rate", "channels", "bits", "ext", "chunks"), NON_PCM)
+def test_non_pcm_wav_is_accepted_with_header_properties(
+    codec: int, rate: int, channels: int, bits: int, ext: bytes, chunks: bytes
+) -> None:
+    """Python's `wave` rejects these; the RIFF chunk parser reads them (1.5 s each)."""
+    data = riff_wav(
+        codec,
+        rate=rate,
+        channels=channels,
+        bits=bits,
+        data=b"\x00" * int(1.5 * rate * channels * bits // 8),
+        fmt_extra=ext,
+        before_data=chunks,
+    )
+    assert validate_audio_file(data, "call.wav") == ValidationResult(True, "wav", None)
+    props = extract_audio_properties(data, "wav")
+    assert props.duration_seconds == pytest.approx(1.5)
+    assert (props.sample_rate, props.channels, props.format) == (rate, channels, "wav")
+
+
+@pytest.mark.parametrize("codec", [6, 7, 3])
+def test_long_non_pcm_wav_gives_duration_error_before_size(codec: int) -> None:
+    """Break-check (P4): the header claim is judged before the size gate for any codec."""
+    data = riff_wav(codec, data=b"\x00" * 64, data_size=8000 * (MAX_DURATION_SECONDS + 1))
+    res = validate_audio_file(data, "long.wav", max_bytes=10)
+    assert res.error == "Audio exceeds maximum duration of 60 minutes."
+    assert res.error == DURATION_ERROR
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(riff_wav(7)[:30], id="fmt-body-truncated"),
+        pytest.param(
+            b"RIFF\x00\x00\x00\x00WAVE" + b"fmt " + struct.pack("<I", 14) + b"\x00" * 14,
+            id="fmt-too-short",
+        ),
+        pytest.param(
+            b"RIFF\x00\x00\x00\x00WAVE" + b"data" + struct.pack("<I", 4) + b"\x00" * 4,
+            id="data-before-fmt",
+        ),
+        pytest.param(b"RIFF\x00\x00\x00\x00WAVE" + FACT, id="no-data-chunk"),
+        pytest.param(riff_wav(7, channels=0), id="zero-channels"),
+    ],
+)
+def test_malformed_riff_is_unreadable(data: bytes) -> None:
+    assert validate_audio_file(data, "bad.wav").error == "Could not read WAV header."
+    with pytest.raises(AudioValidationError):
+        extract_audio_properties(data, "wav")
+
+
+def test_wav_properties_need_a_riff_wave_signature() -> None:
+    """`extract_audio_properties(..., "wav")` re-checks the signature (big-endian RIFX: no)."""
+    with pytest.raises(AudioValidationError):
+        extract_audio_properties(b"RIFX" + riff_wav(7, data=b"\x00" * 80)[4:], "wav")
+
+
 LEAKY_NAME = "caller-555-0199-ssn.wav"
 
 ONE_MB = 1024 * 1024
@@ -305,7 +380,7 @@ def test_properties_mp3() -> None:
     data = (ROOT / "data" / "samples" / "01_normal.mp3").read_bytes()
     props = extract_audio_properties(data, "mp3")
     assert props.format == "mp3"
-    assert props.duration_seconds == pytest.approx(68.976, abs=0.5)
+    assert props.duration_seconds == pytest.approx(73.08, abs=0.5)
     assert props.sample_rate == 16000
     assert props.channels == 1
 
@@ -416,3 +491,63 @@ FIXTURE_SHA256 = {
 def test_fixture_sha256_is_pinned(name: str) -> None:
     """A silent fixture replacement fails here; see tests/fixtures/audio/README.md."""
     assert hashlib.sha256((FIXTURES / name).read_bytes()).hexdigest() == FIXTURE_SHA256[name]
+
+
+# ---- median_pitch (diarization signal) --------------------------------------------------------
+
+
+def _sine(hz: float, seconds: float = 1.0, rate: int = 16000, amp: float = 0.5):  # type: ignore[no-untyped-def]
+    import numpy as np  # noqa: PLC0415
+
+    return amp * np.sin(2 * np.pi * hz * np.arange(int(rate * seconds)) / rate)
+
+
+@pytest.mark.parametrize("hz", [110.0, 150.0, 220.0, 300.0])
+def test_median_pitch_finds_the_tone(hz: float) -> None:
+    from src.utils.audio import median_pitch  # noqa: PLC0415
+
+    assert median_pitch(_sine(hz), 16000) == pytest.approx(hz, rel=0.04)
+
+
+def test_median_pitch_silence_and_short_input_are_none() -> None:
+    from src.utils.audio import median_pitch  # noqa: PLC0415
+
+    assert median_pitch(_sine(150, amp=0.0), 16000) is None
+    assert median_pitch(_sine(150, seconds=0.01), 16000) is None
+    assert median_pitch(_sine(150), 0) is None
+
+
+def test_median_pitch_noise_has_no_pitch() -> None:
+    import numpy as np  # noqa: PLC0415
+
+    from src.utils.audio import median_pitch  # noqa: PLC0415
+
+    noise = np.random.default_rng(7).uniform(-0.5, 0.5, 16000)
+    assert median_pitch(noise, 16000) is None
+
+
+def test_median_pitch_caps_frames_on_long_input() -> None:
+    from src.utils.audio import median_pitch  # noqa: PLC0415
+
+    assert median_pitch(_sine(200, seconds=10.0), 16000) == pytest.approx(200, rel=0.04)
+
+
+def test_median_pitch_flat_dc_signal_has_no_pitch() -> None:
+    from src.utils.audio import median_pitch  # noqa: PLC0415
+
+    assert median_pitch([0.5] * 16000, 16000) is None  # loud but no oscillation
+
+
+@pytest.mark.parametrize("placeholder", [0, 0xFFFFFFFF])
+def test_streamed_wav_placeholder_size_uses_the_bytes_present(placeholder: int) -> None:
+    """A streamed WAV (ffmpeg to a pipe, some phone exports) writes 0 or 0xFFFFFFFF as the data
+    size; the duration then comes from the bytes actually in the file."""
+    data = riff_wav(1, rate=8000, bits=8, data=b"\x80" * 16000, data_size=placeholder)
+    assert validate_audio_file(data, "x.wav").is_valid
+    props = extract_audio_properties(data, "wav")
+    assert props.duration_seconds == pytest.approx(2.0)
+
+
+def test_streamed_wav_placeholder_still_checked_against_the_limit() -> None:
+    data = riff_wav(1, rate=8, bits=8, data=b"\x80" * (8 * (MAX_DURATION_SECONDS + 1)), data_size=0)
+    assert validate_audio_file(data, "x.wav").error == DURATION_ERROR

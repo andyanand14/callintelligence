@@ -21,7 +21,7 @@ MP3 = Path(__file__).resolve().parents[2] / "data" / "samples" / "01_normal.mp3"
 def _setup(monkeypatch: pytest.MonkeyPatch, texts: list[str]) -> Mock:
     model = fake_model([seg(t, i * 3.0, i * 3.0 + 2) for i, t in enumerate(texts)])
     monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
-    manager = Mock()
+    manager = Mock(spec=["detect_injection", "redact_transcript", "invoke"])
     manager.detect_injection = Mock(wraps=tr.detect_injection)
     manager.redact_transcript = Mock(wraps=tr.redact_transcript)
     monkeypatch.setattr(tr, "detect_injection", manager.detect_injection)

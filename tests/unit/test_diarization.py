@@ -94,3 +94,74 @@ def test_input_not_mutated() -> None:
     segs = [seg(0, 1, "I'm calling about it")]
     SpeakerDiarizer().assign(segs)
     assert segs[0].speaker == "Agent"
+
+
+# ---- voice pitch signal -------------------------------------------------------------------
+
+
+def pitched(pitches: list[float | None], texts: list[str] | None = None) -> list[str]:
+    texts = texts or ["Okay"] * len(pitches)
+    segs = [seg(i, i + 0.9, t) for i, t in enumerate(texts)]
+    return [s.speaker for s in SpeakerDiarizer().assign(segs, pitches)]
+
+
+def test_pitch_groups_label_alternating_voices() -> None:
+    # Gaps and text alone would keep one speaker; the two voices split them.
+    assert pitched([210, 120, 205, 118, 200]) == [
+        "Agent",
+        "Customer",
+        "Agent",
+        "Customer",
+        "Agent",
+    ]
+
+
+def test_first_pitched_voice_is_agent_on_a_tie() -> None:
+    assert pitched([120, 210, 118, 205])[:2] == ["Agent", "Customer"]
+
+
+def test_content_patterns_name_the_agent_voice() -> None:
+    texts = ["Okay", "Thank you for calling", "Sure", "How can I help you today"]
+    # The low voice says the agent phrases, so it is the Agent even though it speaks second.
+    assert pitched([210, 120, 205, 118], texts) == ["Customer", "Agent", "Customer", "Agent"]
+
+
+def test_customer_pattern_on_first_voice_makes_it_the_customer() -> None:
+    texts = ["I'm calling about my bill", "Okay", "Sure", "Right"]
+    assert pitched([210, 120, 205, 118], texts)[0] == "Customer"
+
+
+def test_segments_without_pitch_use_the_text_rules() -> None:
+    texts = ["Okay", "Sure", "Hello", "my account is locked", "Right"]
+    out = pitched([210, None, 205, None, 120], texts)
+    assert out[1] == "Agent"  # same speaker as before, no switch signal
+    assert out[3] == "Customer"  # content pattern
+
+
+@pytest.mark.parametrize(
+    "pitches",
+    [
+        [210, 205, 200, 195],  # one voice: closer than PITCH_RATIO_MIN
+        [210, 120, None, None],  # too few pitched segments
+        [210, 205, 200, 120],  # the second voice has a single segment
+    ],
+)
+def test_unclear_voices_fall_back_to_text_rules(pitches: list[float | None]) -> None:
+    assert pitched(pitches) == ["Agent"] * 4
+
+
+def test_pitch_list_of_wrong_length_is_ignored() -> None:
+    assert pitched_mismatch() == ["Agent", "Agent"]
+
+
+def pitched_mismatch() -> list[str]:
+    segs = [seg(0, 1, "Okay"), seg(1, 2, "Sure")]
+    return [s.speaker for s in SpeakerDiarizer().assign(segs, [210, 120, 205])]
+
+
+def test_threshold_lies_between_the_voices() -> None:
+    from src.agents.transcription import _pitch_threshold  # noqa: PLC0415
+
+    threshold = _pitch_threshold([210, 120, 205, 118])
+    assert threshold is not None and 120 < threshold < 205
+    assert _pitch_threshold([]) is None

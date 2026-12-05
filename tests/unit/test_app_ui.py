@@ -563,3 +563,45 @@ def test_table_headers_do_not_wrap() -> None:
     demo = build_demo(config=_cfg(False))
     styles = [str(b.value) for b in demo.blocks.values() if type(b).__name__ == "HTML"]
     assert any("table th" in s and "white-space: nowrap" in s for s in styles)
+
+
+# ---- M7 final UX: header, empty-state hints ----
+
+
+def _by_elem_id(demo, elem_id: str):
+    return next(b for b in demo.blocks.values() if getattr(b, "elem_id", None) == elem_id)
+
+
+def test_header_says_what_the_demo_does_and_its_limits_from_config() -> None:
+    from src.services.views import intro_markdown
+
+    cfg = _cfg(False, MAX_FILE_SIZE_MB="7")
+    intro = _by_elem_id(build_demo(INFO, cfg), "intro")
+    assert type(intro).__name__ == "Markdown"
+    assert str(intro.value) == intro_markdown(cfg)
+    assert "up to 7 MB" in str(intro.value)
+
+
+@pytest.mark.parametrize(
+    ("table_label", "hint_id", "hint_name"),
+    [
+        ("Past calls", "history-empty", "HISTORY_EMPTY_HINT"),
+        ("Recent audit events", "events-empty", "EVENTS_EMPTY_HINT"),
+    ],
+)
+def test_empty_table_hint_shown_first_and_follows_table_changes(
+    table_label: str, hint_id: str, hint_name: str
+) -> None:
+    from src.services import views
+
+    hint_text = getattr(views, hint_name)
+    demo = build_demo(INFO, _cfg(False))
+    table = _by_label(demo, table_label)
+    hint = _by_elem_id(demo, hint_id)
+    assert table.type == "array"  # the handler gets list rows, not a DataFrame
+    assert str(hint.value) == hint_text  # empty before the first refresh
+    (dep,) = _targeting(demo, table, "change")
+    assert dep["outputs"] == [hint._id] and dep["api_name"] is False
+    fn = demo.fns[dep["id"]].fn
+    assert fn([["", "", "", ""]]) == hint_text
+    assert fn([["2026-01-01 00:00:00", "x", "y", "z"]]) == ""

@@ -17,9 +17,14 @@ def test_session_scope(monkeypatch: pytest.MonkeyPatch, db_engine: Engine) -> No
         {"LLM_PROVIDER": "mock", "APP_ENV": "space", "SESSION_ID_SALT": SALT}, dotenv=False
     )
     workflow = compile_workflow(config, db_engine)
-    # a seeded row: no session id (as `seed.py` will write it)
+    # a seeded row: no session id (as `seed.py` writes it). On the Space a call without a
+    # session hash is refused (M7 F6), so this row is written with an off-Space config.
+    local = load_config({"LLM_PROVIDER": "mock", "APP_ENV": "docker"}, dotenv=False)
     seeded = process_call(
-        SAMPLES / "01_normal.mp3", workflow=workflow, config=config, db_engine=db_engine
+        SAMPLES / "01_normal.mp3",
+        workflow=compile_workflow(local, db_engine),
+        config=local,
+        db_engine=db_engine,
     )
     mine = process_call(
         SAMPLES / "02_pii_card.mp3",

@@ -1,8 +1,9 @@
 """Intake agent: the gatekeeper before any transcription or LLM call (REQ-AUD-05/06, P4, P11).
 
 `run_intake` validates the audio (P4 order lives in `validate_audio_file`), reads its
-properties, hashes the original bytes, writes the temp file and scans the caller metadata
-and filename for PII. It never raises: every failure becomes a failed `IntakeResult`.
+properties, rejects any format over the 60-minute limit, hashes the original bytes, writes the
+temp file and scans the caller metadata and filename for PII. It never raises: every failure
+becomes a failed `IntakeResult`.
 `intake_step` is the LangGraph node wrapper. No module-level mutable state (REQ-ARC-07).
 """
 
@@ -22,6 +23,8 @@ from src.graph.state import (
 )
 from src.security.audit import log_best_effort
 from src.utils.audio import (
+    DURATION_ERROR,
+    MAX_DURATION_SECONDS,
     MAX_FILE_SIZE_BYTES,
     AudioValidationError,
     extract_audio_properties,
@@ -93,6 +96,11 @@ def run_intake(audio: AudioInput, *, max_bytes: int = MAX_FILE_SIZE_BYTES) -> In
             logger.info("intake failed: call_id=%s pii_fields=%s", call_id, pii_scan.fields)
             return _make_failed_result(call_id, error, pii_scan)
         props = extract_audio_properties(data, check.format)
+        if props.duration_seconds > MAX_DURATION_SECONDS:
+            # P4 for every format: WAV was already checked before the size gate; MP3, FLAC
+            # and M4A durations are only known here, from their container headers.
+            logger.info("intake failed: call_id=%s duration over limit", call_id)
+            return _make_failed_result(call_id, DURATION_ERROR, pii_scan)
         digest = hashlib.sha256(data).hexdigest()
         path = write_temp(data, "." + check.format)
         logger.info(

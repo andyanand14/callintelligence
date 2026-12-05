@@ -384,6 +384,27 @@ def test_ensure_private_space_refuses_public() -> None:
     with pytest.raises(smoke.SmokeError) as exc:
         smoke.ensure_private_space(api, SPACE)
     assert exc.value.code == 2
+    assert "ALLOW_PUBLIC_SPACE=1" in str(exc.value)
+
+
+def test_ensure_private_space_allows_public_only_with_opt_in(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    api = _hf_api(private=False)
+    smoke.ensure_private_space(api, SPACE, allow_public=True)
+    assert api.create_repo.call_args.kwargs["private"] is True  # a missing Space is still private
+    assert "public Space" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, False), ("", False), ("0", False), ("true", False), ("yes", False), ("1", True),
+     (" 1 ", True)],
+)  # fmt: skip
+def test_allow_public_space_needs_exactly_1(value: str | None, expected: bool) -> None:
+    env = {} if value is None else {"ALLOW_PUBLIC_SPACE": value}
+    assert smoke.allow_public_space(env) is expected
 
 
 def test_upload_deploy_is_one_upload_folder_commit_without_token_echo(
@@ -420,9 +441,23 @@ def test_upload_deploy_refuses_public_exit_2_and_uploads_nothing(
     monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
     monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
     monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    monkeypatch.delenv("ALLOW_PUBLIC_SPACE", raising=False)
     assert smoke.main(["--upload-deploy", str(tmp_path), "--message", "m"]) == 2
     api.upload_folder.assert_not_called()
     assert capsys.readouterr().out == ""
+
+
+def test_upload_deploy_to_public_space_with_opt_in_uploads(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    api = _hf_api(private=False)
+    monkeypatch.setattr(smoke, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(smoke, "HfApi", lambda token=None: api)
+    monkeypatch.setenv("HF_SPACE_ID", SPACE)
+    monkeypatch.setenv("ALLOW_PUBLIC_SPACE", "1")
+    assert smoke.main(["--upload-deploy", str(tmp_path), "--message", "m"]) == 0
+    api.upload_folder.assert_called_once()
+    assert capsys.readouterr().out.splitlines() == [SPACE_HOST]
 
 
 def test_upload_deploy_without_token_exit_2(

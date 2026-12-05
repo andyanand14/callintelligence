@@ -141,6 +141,35 @@ def test_sqlcipher_available_false_in_plain_sqlite() -> None:
     assert connection._sqlcipher_available() is False
 
 
+def test_wal_and_busy_timeout_applied_on_connect(tmp_path: Path) -> None:
+    """M7 D1: readers do not block the pipeline's writes, and a locked DB waits, not fails."""
+    engine = get_engine(tmp_path / "wal.db")
+    init_db(engine)
+    with engine.connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+        assert conn.execute(text("PRAGMA busy_timeout")).scalar() == 5000
+    assert connection.BUSY_TIMEOUT_MS == 5000
+    engine.dispose()
+
+
+def test_sqlcipher_key_is_set_before_the_journal_pragmas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PRAGMA key must be the first statement on an encrypted connection."""
+    order: list[str] = []
+    monkeypatch.setattr(connection, "_sqlcipher_available", lambda: True)
+    monkeypatch.setattr(connection, "_set_sqlcipher_key", lambda _c, _k: order.append("key"))
+    real = connection._set_sqlite_pragmas
+    monkeypatch.setattr(
+        connection, "_set_sqlite_pragmas", lambda c: (order.append("pragmas"), real(c))
+    )
+    engine = get_engine(tmp_path / "order.db", "k")
+    with engine.connect():
+        pass
+    assert order == ["key", "pragmas"]
+    engine.dispose()
+
+
 def test_sqlcipher_available_true_when_module_importable(monkeypatch: pytest.MonkeyPatch) -> None:
     import sys
     import types

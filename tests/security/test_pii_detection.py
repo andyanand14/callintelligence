@@ -1,6 +1,7 @@
 """PII redactor (REQ-SEC-02, REQ-TST-03, P1, SPEC §8)."""
 
 import logging
+import random
 import re
 
 import pytest
@@ -470,3 +471,157 @@ def test_count_placeholders_counts_by_type() -> None:
     # a label the redactor never writes (the real one is CREDIT_CARD) is not a redaction
     assert count_placeholders("[REDACTED_CARD] [REDACTED_PASSPORT]") == {}
     assert count_placeholders("nothing here") == {}
+
+
+# --- M7 final review CQ1: full_text and segments fuse overlapping spans the same way (P1) -------
+CQ1_FUZZ = "4 two 4 nine 1234 6789 1234 1234"
+
+
+def test_cq1_overlapping_spoken_and_view_spans_leave_no_raw_tail() -> None:
+    # The spoken-digit card and the view card overlap without one containing the other.
+    result = redact_pii(CQ1_FUZZ)
+    assert result.redacted_text == "[REDACTED_CREDIT_CARD]"
+    assert result.counts == {"CREDIT_CARD": 1}
+
+
+def test_cq1_full_text_matches_single_segment() -> None:
+    out = redact_transcript(_transcript([CQ1_FUZZ]))
+    assert out.full_text == out.segments[0].text == "[REDACTED_CREDIT_CARD]"
+
+
+_FUZZ_TOKENS = [
+    *"zero one two three four five six seven eight nine".split(),
+    *(str(d) for d in range(10)),
+    "and", "ok", "card",
+]  # fmt: skip
+_GROUP = re.compile(r"(?<!\d)\d{4}(?!\d)")
+
+
+def _raw_spans(text: str) -> list[tuple[int, int, str]]:
+    return (
+        pii_redactor._view_spans(text)
+        + pii_redactor._spoken_spans(text)
+        + pii_redactor._spoken_email_spans(text)
+    )
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_cq1_property_no_digit_group_inside_any_finder_span_survives(seed: int) -> None:
+    """Random digit-word / digit-group strings: every 4-digit group that any finder span touches
+    is gone from the output (no raw tail beside a card placeholder), and every other group stays."""
+    rng = random.Random(seed)
+    for _ in range(25):
+        tokens = [
+            f"{rng.randrange(10000):04d}" if rng.random() < 0.35 else rng.choice(_FUZZ_TOKENS)
+            for _ in range(rng.randint(4, 16))
+        ]
+        text = " ".join(tokens)
+        spans = _raw_spans(text)
+        uncovered = [
+            m.group()
+            for m in _GROUP.finditer(text)
+            if not any(s < m.end() and m.start() < e for s, e, _ in spans)
+        ]
+        out = redact_pii(text).redacted_text
+        assert sorted(_GROUP.findall(out)) == sorted(uncovered), text
+
+
+# --- M7 final review F2 / F3: card and SSN separator and length variants ------------------------
+CARD_VARIANTS = [
+    "4111.1111.1111.1111",
+    "4111-1111 1111-1111",
+    "4111 11111111 1111",
+    "4111–1111–1111–1111",  # en dash
+    "4111—1111—1111—1111",  # em dash
+    "4111‑1111‑1111‑1111",  # non-breaking hyphen
+    "3056 930902 5904",  # Diners 4-6-4 (14 digits)
+    "3056.930902.5904",
+    "3782.822463.10005",  # Amex 4-6-5 (15 digits)
+    "3782–822463–10005",
+    "4111 1111 1111 1111 111",  # 19 digits
+    # Whisper writes a long spoken number with thousands commas (real Kokoro-sample output).
+    "4,111,111,111,111,111",
+    "4,111,111,111,111",  # 13 digits: a digit group dropped in transcription
+    "4,111,111,111,111,111,111",  # 19 digits
+]
+
+
+@pytest.mark.parametrize("card", CARD_VARIANTS)
+def test_card_variants_fully_redacted(card: str) -> None:
+    result = redact_pii(f"the card is {card} thanks")
+    assert result.redacted_text == "the card is [REDACTED_CREDIT_CARD] thanks"
+    assert result.counts == {"CREDIT_CARD": 1}
+
+
+SSN_VARIANTS = [
+    "123.45.6789",
+    "my ssn is 123.45.6789.",
+    "123–45–6789",
+    "123—45—6789",
+    "123.45-6789",
+    "ssn 123 – 45 – 6789",
+    "It is 123-45-67789.",  # Whisper repeated a digit in the last group (real sample output)
+]
+
+
+@pytest.mark.parametrize("text", SSN_VARIANTS)
+def test_ssn_variants_fully_redacted(text: str) -> None:
+    result = redact_pii(text)
+    assert not re.search(r"\d", result.redacted_text), result.redacted_text
+    assert result.counts == {"SSN": 1}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the date is 2024.01.15 and the time 10.30.45",
+        "version 1.2.3 shipped",
+        "order 1234-5678-9012 is on its way",
+        "it weighs 1.5 kg and costs $1,234.56",
+        "the router is at 192.168.1.100",
+        "call at 10:30 on 2024-01-15",
+        "ticket 2024-0115-0930 opened",
+        "the zip code is 90,210 and the balance $1,234,567",
+        "a population of 1,000,000,000",
+    ],
+)
+def test_widened_separators_false_positives(text: str) -> None:
+    assert redact_pii(text) == RedactionResult(text, False, {})
+
+
+def test_card_then_a_separate_year_keeps_the_year() -> None:
+    assert redact_pii("card 4111 1111 1111 1111 2024").redacted_text == (
+        "card [REDACTED_CREDIT_CARD] 2024"
+    )
+
+
+def test_redactor_version_bumped_for_union_and_new_patterns() -> None:
+    assert pii_redactor.REDACTOR_VERSION == "5"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "card 4,111,111,111,111,111,111,111 and the code",  # 22 digits: card read out with its CVV
+        "SSN is 123,456,789",  # Whisper's comma format for a 9-digit SSN
+        "my social is 123 456 789",
+        "ssn 123-456-789",
+        "the ssn is 123 - 45 - 67789",  # pause around the dashes and a repeated digit
+    ],
+)
+def test_whisper_number_formats_leave_no_digits(text: str) -> None:
+    redacted = redact_pii(text).redacted_text
+    assert not re.search(r"\d{3}", redacted), redacted
+
+
+def test_nine_grouped_digits_without_ssn_context_are_kept() -> None:
+    assert redact_pii("order 123 456 789 shipped").redacted_text == "order 123 456 789 shipped"
+
+
+def test_long_unbroken_run_is_redacted_in_linear_time() -> None:
+    """A 50k-character run with no spaces used to take ~18 s (EMAIL scanned it per start)."""
+    import time  # noqa: PLC0415 - local to this timing test
+
+    started = time.perf_counter()
+    redact_pii("9" * 50_000 + " a" + "b" * 30_000)
+    assert time.perf_counter() - started < 2.0

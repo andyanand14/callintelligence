@@ -6,15 +6,15 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     ignore:
-      - dependency-name: gradio  # ADR-003 cap
+      - dependency-name: gradio  # held below the next major on purpose (see README, accepted advisories)
         versions: [">=6"]
-      - dependency-name: huggingface-hub  # ADR-003 cap
+      - dependency-name: huggingface-hub  # held below the next major on purpose (see README, accepted advisories)
         versions: [">=2"]
-      - dependency-name: pydantic  # ADR-003 cap
+      - dependency-name: pydantic  # held below the next major on purpose (see README, accepted advisories)
         versions: [">=2.12.4"]
-      - dependency-name: langchain-google-genai  # ADR-003 cap
+      - dependency-name: langchain-google-genai  # held below the next major on purpose (see README, accepted advisories)
         versions: [">=4.4"]
-      - dependency-name: mutmut  # ADR-003 cap
+      - dependency-name: mutmut  # held below the next major on purpose (see README, accepted advisories)
         versions: [">=3.8"]
   - package-ecosystem: github-actions
     directory: "/"

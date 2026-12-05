@@ -66,6 +66,18 @@ def isolated_tempdir(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.T
     return path
 
 
+@pytest.fixture(autouse=True)
+def short_decoded_audio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whisper is mocked and most tests pass a fake audio path, so the pre-transcribe decode
+    check (`_decoded_seconds`, REQ-AUD-03 defence) reports 1 s by default. Its own tests call
+    the real function, captured at import, or patch it to a long value."""
+    import src.agents.transcription as tr  # noqa: PLC0415 - patch target, imported lazily
+
+    monkeypatch.setattr(tr, "_decoded_seconds", lambda path, limit: 1.0)
+    # Pitch-based diarization decodes the audio; fake paths have none, so text rules apply.
+    monkeypatch.setattr(tr, "_segment_pitches", lambda path, segments: None)
+
+
 @pytest.fixture
 def tmp_db_url(tmp_path, monkeypatch: pytest.MonkeyPatch) -> str:
     """Per-test SQLite URL under `tmp_path`; the file path is also exported as DB_PATH."""

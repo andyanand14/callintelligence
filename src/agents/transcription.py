@@ -9,9 +9,9 @@ steps (`transcribe_step`, `injection_check_step`, `pii_redact_step`). The cache 
 Logs carry counts, durations and model settings only, never transcript text or paths (P11).
 """
 
-import hashlib
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -19,7 +19,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
-from faster_whisper import WhisperModel
+import av
+from faster_whisper import WhisperModel, decode_audio
 from pydantic import ValidationError
 from sqlalchemy import Engine, delete, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -41,6 +42,7 @@ from src.security.pii_redactor import (
     redact_pii,
     redact_transcript,
 )
+from src.utils.audio import DURATION_ERROR, MAX_DURATION_SECONDS, median_pitch
 from src.utils.config import Config, load_config
 
 logger = logging.getLogger(__name__)
@@ -92,15 +94,32 @@ def _detect_device(config: Config) -> tuple[str, str]:
         return _CPU
 
 
+def _load_model(cfg: Config) -> tuple[WhisperModel, str, str]:
+    """(model, device, compute_type). In `auto` mode a failed CUDA load falls back to CPU int8.
+
+    A missing or mismatched cuDNN, or a GPU without float16, makes the CUDA load raise. An
+    explicit `WHISPER_DEVICE=cuda` still fails loudly. The warning names the class only (P11).
+    """
+    device, compute_type = _detect_device(cfg)
+    try:
+        model = WhisperModel(cfg.whisper_model_size, device=device, compute_type=compute_type)
+    except Exception as exc:
+        if device != _CUDA[0] or cfg.whisper_device == _CUDA[0]:
+            raise
+        logger.warning("whisper cuda load failed: %s, falling back to cpu/int8", type(exc).__name__)
+        device, compute_type = _CPU
+        model = WhisperModel(cfg.whisper_model_size, device=device, compute_type=compute_type)
+    return model, device, compute_type
+
+
 def _get_whisper_model(config: Config | None = None) -> WhisperModel:
     """The shared Whisper model; loaded once, reloaded only when the size changes."""
     global _model, _model_size  # noqa: PLW0603 - the singleton is the point (REQ-STT-01)
     cfg = config or load_config()
     with _model_lock:
         if _model is None or _model_size != cfg.whisper_model_size:
-            device, compute_type = _detect_device(cfg)
             started = time.perf_counter()
-            _model = WhisperModel(cfg.whisper_model_size, device=device, compute_type=compute_type)
+            _model, device, compute_type = _load_model(cfg)
             _model_size = cfg.whisper_model_size
             logger.info(
                 "whisper model loaded: size=%s device=%s compute_type=%s seconds=%.1f",
@@ -120,12 +139,17 @@ _NON_SPEECH_WORDS = (
 )
 _BLANK_RE = re.compile(r"\[\s*BLANK_AUDIO\s*\]", re.IGNORECASE)
 _DOTS_RE = re.compile(r"\.{4,}")
-_LABEL_RE = re.compile(rf"[\[(]\s*(?:{_NON_SPEECH_WORDS})\s*[\])]", re.IGNORECASE)
+# A short caption naming a non-speech sound: "(music)", "(upbeat music)", "[Music playing]",
+# "*coughs*". The brackets must pair up and the caption stays short (at most ~40 characters).
+_CAPTION = rf"[\w\s'-]{{0,20}}?\b(?:{_NON_SPEECH_WORDS})\b[\w\s'-]{{0,20}}?"
+_LABEL_RE = re.compile(rf"\[{_CAPTION}\]|\({_CAPTION}\)|\*{_CAPTION}\*", re.IGNORECASE)
 _NOTE_RE = re.compile("[♪♫]")
+# Video-outro hallucinations. Dropped only when they make up the WHOLE segment (punctuation aside):
+# "thank you for watching over my account" or "please subscribe to the premium plan" is speech.
 _FOOTER_RE = re.compile(
-    r"\b(?:thanks|thank you) for (?:watching|listening to this video)\b[^.!?\n]*[.!?]?"
-    r"|\bplease (?:like and )?subscribe\b[^.!?\n]*[.!?]?"
-    r"|\bsubscribe to (?:the|my|our) channel\b[^.!?\n]*[.!?]?",
+    r"\W*(?:(?:(?:thanks|thank you) for (?:watching|listening to this video)"
+    r"|please (?:like and )?subscribe(?: to (?:the|my|our) channel)?"
+    r"|(?:like and )?subscribe to (?:the|my|our) channel)\W*)+",
     re.IGNORECASE,
 )
 # A 1-4 word phrase repeated 3+ times in a row collapses to one; two repeats stay.
@@ -149,10 +173,11 @@ def _collapse_repeat(match: re.Match[str]) -> str:
 
 def _clean_transcript_text(text: str) -> str:
     """Remove Whisper artifacts, collapse runaway repeats, normalise whitespace."""
-    for pattern in (_BLANK_RE, _DOTS_RE, _LABEL_RE, _NOTE_RE, _FOOTER_RE):
+    for pattern in (_BLANK_RE, _DOTS_RE, _LABEL_RE, _NOTE_RE):
         text = pattern.sub(" ", text)
     text = _REPEAT_RE.sub(_collapse_repeat, text)
-    return _SPACE_RE.sub(" ", text).strip()
+    text = _SPACE_RE.sub(" ", text).strip()
+    return "" if _FOOTER_RE.fullmatch(text) else text
 
 
 # --- confidence (REQ-STT-05) ---
@@ -167,11 +192,16 @@ def _segment_confidence(avg_logprob: float, no_speech_prob: float) -> float:
     return round(0.7 * _clamp(1 + avg_logprob) + 0.3 * _clamp(1 - no_speech_prob), 4)
 
 
-# --- diarization (REQ-STT-05) ---
+# --- diarization (REQ-STT-06) ---
 
 GAP_SWITCH_SECONDS = 1.2
 DEFAULT_LONG_SEGMENT_SECONDS = 4.0
 _SHORT_REPLY_MAX_WORDS = 3
+# Bump when cleaning or speaker labelling changes what a cached transcript would contain.
+TRANSCRIPT_VERSION = "2"
+PITCH_RATIO_MIN = 1.25  # two voices count as distinct when their median pitches differ by 25%
+_MIN_PITCHED_SEGMENTS = 4  # and each voice has at least two segments with a pitch
+_PITCH_SAMPLE_RATE = 16000
 
 _AGENT_PATTERNS = tuple(
     re.compile(p, re.IGNORECASE)
@@ -200,10 +230,38 @@ def _other(speaker: str) -> str:
     return "Customer" if speaker == "Agent" else "Agent"
 
 
+def _pitch_threshold(pitches: list[float | None]) -> float | None:
+    """Split the segment pitches into two voices (1-D two-means on log pitch).
+
+    Returns the boundary pitch, or None when there are too few pitched segments, a voice has
+    fewer than two segments, or the two voices are closer than `PITCH_RATIO_MIN`.
+    """
+    logs = sorted(math.log(p) for p in pitches if p)
+    if len(logs) < _MIN_PITCHED_SEGMENTS:
+        return None
+
+    def sse(part: list[float]) -> float:
+        mean = sum(part) / len(part)
+        return sum((v - mean) ** 2 for v in part)
+
+    k = min(range(1, len(logs)), key=lambda i: sse(logs[:i]) + sse(logs[i:]))
+    low, high = logs[:k], logs[k:]
+    if min(len(low), len(high)) < 2:
+        return None
+    if math.exp(sum(high) / len(high) - sum(low) / len(low)) < PITCH_RATIO_MIN:
+        return None
+    return math.exp((logs[k - 1] + logs[k]) / 2)
+
+
 class SpeakerDiarizer:
-    """Heuristic Agent/Customer labels. Priority per segment: content pattern, gap, question,
-    short affirmation after a long segment, else the same speaker. The first is Agent unless
-    it matches a customer pattern."""
+    """Heuristic Agent/Customer labels (REQ-STT-06).
+
+    With voice pitches whose two groups are clearly apart, each segment takes its voice's
+    label; content patterns decide which voice is the Agent (ties: the first pitched
+    segment's voice, unless it matches a customer pattern). Otherwise, and for segments with
+    no pitch, the text rules apply in priority order: content pattern, gap, question, short
+    affirmation after a long segment, else the same speaker. The first is Agent unless it
+    matches a customer pattern."""
 
     def __init__(self, long_segment_seconds: float = DEFAULT_LONG_SEGMENT_SECONDS) -> None:
         self.long_segment_seconds = long_segment_seconds
@@ -233,11 +291,45 @@ class SpeakerDiarizer:
             return _other(prev_speaker)
         return prev_speaker
 
-    def assign(self, segments: list[TranscriptionSegment]) -> list[TranscriptionSegment]:
-        """New segments with `speaker` set; the input list is not modified."""
+    def _agent_is_high(
+        self, segments: list[TranscriptionSegment], pitches: list[float | None], threshold: float
+    ) -> bool:
+        """Which voice is the Agent: content-pattern votes, else the first pitched segment."""
+        votes = {True: 0, False: 0}
+        for seg, pitch in zip(segments, pitches, strict=True):
+            content = self._content_speaker(seg.text) if pitch else None
+            if content is not None:
+                votes[pitch >= threshold] += 1 if content == "Agent" else -1  # type: ignore[operator]
+        if votes[True] != votes[False]:
+            return votes[True] > votes[False]
+        first = next(i for i, p in enumerate(pitches) if p)
+        first_high = pitches[first] >= threshold  # type: ignore[operator]
+        is_customer = self._content_speaker(segments[first].text) == "Customer"
+        return first_high != is_customer
+
+    def assign(
+        self,
+        segments: list[TranscriptionSegment],
+        pitches: list[float | None] | None = None,
+    ) -> list[TranscriptionSegment]:
+        """New segments with `speaker` set; the input list is not modified.
+
+        `pitches` (one median pitch in Hz or None per segment) enables the voice signal.
+        """
+        threshold = None
+        if pitches is not None and len(pitches) == len(segments):
+            threshold = _pitch_threshold(pitches)
+        agent_high = (
+            self._agent_is_high(segments, pitches, threshold)  # type: ignore[arg-type]
+            if threshold is not None
+            else False
+        )
         out: list[TranscriptionSegment] = []
         for i, cur in enumerate(segments):
-            if i == 0:
+            pitch = pitches[i] if threshold is not None else None  # type: ignore[index]
+            if pitch:
+                speaker = "Agent" if (pitch >= threshold) == agent_high else "Customer"  # type: ignore[operator]
+            elif i == 0:
                 speaker = self._content_speaker(cur.text) or "Agent"
             else:
                 speaker = self._next_speaker(segments[i - 1], out[-1].speaker, cur)
@@ -245,19 +337,19 @@ class SpeakerDiarizer:
         return out
 
 
+def _segment_pitches(path: str, segments: list[TranscriptionSegment]) -> list[float | None] | None:
+    """Median voice pitch per segment, or None if the audio cannot be decoded (best effort:
+    the text rules still label the call). Logs the exception class only (P11)."""
+    try:
+        audio = decode_audio(path, sampling_rate=_PITCH_SAMPLE_RATE)
+    except Exception as exc:  # noqa: BLE001 - any decode failure falls back to text rules
+        logger.warning("diarization pitch skipped: %s", type(exc).__name__)
+        return None
+    rate = _PITCH_SAMPLE_RATE
+    return [median_pitch(audio[int(s.start * rate) : int(s.end * rate)], rate) for s in segments]
+
+
 # --- cache (REQ-STT-07, ADR-002 §4) ---
-
-_HASH_CHUNK = 8192
-
-
-def _compute_audio_hash(path: str) -> str:
-    """SHA-256 of the file, read in 8 KB chunks (equals `intake`'s hash of the same bytes)."""
-    digest = hashlib.sha256()
-    with open(path, "rb") as fh:
-        while chunk := fh.read(_HASH_CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
-
 
 _VERSION_KEY = "cache_version"
 
@@ -265,10 +357,14 @@ _VERSION_KEY = "cache_version"
 def cache_version(config: Config) -> str:
     """Version tag stored inside each cached result (ADR-017); any change makes old rows stale.
 
-    Built from the redactor version, the Whisper model size and the beam size, so a row made by
-    an older redactor or a different model is never served.
+    Built from the redactor version, the transcript version (cleaning and speaker labels), the
+    Whisper model size and the beam size, so a row made by older code or a different model is
+    never served.
     """
-    return f"r{REDACTOR_VERSION}-{config.whisper_model_size}-b{config.whisper_beam_size}"
+    return (
+        f"r{REDACTOR_VERSION}-t{TRANSCRIPT_VERSION}"
+        f"-{config.whisper_model_size}-b{config.whisper_beam_size}"
+    )
 
 
 def _purge_stale(engine: Engine, audio_hash: str) -> None:
@@ -349,12 +445,39 @@ def _is_low_quality(segments: list[TranscriptionSegment], halt_ratio: float) -> 
     return sum(s.low_confidence for s in segments) / len(segments) > halt_ratio
 
 
+class AudioTooLongError(Exception):
+    """The decoded audio is longer than `MAX_DURATION_SECONDS` (its header understated it)."""
+
+
+def _decoded_seconds(path: str, limit: float) -> float:
+    """Seconds of audio actually decoded from `path` (samples / sample rate, frame by frame).
+
+    Header durations can be forged (WAV data size, MP3 Xing frame count), so this counts the
+    real frames. It stops as soon as the count passes `limit`, so memory stays flat and a long
+    file costs at most `limit` seconds of decoding. Invalid frames are skipped, as
+    faster-whisper's own decoder does.
+    """
+    seconds = 0.0
+    with av.open(path, mode="r", metadata_errors="ignore") as container:
+        frames = container.decode(audio=0)
+        while seconds <= limit:
+            try:
+                frame = next(frames)
+            except StopIteration:
+                break
+            except av.error.InvalidDataError:
+                continue
+            seconds += frame.samples / frame.sample_rate
+    return seconds
+
+
 def run_transcription(
     intake: IntakeResult, db_engine: Engine | None, *, config: Config | None = None
 ) -> TranscriptionResult:
     """Transcribe the validated audio: cache lookup first, then Whisper, labels, quality flag.
 
-    A cache hit (needs `db_engine` and an `audio_hash`) never calls `transcribe`.
+    A cache hit (needs `db_engine` and an `audio_hash`) never calls `transcribe`. On a miss the
+    decoded length is checked first; over `MAX_DURATION_SECONDS` raises `AudioTooLongError`.
     """
     cfg = config or load_config()
     if not intake.audio_path:
@@ -363,6 +486,8 @@ def run_transcription(
         cached = _check_cache(db_engine, intake.audio_hash, intake.call_id, cache_version(cfg))
         if cached is not None:
             return cached
+    if _decoded_seconds(intake.audio_path, MAX_DURATION_SECONDS) > MAX_DURATION_SECONDS:
+        raise AudioTooLongError
     model = _get_whisper_model(cfg)
     kwargs = {**TRANSCRIBE_KWARGS, "beam_size": cfg.whisper_beam_size}
     started = time.perf_counter()
@@ -383,7 +508,8 @@ def run_transcription(
                 low_confidence=confidence < cfg.confidence_threshold,
             )
         )
-    segments = SpeakerDiarizer(cfg.long_segment_seconds).assign(segments)
+    pitches = _segment_pitches(intake.audio_path, segments) if segments else None
+    segments = SpeakerDiarizer(cfg.long_segment_seconds).assign(segments, pitches)
     low_quality = _is_low_quality(segments, cfg.low_confidence_halt_ratio)
     avg = round(sum(s.confidence for s in segments) / len(segments), 4) if segments else 0.0
     logger.info(
@@ -423,6 +549,9 @@ def transcribe_step(
     intake = state["intake"]
     try:
         result = run_transcription(intake, db_engine, config=config)
+    except AudioTooLongError:
+        logger.warning("transcribe_step rejected: decoded audio over the duration limit")
+        return {**state, "error": DURATION_ERROR}
     except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
         logger.error("transcribe_step failed: %s", type(exc).__name__)
         return {**state, "error": TRANSCRIPTION_FAILED_ERROR}

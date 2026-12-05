@@ -67,25 +67,30 @@ def test_nine_digits_without_a_keyword_are_not_an_ssn() -> None:
     assert redact_pii("order 123456789 shipped").pii_found is False
 
 
-# --- _merge_spans: earlier start wins, longer wins a tie, touching spans both stay ---------------
+# --- _union_spans (used for full text and segments since M7 CQ1): longer label wins a tie, -------
+# --- touching spans both stay, a partial overlap is fused rather than dropped -------------------
 
 
-def test_merge_spans_longer_span_wins_when_starts_tie() -> None:
-    assert pii_redactor._merge_spans([(0, 5, "A"), (0, 10, "B")]) == [(0, 10, "B")]
-    assert pii_redactor._merge_spans([(0, 10, "B"), (0, 5, "A")]) == [(0, 10, "B")]
+def test_union_spans_longer_span_wins_when_starts_tie() -> None:
+    assert pii_redactor._union_spans([(0, 5, "A"), (0, 10, "B")]) == [(0, 10, "B")]
+    assert pii_redactor._union_spans([(0, 10, "B"), (0, 5, "A")]) == [(0, 10, "B")]
 
 
-def test_merge_spans_earlier_start_wins_over_earlier_end() -> None:
-    assert pii_redactor._merge_spans([(2, 4, "A"), (0, 10, "B")]) == [(0, 10, "B")]
+def test_union_spans_earlier_start_wins_over_earlier_end() -> None:
+    assert pii_redactor._union_spans([(2, 4, "A"), (0, 10, "B")]) == [(0, 10, "B")]
 
 
-def test_merge_spans_keeps_spans_that_touch_without_overlapping() -> None:
+def test_union_spans_keeps_spans_that_touch_without_overlapping() -> None:
     spans = [(5, 8, "B"), (0, 5, "A")]
-    assert pii_redactor._merge_spans(spans) == [(0, 5, "A"), (5, 8, "B")]
+    assert pii_redactor._union_spans(spans) == [(0, 5, "A"), (5, 8, "B")]
 
 
-def test_merge_spans_drops_a_partial_overlap() -> None:
-    assert pii_redactor._merge_spans([(0, 6, "A"), (5, 9, "B")]) == [(0, 6, "A")]
+def test_union_spans_fuses_a_partial_overlap() -> None:
+    assert pii_redactor._union_spans([(0, 6, "A"), (5, 9, "B")]) == [(0, 9, "A")]
+
+
+def test_union_spans_fuses_a_chain_of_overlaps() -> None:
+    assert pii_redactor._union_spans([(4, 8, "B"), (0, 5, "A"), (7, 12, "C")]) == [(0, 12, "A")]
 
 
 # --- log lines: fixed message, counts or names only, never the matched text ----------------------

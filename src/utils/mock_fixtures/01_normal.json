@@ -30,11 +30,11 @@
   "QALLMOutput": {
     "professionalism": {
       "score": 4,
-      "justification": "Clear greeting with the recording notice at 00:05 and a polite close at 01:20."
+      "justification": "Clear greeting with the recording notice at 00:05 and a polite close at 01:10."
     },
     "empathy": {
       "score": 4,
-      "justification": "Acknowledged that the fee is easy to miss at 00:55."
+      "justification": "Acknowledged that the fee is easy to miss at 00:46."
     },
     "problem_resolution": {
       "score": 4,

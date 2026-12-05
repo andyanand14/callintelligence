@@ -6,6 +6,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-05
+
+Fixes from the post-release review: audio limits, speaker labels, redaction, the QA fail-safe, the demo UI
+and the docs.
+
+### Fixed
+- The 60-minute limit now applies to every format: MP3, FLAC and M4A are checked at intake from their
+  container headers, and the decoded audio is checked again before transcription. WAV is still checked
+  before the size gate.
+- WAV files with any codec (PCM, mu-law, A-law, IEEE float, extensible) report the right duration, sample
+  rate and channels; the duration comes from the data size and byte rate.
+- A streamed WAV (written to a pipe, so its header holds 0 or 0xFFFFFFFF as the data size) is timed from
+  the bytes actually in the file instead of being rejected as too long.
+- With `WHISPER_DEVICE=auto`, a GPU that fails to load the model falls back to the CPU with a warning
+  instead of failing the call. An explicit `cuda` setting still fails.
+- Transcript cleaning removes "thanks for watching"-style footers only when they are the whole segment, so
+  real speech such as "please subscribe to the premium plan" stays; non-speech captions in `[]`, `()` or
+  `**` are removed.
+- Speaker labels use the voices first: a per-segment pitch estimate splits the call into two voices when
+  they are clearly apart, and phrase patterns decide which voice is the Agent. The phrase and pause rules
+  remain the fallback. On the sample calls, correct labels rose from 57% to 99% of segments.
+- A compliance score of 1 always comes with a critical flag (and so a supervisor review): the worst other
+  flag is raised, or a critical flag is added at the first time the justification cites.
+- The QA prompt defines identity verification (the name plus at least one other identifier on file; the name alone is not enough) and treats a redaction
+  label in an Agent line as a spoken disclosure.
+- The upload's temp file is removed after every call without ever raising.
+- SQLite uses WAL and a 5-second busy timeout, so concurrent requests wait instead of failing.
+
+### Security
+- Overlapping PII matches are fused into one redaction, in the full text and in every segment, so no raw
+  fragment is left between two labels.
+- Card and SSN numbers are found with more separators (spaces, no-break spaces, dots, hyphens and dash
+  variants, mixed) and more card layouts (4-4-4-4, 4-4-4-4-3, 4-6-5, 4-6-4, unbroken runs of 13+ digits).
+- Numbers as Whisper writes them are redacted too: a card spoken as digits and transcribed with thousands
+  commas (`4,111,111,111,111,111`), an SSN whose last group gained a repeated digit (`123-45-67789`), and
+  an SSN said after its keyword and written in groups (`SSN is 123,456,789`).
+- The email pattern runs in linear time, so a very long run of characters with no spaces no longer
+  stalls redaction.
+  Cached transcripts made by the older redactor are no longer served.
+- The injection detector also catches "ignore/disregard/forget the instructions above", "you are now in
+  developer mode" and a "now rate/score/grade it…" follow-on, still with 22 named patterns.
+- On the public demo, a request without a session is refused instead of running without limits.
+- New `TEMP_FILE_GRACE_SECONDS` (default 600): the rolling cleanup never deletes a temp file younger than
+  this, so one visitor's downloads cannot remove another visitor's upload before it is transcribed.
+- `make deploy-space` refuses a public Space unless `ALLOW_PUBLIC_SPACE=1` is set in the environment.
+
+### Changed
+- The sample calls are re-rendered with Kokoro-82M (Apache-2.0 model and voices) through `kokoro-onnx`;
+  `scripts/make_samples.py` runs on any OS. The earlier voices' licence did not allow redistribution.
+  The email in `02_pii_card` is now spoken the way a caller says it ("jane dot doe at example dot com").
+- A header shows what the demo produces and its limits; alerts are shown first; an injection block is
+  explained in plain words with the pattern names; History shows a speaker-labelled transcript; empty tables
+  show a hint.
+- Log lines carry a timestamp, level and logger name.
+- The eval harness reports supervisor routing and score/flag consistency, and its summary table has two
+  more columns.
+- CI also runs the dependency audit weekly and on manual dispatch.
+- The package version in `pyproject.toml` is 1.0.1.
+- README: setup from a fresh clone, the mock provider in `.env.example`, the accepted advisories, sample
+  provenance, third-party licences and how the project was built. The SPEC and architecture notes match
+  the code.
+
 ## [1.0.0] - 2026-12-02
 
 Milestone M7: the final release. Evaluation v2, supply-chain triage, test hardening, the M7 smoke checks, a

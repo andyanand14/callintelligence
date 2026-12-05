@@ -225,10 +225,11 @@ def test_m4_llm_path_with_validation_retry_leaks_nothing(
     """Summary + QA at DEBUG with a validation-error retry: logs, audit rows and the error
     text hold no planted PII and no transcript sentence (P11)."""
     import json
-    from unittest.mock import MagicMock, create_autospec
+    from unittest.mock import create_autospec
 
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import AIMessage
+    from langchain_core.runnables import Runnable
     from pydantic import ValidationError
 
     from src.agents.qa_scoring import QALLMOutput
@@ -251,7 +252,10 @@ def test_m4_llm_path_with_validation_retry_leaks_nothing(
         SummaryLLMOutput.model_validate({"call_purpose": sentence})
     except ValidationError as exc:
         invalid: Exception = exc
-    summary_runnable, qa_runnable = MagicMock(), MagicMock()
+    summary_runnable, qa_runnable = (
+        create_autospec(Runnable, instance=True),
+        create_autospec(Runnable, instance=True),
+    )
     summary_runnable.invoke.side_effect = [
         invalid,
         ok(SummaryLLMOutput, fixture["SummaryLLMOutput"]),

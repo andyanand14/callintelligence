@@ -4,17 +4,22 @@ import logging
 import sys
 import types
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, create_autospec
 
+import av
 import pytest
 from faster_whisper import WhisperModel
 
 import src.agents.transcription as tr
-from src.graph.state import TranscriptionResult
-from tests.helpers import CALL_ID, cfg, fake_model, intake, seg
+from src.graph.state import TranscriptionResult, TranscriptionSegment
+from tests.conftest import make_wav_bytes
+from tests.helpers import CALL_ID, cfg, fake_model, intake, riff_wav, seg
 
 SECRET = "planted-secret-words"
+# The real decoder, captured before conftest's autouse fixture stubs it for every test.
+REAL_DECODED_SECONDS = tr._decoded_seconds
 
 
 @pytest.fixture(autouse=True)
@@ -118,6 +123,125 @@ def test_detect_device_env_override(
     assert tr._detect_device(cfg(WHISPER_DEVICE=value)) == expected
 
 
+# --- CUDA -> CPU int8 fallback (audio review F6) ---
+
+
+@pytest.fixture
+def cuda_breaks(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """A WhisperModel class that raises on device="cuda", with detection saying CUDA."""
+    cls = create_autospec(WhisperModel)
+
+    def load(size: str, *, device: str, compute_type: str) -> MagicMock:
+        if device == "cuda":
+            raise RuntimeError(f"cudnn missing {SECRET}")
+        return create_autospec(WhisperModel, instance=True)
+
+    cls.side_effect = load
+    monkeypatch.setattr(tr, "WhisperModel", cls)
+    monkeypatch.setattr(tr, "_detect_device", lambda config: ("cuda", "float16"))
+    return cls
+
+
+def test_cuda_load_failure_falls_back_to_cpu_int8(
+    cuda_breaks: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO):
+        model = tr._get_whisper_model(cfg())
+    assert model is tr._get_whisper_model(cfg())  # still one singleton
+    assert [c.kwargs for c in cuda_breaks.call_args_list] == [
+        {"device": "cuda", "compute_type": "float16"},
+        {"device": "cpu", "compute_type": "int8"},
+    ]
+    assert "RuntimeError" in caplog.text and "cpu/int8" in caplog.text
+    assert "device=cpu compute_type=int8" in caplog.text  # the load log names the real device
+    assert SECRET not in caplog.text  # class name only (P11)
+
+
+def test_explicit_cuda_load_failure_is_loud(cuda_breaks: MagicMock) -> None:
+    with pytest.raises(RuntimeError):
+        tr._get_whisper_model(cfg(WHISPER_DEVICE="cuda"))
+    assert cuda_breaks.call_count == 1
+
+
+def test_cpu_load_failure_propagates(model_cls: MagicMock) -> None:
+    model_cls.side_effect = OSError("model files missing")
+    with pytest.raises(OSError):
+        tr._get_whisper_model(cfg())
+    assert model_cls.call_count == 1
+
+
+# --- decoded-length guard (REQ-AUD-03 defence in depth, appsec review F1) ---
+
+
+def test_decoded_seconds_counts_real_frames(tmp_path: Path) -> None:
+    f = tmp_path / "a.wav"
+    f.write_bytes(make_wav_bytes(2.0, 16000))
+    assert REAL_DECODED_SECONDS(str(f), 3600) == pytest.approx(2.0, abs=0.01)
+
+
+def test_decoded_seconds_reads_mu_law(tmp_path: Path) -> None:
+    f = tmp_path / "mulaw.wav"
+    f.write_bytes(riff_wav(7, rate=8000, bits=8, data=b"\xff" * 8000))
+    assert REAL_DECODED_SECONDS(str(f), 3600) == pytest.approx(1.0, abs=0.01)
+
+
+def test_decoded_seconds_stops_once_over_limit(tmp_path: Path) -> None:
+    f = tmp_path / "a.wav"
+    f.write_bytes(make_wav_bytes(5.0, 16000))
+    seconds = REAL_DECODED_SECONDS(str(f), 0.5)
+    assert 0.5 < seconds < 5.0  # stopped early: the rest was never decoded
+
+
+class _Frames:
+    """A decode iterator: a None item raises InvalidDataError, as a corrupt packet does."""
+
+    def __init__(self, items: list[Any]) -> None:
+        self.items = items
+
+    def __iter__(self) -> "_Frames":
+        return self
+
+    def __next__(self) -> Any:
+        if not self.items:
+            raise StopIteration
+        item = self.items.pop(0)
+        if item is None:
+            raise av.error.InvalidDataError(1094995529, "Invalid data")
+        return item
+
+
+def test_decoded_seconds_skips_invalid_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    half = types.SimpleNamespace(samples=8000, sample_rate=16000)
+    container = MagicMock()
+    container.__enter__.return_value.decode.return_value = _Frames([half, None, half])
+    monkeypatch.setattr(tr.av, "open", lambda *a, **k: container)
+    assert REAL_DECODED_SECONDS("/fake.wav", 3600) == 1.0
+
+
+def test_run_rejects_decoded_audio_over_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(config: object = None) -> None:
+        raise AssertionError("must not load or run Whisper")
+
+    seen: list[tuple[str, float]] = []
+
+    def too_long(path: str, limit: float) -> float:
+        seen.append((path, limit))
+        return limit + 0.5
+
+    monkeypatch.setattr(tr, "_get_whisper_model", boom)
+    monkeypatch.setattr(tr, "_decoded_seconds", too_long)
+    with pytest.raises(tr.AudioTooLongError):
+        tr.run_transcription(intake(), None, config=cfg())
+    assert seen == [("/tmp/x.wav", tr.MAX_DURATION_SECONDS)]
+
+
+def test_run_accepts_decoded_audio_at_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = fake_model([seg("hello there")])
+    monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
+    monkeypatch.setattr(tr, "_decoded_seconds", lambda path, limit: float(limit))
+    assert tr.run_transcription(intake(), None, config=cfg()).full_text == "hello there"
+
+
 # --- graded kwargs (STT-03, P5) ---
 
 
@@ -160,10 +284,30 @@ def test_graded_defaults_constant_is_immutable() -> None:
         ("[BLANK_AUDIO] hello there", "hello there"),
         ("hello [blank_audio]", "hello"),
         ("wait...... what", "wait what"),
-        ("I think so. Thanks for watching!", "I think so."),
-        ("Okay. Thank you for watching.", "Okay."),
-        ("fine. Please subscribe to the channel", "fine."),
+        # outro footers go only when they make up the whole segment (audio review F3)
+        ("Thanks for watching!", ""),
+        (" Thank you for watching. ", ""),
+        ("Please subscribe to the channel", ""),
+        ("Thanks for watching! Please like and subscribe.", ""),
+        ("♪ Thanks for watching ♪", ""),
+        ("I think so. Thanks for watching!", "I think so. Thanks for watching!"),
+        (
+            "Thank you for watching over my account, I appreciate it.",
+            "Thank you for watching over my account, I appreciate it.",
+        ),
+        (
+            "I'd like to please subscribe to the premium plan for my account.",
+            "I'd like to please subscribe to the premium plan for my account.",
+        ),
         ("(music) hello (Applause)", "hello"),
+        # multi-word and asterisk captions (audio review F7)
+        ("(upbeat music) hello", "hello"),
+        ("[Music playing] hello", "hello"),
+        ("*coughs* sorry about that", "sorry about that"),
+        ("[soft background noise] yes", "yes"),
+        ("(statically charged) fine", "(statically charged) fine"),  # word boundary
+        ("(I said yes) fine", "(I said yes) fine"),  # no non-speech word: kept
+        ("(music] hello", "(music] hello"),  # brackets must pair
         ("[laughter] that is funny [inaudible]", "that is funny"),
         ("♪ la la ♪ hello", "la la hello"),
         ("yes yes yes yes I do", "yes I do"),
@@ -328,3 +472,59 @@ def test_run_labels_speakers_with_configured_long_segment(
     monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
     result = tr.run_transcription(intake(), None, config=cfg(LONG_SEGMENT_SECONDS="2"))
     assert [s.speaker for s in result.segments] == ["Agent", "Customer"]
+
+
+# ---- voice pitch signal for diarization (REQ-STT-06) ----------------------------------------
+
+REAL_SEGMENT_PITCHES = tr._segment_pitches
+
+
+def _tone_wav(path: Path, parts: list[tuple[float, float]], rate: int = 16000) -> None:
+    """Mono 16-bit WAV of consecutive sine tones: (frequency Hz, seconds) each."""
+    import numpy as np  # noqa: PLC0415 - test-only helper
+
+    chunks = [
+        0.5 * np.sin(2 * np.pi * hz * np.arange(int(rate * secs)) / rate) for hz, secs in parts
+    ]
+    pcm = (np.concatenate(chunks) * 32767).astype("<i2").tobytes()
+    path.write_bytes(riff_wav(1, rate=rate, bits=16, data=pcm))
+
+
+def test_segment_pitches_measure_each_segment(tmp_path: Path) -> None:
+    wav = tmp_path / "two.wav"
+    _tone_wav(wav, [(220.0, 1.0), (120.0, 1.0)])
+    segs = [
+        TranscriptionSegment(
+            start=0.0, end=1.0, speaker="Agent", text="a", confidence=0.9, low_confidence=False
+        ),
+        TranscriptionSegment(
+            start=1.0, end=2.0, speaker="Agent", text="b", confidence=0.9, low_confidence=False
+        ),
+    ]
+    high, low = REAL_SEGMENT_PITCHES(str(wav), segs)  # type: ignore[misc]
+    assert high == pytest.approx(220.0, rel=0.05)
+    assert low == pytest.approx(120.0, rel=0.05)
+
+
+def test_segment_pitches_undecodable_audio_falls_back(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    bad = tmp_path / "bad.wav"
+    bad.write_bytes(b"not audio at all")
+    seg0 = TranscriptionSegment(
+        start=0.0, end=1.0, speaker="Agent", text="a", confidence=0.9, low_confidence=False
+    )
+    with caplog.at_level("WARNING", logger=tr.__name__):
+        assert REAL_SEGMENT_PITCHES(str(bad), [seg0]) is None
+    assert "diarization pitch skipped" in caplog.text
+    assert str(bad) not in caplog.text  # P11: no paths in logs
+
+
+def test_run_passes_pitches_to_the_diarizer(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = fake_model(
+        [seg("Hello", 0.0, 1.0), seg("Hi there", 1.0, 2.0), seg("Sure", 2.0, 3.0), seg("Ok", 3, 4)]
+    )
+    monkeypatch.setattr(tr, "_get_whisper_model", lambda config=None: model)
+    monkeypatch.setattr(tr, "_segment_pitches", lambda path, segments: [210, 120, 205, 118])
+    result = tr.run_transcription(intake(), None, config=cfg())
+    assert [s.speaker for s in result.segments] == ["Agent", "Customer", "Agent", "Customer"]

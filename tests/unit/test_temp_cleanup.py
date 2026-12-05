@@ -151,3 +151,36 @@ def test_nothing_removed_logs_no_removal(tmp_path: Path, caplog: pytest.LogCaptu
     with caplog.at_level(logging.DEBUG, logger=temp_files.__name__):
         cleanup_rolling(tmp_path, 5)
     assert "removed" not in caplog.text
+
+
+# --- M7 final review F5: a young file (another visitor's in-flight upload) is never swept -------
+def test_files_younger_than_the_grace_period_are_kept(tmp_path: Path) -> None:
+    old = _make_files(tmp_path, 3)  # mtimes in 1970: far older than any grace period
+    young = []
+    for i in range(3):
+        p = tmp_path / f"in-flight-{i}.wav"
+        p.write_bytes(b"x")
+        young.append(p)
+    # Cap 1 would remove five files; only the three old ones are past the 600 s grace period.
+    assert cleanup_rolling(tmp_path, 1, min_age_seconds=600) == 3
+    assert not any(p.exists() for p in old)
+    assert all(p.exists() for p in young)
+
+
+def test_grace_period_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = _make_files(tmp_path, 3)  # mtimes 1_000_000, 1_000_010, 1_000_020
+    monkeypatch.setattr(temp_files.time, "time", lambda: 1_000_030.0)
+    # Ages 30, 20, 10 s; a 20 s grace keeps the files younger than 20 s only.
+    assert cleanup_rolling(tmp_path, 0, min_age_seconds=20) == 2
+    assert [p.exists() for p in files] == [False, False, True]
+
+
+def test_negative_grace_is_an_error(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="min_age_seconds"):
+        cleanup_rolling(tmp_path, 1, min_age_seconds=-1)
+
+
+def test_default_has_no_grace(tmp_path: Path) -> None:
+    p = tmp_path / "fresh.wav"
+    p.write_bytes(b"x")
+    assert cleanup_rolling(tmp_path, 0) == 1

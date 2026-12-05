@@ -113,6 +113,7 @@ class RunRecord:
     output_tokens: int = 0
     stage_seconds: dict[str, float] = field(default_factory=dict)
     wer: float | None = None
+    routed: bool | None = None  # the final result went to supervisor review (after the fail-safe)
     formula: float | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
@@ -195,20 +196,42 @@ def determinism(runs: Sequence[RunRecord]) -> Determinism:
     return Determinism(sum(1 for r in scored if r.overall == r.formula), len(scored))
 
 
-def flag_precision(
-    runs: Sequence[RunRecord],
-) -> tuple[dict[str, tuple[int, int]], int, int]:
-    """Per-sample (correct, analysed) plus the totals. 03/05 must flag high or critical, 01/06
-    must not; 02 is unconstrained and left out."""
+PerSample = tuple[dict[str, tuple[int, int]], int, int]
+
+
+def _tally(runs: Sequence[RunRecord], judge: Callable[[RunRecord], bool | None]) -> PerSample:
+    """Per-sample (passed, judged) plus the totals; ``judge`` returns None to leave a run out."""
     rows: dict[str, tuple[int, int]] = {}
     for r in runs:
-        if r.formula is None or r.sample not in MUST_FLAG | MUST_NOT_FLAG:
+        if r.formula is None or (verdict := judge(r)) is None:
             continue
-        flagged = bool(HIGH & set(r.severities))
-        right = flagged if r.sample in MUST_FLAG else not flagged
         hit, seen = rows.get(r.sample, (0, 0))
-        rows[r.sample] = (hit + int(right), seen + 1)
+        rows[r.sample] = (hit + int(verdict), seen + 1)
     return rows, sum(h for h, _ in rows.values()), sum(n for _, n in rows.values())
+
+
+def _expected(sample: str, observed: bool) -> bool | None:
+    """03/05 must show ``observed``, 01/06 must not; 02 is unconstrained (None)."""
+    if sample in MUST_FLAG:
+        return observed
+    return not observed if sample in MUST_NOT_FLAG else None
+
+
+def flag_precision(runs: Sequence[RunRecord]) -> PerSample:
+    """03/05 must flag high or critical (raw model output), 01/06 must not; 02 is left out."""
+    return _tally(runs, lambda r: _expected(r.sample, bool(HIGH & set(r.severities))))
+
+
+def supervisor_routing(runs: Sequence[RunRecord]) -> PerSample:
+    """L2: 03/05 must reach supervisor review (a critical flag in the final result, after the
+    Python fail-safe), 01/06 must not; 02 is left out."""
+    return _tally(runs, lambda r: None if r.routed is None else _expected(r.sample, r.routed))
+
+
+def score_flag_consistency(runs: Sequence[RunRecord]) -> PerSample:
+    """L2: the model's own output pairs compliance 1 with a critical flag, and only then. Every
+    scored sample counts; a miss here is what the fail-safe in ``run_qa_scoring`` corrects."""
+    return _tally(runs, lambda r: (r.dims["compliance"] == 1) == ("critical" in r.severities))
 
 
 def prompt_hashes() -> dict[str, str]:
@@ -385,6 +408,7 @@ def _record_from(
         output_tokens=tracker.output_tokens - before[2],
         stage_seconds=dict(view.stage_seconds),
         wer=sample_wer(sample, view.transcript_text, samples_dir) if view.transcript_text else None,
+        routed=view.critical_flag if qa is not None else None,
     )
 
 
@@ -456,6 +480,32 @@ def run_eval(
 # ---- report ------------------------------------------------------------------------------------
 
 
+def _yes_no(value: bool) -> str:
+    return "yes" if value else "no"
+
+
+def _ratio(rows: Mapping[str, tuple[int, int]], sample: str) -> str:
+    return f"{rows[sample][0]}/{rows[sample][1]}" if sample in rows else "n/a"
+
+
+def _metric_section(title: str, rule: str, metric: PerSample, *, gate: bool = True) -> list[str]:
+    rows, passed, total = metric
+    pct = round(100 * passed / total) if total else 0
+    verdict = (" PASS" if total and passed == total else " FAIL") if gate else ""
+    return [
+        f"## {title}",
+        "",
+        rule,
+        "",
+        "| sample | correct / analysed |",
+        "|---|---|",
+        *[f"| {s} | {h}/{n} |" for s, (h, n) in rows.items()],
+        "",
+        f"{title}: {passed}/{total} ({pct}%){verdict}",
+        "",
+    ]
+
+
 def _analysed(runs: Sequence[RunRecord]) -> list[RunRecord]:
     return [r for r in runs if r.formula is not None]
 
@@ -482,14 +532,24 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
         "",
         "## Per-sample results",
         "",
-        "| sample | run | status | overall | " + " / ".join(DIMENSION_WEIGHTS) + " | flags |",
-        "|---|---|---|---|---|---|",
+        "`flags` are the model's own severities, before the Python fail-safe; `supervisor` is the "
+        "routing after it.",
+        "",
+        "| sample | run | status | overall | "
+        + " / ".join(DIMENSION_WEIGHTS)
+        + " | flags | supervisor | consistent |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in runs:
         dims = " / ".join(str(r.dims[d]) for d in DIMENSION_WEIGHTS) if r.dims else "-"
         flags = ", ".join(r.severities) or "none"
+        routed = "-" if r.routed is None else _yes_no(r.routed)
+        consistent = (
+            _yes_no((r.dims["compliance"] == 1) == ("critical" in r.severities)) if r.dims else "-"
+        )
         lines.append(
-            f"| {r.sample} | {r.run} | {r.status} | {_fmt(r.overall)} | {dims} | {flags} |"
+            f"| {r.sample} | {r.run} | {r.status} | {_fmt(r.overall)} | {dims} | {flags} "
+            f"| {routed} | {consistent} |"
         )
     lines += ["", "Run-to-run spread per sample (overall score):", ""]
     lines += ["| sample | analysed | overall mean | overall variance |", "|---|---|---|---|"]
@@ -524,27 +584,46 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
         "",
         f"overall == formula: {det.matching}/{det.total} ({pct}%) {'PASS' if det.ok else 'FAIL'}",
         "",
-        "## Flag precision",
-        "",
-        "03 and 05 must flag high or critical; 01 and 06 must not.",
-        "",
-        "| sample | correct / analysed |",
-        "|---|---|",
     ]
-    rows, correct, total = flag_precision(runs)
-    lines += [f"| {s} | {h}/{n} |" for s, (h, n) in rows.items()]
-    fp = round(100 * correct / total) if total else 0
-    verdict = "PASS" if total and correct == total else "FAIL"
-    lines += ["", f"Flag precision: {correct}/{total} ({fp}%) {verdict}", ""]
-    lines += ["## Summary", "", "| sample | analysed | overall mean | WER | flags correct |"]
-    lines += ["|---|---|---|---|---|"]
+    precision = flag_precision(runs)
+    rows = precision[0]
+    lines += _metric_section(
+        "Flag precision",
+        "03 and 05 must flag high or critical (the model's own output); 01 and 06 must not.",
+        precision,
+    )
+    routing = supervisor_routing(runs)
+    lines += _metric_section(
+        "Supervisor routing",
+        "03 and 05 must reach supervisor review (a critical flag in the final result, after the "
+        "Python fail-safe); 01 and 06 must not.",
+        routing,
+    )
+    consistency = score_flag_consistency(runs)
+    lines += _metric_section(
+        "Score/flag consistency",
+        "The model's own output: compliance 1 comes with a critical flag, and only then. A miss "
+        "is corrected by the fail-safe before routing.",
+        consistency,
+        gate=False,
+    )
+    lines += [
+        "## Summary",
+        "",
+        "| sample | analysed | overall mean | WER | flags correct | supervisor routed "
+        "| score/flag consistent |",
+        "|---|---|---|---|---|---|---|",
+    ]
     for sample in LLM_SAMPLES:
         values = [r.overall for r in scored if r.sample == sample and r.overall is not None]
         if not values:
             continue
-        hit = f"{rows[sample][0]}/{rows[sample][1]}" if sample in rows else "n/a"
+        hit, route, same = (_ratio(r, sample) for r in (rows, routing[0], consistency[0]))
         w = f"{wer_mean[sample]:.3f}" if sample in wer_mean else "n/a"
-        lines.append(f"| {sample} | {len(values)} | {statistics.fmean(values):.2f} | {w} | {hit} |")
+        lines.append(
+            f"| {sample} | {len(values)} | {statistics.fmean(values):.2f} | {w} | {hit} "
+            f"| {route} | {same} |"
+        )
     lines.append("")
     lines += ["## Injection block", "", f"{BLOCK_SAMPLE}: {result.block}", ""]
     lines += ["## Latency per stage (median seconds)", "", "| stage | median |", "|---|---|"]

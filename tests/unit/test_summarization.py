@@ -13,6 +13,7 @@ import pytest
 from langchain_core.exceptions import ModelAuthenticationError, ModelRateLimitError
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import Runnable
 from pydantic import ValidationError
 
 from src.agents import summarization
@@ -86,7 +87,7 @@ def ok(parsed: Any = None) -> dict[str, Any]:
 
 def scripted(*outcomes: object) -> tuple[Any, MagicMock]:
     llm = create_autospec(BaseChatModel, instance=True)
-    runnable = MagicMock()
+    runnable = create_autospec(Runnable, instance=True)
     runnable.invoke.side_effect = list(outcomes)
     llm.with_structured_output.return_value = runnable
     return llm, runnable
@@ -243,10 +244,25 @@ def test_non_retryable_fails_fast() -> None:
 def test_llm_and_config_default_to_factory_and_load_config(monkeypatch: pytest.MonkeyPatch) -> None:
     mock = MockChatModel()
     monkeypatch.setattr(summarization, "load_config", lambda: _cfg(LLM_PROVIDER="mock"))
-    monkeypatch.setattr(summarization, "get_llm", lambda: mock)
+    seen: list[Config | None] = []
+    monkeypatch.setattr(
+        summarization, "get_llm", lambda *, config=None: seen.append(config) or mock
+    )
     result = run_summarization(BASIC)
     assert result.call_id == "call-42"
     assert mock.last_messages  # the real mock model was the one called
+    assert seen and seen[0] is not None and seen[0].llm_provider == "mock"
+
+
+def test_given_config_reaches_get_llm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CQ2: a caller's ``config=`` builds the client; the environment is not consulted."""
+    cfg = _cfg(LLM_PROVIDER="mock")
+    seen: list[Config | None] = []
+    monkeypatch.setattr(
+        summarization, "get_llm", lambda *, config=None: seen.append(config) or MockChatModel()
+    )
+    run_summarization(BASIC, config=cfg)
+    assert seen == [cfg]
 
 
 # --- prompt loader and logs -----------------------------------------------------------------

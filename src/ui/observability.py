@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 
 from src.services.demo_limits import viewer_session_id
 from src.services.observability import get_observability_dashboard
+from src.services.views import EVENTS_EMPTY_HINT, empty_table_hint
 from src.utils.config import Config
 
 EVENT_HEADERS = ["Time", "Call", "Action", "Details"]
@@ -31,8 +32,16 @@ def build_observability_tab(config: Config, db_engine: Engine) -> gr.Tab:
             label="Recent audit events",
             interactive=False,
             wrap=True,
+            type="array",
         )
+        empty = gr.Markdown(EVENTS_EMPTY_HINT, elem_id="events-empty")
         outputs = [metrics, langsmith, events]
+        events.change(
+            lambda rows: empty_table_hint(rows, EVENTS_EMPTY_HINT),
+            inputs=events,
+            outputs=empty,
+            api_name=False,
+        )
         tab.select(refresh, outputs=outputs, api_name=False)
         # Named for smoke: the service filters per viewer session (REQ-SEC-06), redacted data only.
         button.click(refresh, outputs=outputs, api_name="observability")

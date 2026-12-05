@@ -21,7 +21,7 @@ for arg in "$@"; do
 done
 
 # data/samples/*.mp3 are added below: upload_folder (Xet) takes binaries, a plain git remote push does not
-# (ADR-009 addendum, SPEC §13 Deploy). Nothing else under data/ is exported.
+# (SPEC §13 Deploy). Nothing else under data/ is exported.
 ALLOW=(src app.py pyproject.toml requirements.lock README.md LICENSE Dockerfile .dockerignore)
 
 cd "$ROOT"

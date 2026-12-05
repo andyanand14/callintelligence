@@ -9,6 +9,7 @@ P9); this module never reads the environment. Logs carry counts only, never name
 import logging
 import stat
 import tempfile
+import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -36,16 +37,21 @@ def write_temp(data: bytes, suffix: str, dir: Path | None = None) -> Path:
     return path
 
 
-def cleanup_rolling(dir: Path, max_files: int) -> int:
+def cleanup_rolling(dir: Path, max_files: int, *, min_age_seconds: float = 0.0) -> int:
     """Delete the oldest regular files (by mtime) beyond `max_files`; return how many went.
 
-    Subdirectories are ignored, files that vanish mid-scan are tolerated, and a missing
-    directory counts as nothing to do.
+    A file modified less than `min_age_seconds` ago is never deleted, even past the cap: the
+    directory is shared, so a young file may be another visitor's upload that Whisper has not
+    opened yet (M7 F5; `config.temp_file_grace_seconds`). Subdirectories are ignored, files that
+    vanish mid-scan are tolerated, and a missing directory counts as nothing to do.
     """
     if max_files < 0:
         raise ValueError("max_files must be >= 0")
+    if min_age_seconds < 0:
+        raise ValueError("min_age_seconds must be >= 0")
     if not dir.is_dir():
         return 0
+    cutoff = time.time() - min_age_seconds
     entries: list[tuple[float, str, Path]] = []
     for path in dir.iterdir():
         try:
@@ -56,7 +62,9 @@ def cleanup_rolling(dir: Path, max_files: int) -> int:
             entries.append((info.st_mtime, path.name, path))
     entries.sort()
     removed = 0
-    for _mtime, _name, path in entries[: max(len(entries) - max_files, 0)]:
+    for mtime, _name, path in entries[: max(len(entries) - max_files, 0)]:
+        if mtime > cutoff:
+            break  # sorted by mtime: every later entry is younger still
         try:
             path.unlink()
         except FileNotFoundError:

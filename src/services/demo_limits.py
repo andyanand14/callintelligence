@@ -24,6 +24,7 @@ from src.utils.config import Config
 
 CAP_MESSAGE = "Demo quota reached, try tomorrow"
 RATE_LIMIT_MESSAGE = "Too many analyses in a minute. Please wait a moment and try again."
+SESSION_REQUIRED_MESSAGE = "Your session was not recognised. Please reload the page and try again."
 DEMO_BANNER = "Demo — do not upload real calls; storage resets on restart"
 _RATE_WINDOW_SECONDS = 60.0
 _LIMITS_CALL_ID = "demo-limits"  # audit rows need a call id; a refused request has none
@@ -145,10 +146,12 @@ def demo_limits(engine: Engine, config: Config, session_id: str | None) -> str |
 
     Active only with a `session_id` (Space + salt, SPEC §11). A refusal writes `rate_limited` or
     `cap_reached` with counts only (P11) and runs before the graph, so no LLM factory call
-    happens. The cap never blocks the mock provider, which makes no LLM call.
+    happens. The cap never blocks the mock provider, which makes no LLM call. On the Space a
+    missing session id (no or empty `session_hash`) is refused rather than left unlimited, so the
+    limits never depend on Gradio rejecting such a request first (M7 F6).
     """
     if session_id is None:
-        return None
+        return SESSION_REQUIRED_MESSAGE if config.app_env == "space" else None
     hit = _rate_limited(session_id, config.rate_limit_per_min, config.rate_limit_global_per_min)
     if hit is not None:
         details = (

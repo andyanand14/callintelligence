@@ -2,16 +2,19 @@
 
 import hashlib
 import logging
+import re
 import stat
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import Engine, select
 
 import src.agents.intake as intake_mod
+import src.utils.audio as audio_mod
 from src.agents.intake import (
     _EMPTY_PII,
     _SAFE_ERROR,
@@ -29,10 +32,11 @@ from src.graph.state import (
     QADimensionScore,
     TranscriptionSegment,
 )
-from src.utils.audio import AudioValidationError
+from src.utils.audio import DURATION_ERROR, MAX_DURATION_SECONDS, AudioValidationError
 from src.utils.config import load_config
 from src.utils.temp_files import write_temp
 from tests.conftest import make_wav_bytes
+from tests.helpers import riff_wav
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "audio"
 SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
@@ -165,6 +169,63 @@ def test_p4_duration_checked_before_size() -> None:
     assert res.validation_error is not None
     assert "duration" in res.validation_error
     assert "size" not in res.validation_error.lower()
+
+
+NON_WAV = [
+    pytest.param("MP3", b"\xff\xfb\x90\x00" + b"\x00" * 64, id="mp3"),
+    pytest.param("FLAC", b"fLaC" + b"\x00" * 64, id="flac"),
+    pytest.param("MP4", b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 64, id="m4a"),
+]
+
+
+def _fake_header_length(monkeypatch: pytest.MonkeyPatch, reader: str, length: float) -> None:
+    """Make the mutagen reader report `length` seconds (header only, nothing decoded)."""
+    info = SimpleNamespace(length=length, sample_rate=16000, channels=1)
+    monkeypatch.setattr(audio_mod, reader, lambda _f: SimpleNamespace(info=info))
+
+
+@pytest.mark.parametrize(("reader", "data"), NON_WAV)
+def test_non_wav_over_60_minutes_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, temp_dir: Path, reader: str, data: bytes
+) -> None:
+    """Break-check for P4 / REQ-AUD-03 on every format, not just WAV (audio review F1)."""
+    _fake_header_length(monkeypatch, reader, MAX_DURATION_SECONDS + 0.5)
+    res = run_intake(AudioInput(audio_data=data, filename="long.bin"))
+    assert res.validation_passed is False
+    assert res.validation_error == DURATION_ERROR
+    assert res.properties is None and res.audio_path is None and res.audio_hash is None
+    assert list(temp_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize(("reader", "data"), NON_WAV)
+def test_non_wav_at_exactly_60_minutes_passes(
+    monkeypatch: pytest.MonkeyPatch, reader: str, data: bytes
+) -> None:
+    _fake_header_length(monkeypatch, reader, float(MAX_DURATION_SECONDS))
+    res = run_intake(AudioInput(audio_data=data, filename="hour.bin"))
+    assert res.validation_passed is True
+    assert res.properties is not None
+    assert res.properties.duration_seconds == MAX_DURATION_SECONDS
+
+
+def test_wav_and_non_wav_share_the_duration_message() -> None:
+    long_wav = AudioInput(audio_data=make_wav_bytes(3601.0), filename="long.wav")
+    assert run_intake(long_wav).validation_error == DURATION_ERROR
+
+
+def test_mu_law_wav_passes_intake_with_properties() -> None:
+    data = riff_wav(7, rate=8000, bits=8, data=b"\xff" * 16000)
+    res = run_intake(AudioInput(audio_data=data, filename="call.wav"))
+    assert res.validation_passed is True
+    assert res.properties is not None
+    assert res.properties.duration_seconds == pytest.approx(2.0)
+    assert (res.properties.sample_rate, res.properties.format) == (8000, "wav")
+
+
+def test_long_mu_law_wav_rejected_on_duration_before_size() -> None:
+    data = riff_wav(7, rate=8000, bits=8, data=b"\xff" * 64, data_size=8000 * 3601)
+    res = run_intake(AudioInput(audio_data=data, filename="long.wav"), max_bytes=10)
+    assert res.validation_error == DURATION_ERROR
 
 
 def test_oversize_reports_size(temp_dir: Path) -> None:
@@ -355,7 +416,8 @@ def test_no_metadata_or_digits_in_logs(caplog: pytest.LogCaptureFixture) -> None
     with caplog.at_level(logging.DEBUG):
         run_intake(audio)
         run_intake(audio.model_copy(update={"audio_data": b""}))
-    text = caplog.text
+    # Random call ids are UUIDs and can contain "4567" by chance; drop them before the short checks.
+    text = re.sub(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", "<uuid>", caplog.text)
     for secret in ("123-45-6789", "jane@co.com", "555-123-4567", "6789", "4567"):
         assert secret not in text
     assert "caller_id" in text  # field names are fine

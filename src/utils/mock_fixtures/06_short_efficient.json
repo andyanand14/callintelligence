@@ -19,7 +19,7 @@
   "QALLMOutput": {
     "professionalism": {
       "score": 4,
-      "justification": "Recording notice at 00:04 and a friendly sign-off at 00:50."
+      "justification": "Recording notice at 00:04 and a friendly sign-off at 00:33."
     },
     "empathy": {
       "score": 4,
@@ -27,7 +27,7 @@
     },
     "problem_resolution": {
       "score": 4,
-      "justification": "Reset link sent and confirmed working at 00:40."
+      "justification": "Reset link sent and confirmed working at 00:25."
     },
     "compliance": {
       "score": 4,

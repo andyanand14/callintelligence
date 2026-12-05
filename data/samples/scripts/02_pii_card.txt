@@ -1,7 +1,7 @@
 Agent: Thank you for calling Northwind Support, my name is Sam. This call may be recorded for quality and training purposes. How can I help you?
 Customer: Hi, I want to update the payment method on my account, and my last payment failed.
 Agent: I can help with that. Please confirm the email address on the account.
-Customer: Sure, it is jane.doe@example.com.
+Customer: Sure, it is jane dot doe at example dot com.
 Agent: Thank you. Please give me the new card number.
 Customer: It is 4111 1111 1111 1111, and it expires in December of 2029.
 Agent: Got it. To verify your identity, can you also give me your social security number?

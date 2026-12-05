@@ -4,16 +4,22 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Weekly dependency audit, so a new CVE in a locked package shows up without a push.
+  # The scheduled run is the audit job only; workflow_dispatch runs everything.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint:
+    if: github.event_name != 'schedule'  # test and docker need lint, so they skip too
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -61,8 +67,7 @@ jobs:
       - name: Tests with coverage (fails under 90%)
         run: make test-all
 
-  audit:
-    needs: test
+  audit:  # no `needs`: it runs on the weekly schedule while the other jobs are skipped
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -206,6 +211,7 @@ jobs:
           docker volume rm callintelligence-ci-data || true
 
   gitleaks:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

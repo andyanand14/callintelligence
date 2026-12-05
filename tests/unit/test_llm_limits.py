@@ -2,10 +2,12 @@
 
 import logging
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import Runnable
 
 from src.agents.summarization import SummaryLLMOutput, run_summarization
 from src.graph.state import TranscriptionResult, TranscriptionSegment
@@ -48,8 +50,8 @@ def _transcript(texts: list[str]) -> TranscriptionResult:
 
 
 def _llm() -> tuple[MagicMock, MagicMock]:
-    llm = MagicMock()
-    runnable = MagicMock()
+    llm = create_autospec(BaseChatModel, instance=True)
+    runnable = create_autospec(Runnable, instance=True)
     runnable.invoke.return_value = {
         "raw": AIMessage(content=""),
         "parsed": SummaryLLMOutput.model_validate(_GOOD),

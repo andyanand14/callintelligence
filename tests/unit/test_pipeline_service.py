@@ -1,9 +1,10 @@
-"""analyze_audio / format_audio_view / list_samples (M1 S4; P4, P11, REQ-UI-05)."""
+"""analyze_audio / format_call_view / list_samples (M1 S4; P4, P11, REQ-UI-05)."""
 
 import json
 import logging
 import os
 import re
+import time
 import uuid
 from pathlib import Path
 
@@ -25,12 +26,10 @@ from src.services.pipeline import (
     process_call,
 )
 from src.services.views import (
+    INJECTION_NOTE,
     AudioView,
-    IntakeView,
     PipelineResult,
-    format_audio_view,
     format_call_view,
-    format_intake_view,
     list_samples,
 )
 from src.utils.audio import PROPERTIES_ERROR, size_error
@@ -45,7 +44,7 @@ def test_mp3_sample_reports_format_and_properties() -> None:
     view = analyze_audio(SAMPLES / "01_normal.mp3")
     assert view.error is None
     assert view.format == "mp3"
-    assert view.duration_seconds == pytest.approx(68.98, abs=0.1)
+    assert view.duration_seconds == pytest.approx(73.08, abs=0.1)
     assert (view.sample_rate, view.channels) == (16000, 1)
 
 
@@ -146,21 +145,34 @@ def test_max_bytes_is_honoured() -> None:
     assert "exceeds maximum" in view.error
 
 
+def _props(audio: AudioView) -> PipelineResult:
+    """A completed view carrying the audio properties of `audio`."""
+    return PipelineResult(
+        call_id="c",
+        status="completed",
+        format=audio.format,
+        duration_seconds=audio.duration_seconds,
+        sample_rate=audio.sample_rate,
+        channels=audio.channels,
+    )
+
+
 def test_format_success() -> None:
-    text = format_audio_view(analyze_audio(SAMPLES / "01_normal.mp3"))
-    for expected in ("MP3", "16,000 Hz", "mono", "01:08"):
+    text = format_call_view(_props(analyze_audio(SAMPLES / "01_normal.mp3")))
+    for expected in ("MP3", "16,000 Hz", "mono", "01:13"):
         assert expected in text
     assert "❌" not in text
 
 
 def test_format_stereo_and_other_channels() -> None:
-    stereo = format_audio_view(AudioView("wav", 1.0, 8000, 2))
-    assert "2 (stereo)" in stereo
-    assert "**Channels:** 6" in format_audio_view(AudioView("wav", 1.0, 8000, 6))
+    stereo = PipelineResult(status="completed", format="wav", sample_rate=8000, channels=2)
+    assert "2 (stereo)" in format_call_view(stereo)
+    six = PipelineResult(status="completed", format="wav", sample_rate=8000, channels=6)
+    assert "**Channels:** 6" in format_call_view(six)
 
 
 def test_format_error() -> None:
-    text = format_audio_view(AudioView(error="bad thing"))
+    text = format_call_view(PipelineResult(status="failed", error="bad thing"))
     assert text.startswith("❌")
     assert "**Error:** bad thing" in text
 
@@ -303,7 +315,7 @@ def test_read_is_bounded_when_file_grows_after_stat(
     assert reads == [limit + 1]
 
 
-# ---- M2 S4: format_intake_view (REQ-SEC-04, P11) ----
+# ---- M2 S4: masked intake metadata (REQ-SEC-04, P11) ----
 
 
 RAW_SSN = "123-45-6789"
@@ -330,23 +342,25 @@ def temp_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
     return written
 
 
-def test_format_intake_view_error_without_call_id() -> None:
-    assert format_intake_view(IntakeView(error="nope")) == "❌ **Error:** nope"
+def test_format_call_view_error_without_call_id() -> None:
+    assert format_call_view(PipelineResult(error="nope")) == "❌ **Error:** nope"
 
 
-def test_format_intake_view_shows_masked_metadata_lines() -> None:
-    view = IntakeView(
+def test_format_call_view_shows_masked_metadata_lines() -> None:
+    view = PipelineResult(
         call_id="c1",
+        status="completed",
         validation_passed=True,
         pii_fields=("caller_id",),
         masked_caller_id="[REDACTED_SSN]",
         masked_department="Billing",
     )
-    out = format_intake_view(view)
+    out = format_call_view(view)
     assert "- **PII detected:** caller_id" in out
     assert "- **Caller ID (masked):** [REDACTED_SSN]" in out
     assert "- **Department (masked):** Billing" in out
-    assert "none" in format_intake_view(IntakeView(call_id="c2", validation_passed=True))
+    plain = PipelineResult(call_id="c2", status="completed", validation_passed=True)
+    assert "- **PII detected:** none" in format_call_view(plain)
 
 
 # ---- M2 gate fixes: P10 rolling sweep, P11 canary ----
@@ -412,7 +426,7 @@ def test_p11_canary_no_raw_pii_in_logs_view_or_repr(
     )
     assert view.validation_passed
     assert set(view.pii_fields) == {"caller_id", "department", "filename"}
-    blobs = (caplog.text, format_intake_view(view), repr(view))
+    blobs = (caplog.text, format_call_view(view), repr(view))
     for raw in (RAW_SSN, raw_card, RAW_EMAIL, raw_phone, "jane.doe", "4111", "555) 123"):
         for blob in blobs:
             assert raw not in blob
@@ -576,8 +590,10 @@ def test_injection_routes_to_error_step(
     with session_scope(db_engine) as s:
         assert len(list(s.scalars(select(TranscriptionCache)))) == 0  # nothing cached
     text = format_call_view(view)
-    assert "injection_detected" in text
-    assert "ignore_previous" in text
+    assert text.startswith(f"❌ **Error: call blocked.** {INJECTION_NOTE}")
+    assert "injection_detected: [" not in text  # no raw Python list (UX-4)
+    assert "`ignore_previous`" in text
+    assert "injection_detected" in text  # the audit line
     assert not temp_paths[0].exists()
 
 
@@ -884,3 +900,67 @@ def test_viewer_session_id_is_the_hmac_wrapper() -> None:
     assert viewer_session_id(salted, None) is None
     unsalted = load_config({"LLM_PROVIDER": "mock"}, dotenv=False)
     assert viewer_session_id(unsalted, "abc") is None
+
+
+# ---- M7 final review F5 / CQ4: the sweep spares young files; a failed unlink never raises ------
+
+
+def test_f5_sweep_passes_the_configured_grace_period(
+    monkeypatch: pytest.MonkeyPatch, db_engine, temp_paths: list[Path], sweep_dir: Path
+) -> None:
+    calls: list[tuple[int, float]] = []
+
+    def spy(_dir: Path, max_files: int, *, min_age_seconds: float) -> int:
+        calls.append((max_files, min_age_seconds))
+        return 0
+
+    monkeypatch.setattr(pipeline, "cleanup_rolling", spy)
+    config = _config(TEMP_FILE_MAX="7", TEMP_FILE_GRACE_SECONDS="123")
+    _process(MP3, config=config, db_engine=db_engine)
+    assert calls == [(7, 123)]
+
+
+def test_f5_sweep_keeps_a_young_in_flight_upload(
+    monkeypatch: pytest.MonkeyPatch, db_engine, temp_paths: list[Path], sweep_dir: Path
+) -> None:
+    _use_model(monkeypatch, DIALOGUE)
+    in_flight = sweep_dir / "other-visitor.wav"
+    in_flight.write_bytes(b"x")  # just written: younger than the default 600 s grace
+    old = _prefill(sweep_dir, 3)
+    # Two fresh report files are newer than the upload, so a cap of 1 alone would sweep it too.
+    for name in ("report-a.pdf", "report-b.json"):
+        (sweep_dir / name).write_bytes(b"x")
+    now = time.time()
+    os.utime(in_flight, (now - 5, now - 5))
+    view = _process(MP3, config=_config(TEMP_FILE_MAX="1"), db_engine=db_engine)
+    assert view.status == "completed"
+    assert in_flight.exists()
+    assert not any(p.exists() for p in old)
+
+
+@pytest.mark.parametrize("exc_type", [PermissionError, IsADirectoryError])
+def test_cq4_upload_unlink_failure_never_raises_and_sweep_still_runs(
+    monkeypatch: pytest.MonkeyPatch,
+    db_engine,
+    temp_paths: list[Path],
+    caplog: pytest.LogCaptureFixture,
+    exc_type: type[OSError],
+) -> None:
+    real_unlink = Path.unlink
+
+    def fake_unlink(self: Path, *args: object, **kwargs: object) -> None:
+        if self in temp_paths:
+            raise exc_type(f"cannot remove {self}")
+        real_unlink(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    _use_model(monkeypatch, DIALOGUE)
+    swept: list[int] = []
+    monkeypatch.setattr(Path, "unlink", fake_unlink)
+    monkeypatch.setattr(pipeline, "cleanup_rolling", lambda _d, n, **_k: swept.append(n) or 0)
+    caplog.set_level(logging.DEBUG)
+    view = _process(MP3, config=_config(TEMP_FILE_MAX="9"), db_engine=db_engine)
+    assert view.status == "completed"
+    assert swept == [9]
+    assert exc_type.__name__ in caplog.text
+    assert str(temp_paths[0]) not in caplog.text
+    assert temp_paths[0].name not in caplog.text

@@ -63,7 +63,7 @@ def run_summarization(
         logger.warning("transcript truncated kept=%d total=%d", kept, total)
     messages = [SystemMessage(content=load_prompt("summarization")), HumanMessage(content=block)]
     parsed, meta = invoke_structured(
-        llm or get_llm(),
+        llm or get_llm(config=cfg),
         SummaryLLMOutput,
         messages,
         max_retries=cfg.max_retries_per_node if max_retries is None else max_retries,

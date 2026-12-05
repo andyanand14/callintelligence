@@ -8,6 +8,7 @@ from starlette.middleware import Middleware
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from src.services.views import intro_markdown
 from src.ui.analyze import build_analyze_tab
 from src.ui.history import build_history_tab
 from src.ui.observability import build_observability_tab
@@ -105,6 +106,7 @@ def build_demo(
     clean = config.gradio_cache_clean_seconds
     with gr.Blocks(title="CallIntelligence", delete_cache=(clean, clean)) as demo:
         gr.HTML(_TABLE_STYLE, elem_id="table-style", padding=False)
+        gr.Markdown(intro_markdown(config), elem_id="intro")
         with gr.Tabs():
             _, analyzed = build_analyze_tab(config, workflow, db_engine)
             build_history_tab(config, db_engine, analyzed)

@@ -12,8 +12,10 @@ from src.services.views import SAMPLES_DIR  # noqa: E402
 from src.ui.app_ui import build_demo, harden_app, launch_options, queue_options  # noqa: E402
 from src.utils.config import load_config  # noqa: E402
 
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"  # timestamped (REQ-OBS-04)
+
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
     config = load_config()
     warm_up(config)
     workflow, engine = create_runtime(config)  # compiled once, shared by every request

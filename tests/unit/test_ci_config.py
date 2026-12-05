@@ -45,6 +45,22 @@ def test_triggers_pr_and_push_main() -> None:
     assert trig["push"]["branches"] == ["main"]
 
 
+def test_weekly_schedule_and_manual_dispatch_run_the_audit() -> None:
+    """SC-2: a new CVE in a locked package is found without a push (pip-audit weekly)."""
+    ci = _ci()
+    trig = _triggers(ci)
+    assert [entry["cron"] for entry in trig["schedule"]] == ["0 6 * * 1"]
+    assert "workflow_dispatch" in trig
+    jobs = ci["jobs"]
+    audit = jobs["audit"]
+    assert "needs" not in audit and "if" not in audit  # nothing skips it on the schedule
+    assert any("pip-audit" in s.get("run", "") for s in audit["steps"])
+    # every other job is skipped on the schedule (directly or through `needs: lint`)
+    for name in ("lint", "gitleaks"):
+        assert jobs[name]["if"] == "github.event_name != 'schedule'", name
+    assert jobs["test"]["needs"] == "lint" and jobs["docker"]["needs"] == "test"
+
+
 def test_every_action_pinned_to_sha() -> None:
     uses = [s["uses"] for s in _steps(_ci()) if "uses" in s]
     assert uses

@@ -13,6 +13,7 @@ import pytest
 from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import Runnable
 from pydantic import ValidationError, create_model
 
 from src.agents import qa_scoring
@@ -126,7 +127,7 @@ def ok(parsed: Any = None) -> dict[str, Any]:
 
 def scripted(*outcomes: object) -> tuple[Any, MagicMock]:
     llm = create_autospec(BaseChatModel, instance=True)
-    runnable = MagicMock()
+    runnable = create_autospec(Runnable, instance=True)
     runnable.invoke.side_effect = list(outcomes)
     llm.with_structured_output.return_value = runnable
     return llm, runnable
@@ -373,11 +374,24 @@ def test_max_retries_defaults_from_config() -> None:
 def test_llm_and_config_default_to_factory_and_load_config(monkeypatch: pytest.MonkeyPatch) -> None:
     mock = MockChatModel()
     monkeypatch.setattr(qa_scoring, "load_config", lambda: _cfg(LLM_PROVIDER="mock"))
-    monkeypatch.setattr(qa_scoring, "get_llm", lambda: mock)
+    seen: list[Config | None] = []
+    monkeypatch.setattr(qa_scoring, "get_llm", lambda *, config=None: seen.append(config) or mock)
     result = run_qa_scoring(BASIC, _summary())
     assert result.call_id == "call-42"
     assert 1.0 <= result.overall_score <= 5.0
     assert mock.last_messages
+    assert seen and seen[0] is not None and seen[0].llm_provider == "mock"
+
+
+def test_given_config_reaches_get_llm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CQ2: a caller's ``config=`` builds the client; the environment is not consulted."""
+    cfg = _cfg(LLM_PROVIDER="mock")
+    seen: list[Config | None] = []
+    monkeypatch.setattr(
+        qa_scoring, "get_llm", lambda *, config=None: seen.append(config) or MockChatModel()
+    )
+    run_qa_scoring(BASIC, _summary(), config=cfg)
+    assert seen == [cfg]
 
 
 # --- logs (P11) -----------------------------------------------------------------------------
@@ -584,3 +598,99 @@ def test_system_prompt_loaded_by_lowercase_name(monkeypatch: pytest.MonkeyPatch)
     llm, _ = scripted(ok())
     run_qa_scoring(BASIC, _summary(), llm, config=_cfg())
     assert seen == ["qa_scoring"]
+
+
+# --- compliance 1 => critical fail-safe (L1; routes to supervisor_review) -------------------
+
+
+def _qa_with(compliance: int, flags: list[dict[str, str]], justification: str | None = None) -> Any:
+    data = _qa_data(scores=(4, 3, 5, compliance, 4), flags=flags)
+    if justification is not None:
+        data["compliance"]["justification"] = justification
+    return QALLMOutput.model_validate(data)
+
+
+def _run(parsed: Any) -> QAScoreResult:
+    llm, _ = scripted(ok(parsed))
+    return run_qa_scoring(BASIC, _summary(), llm, config=_cfg())
+
+
+def test_compliance_one_without_flags_adds_a_generic_critical_flag(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Break-check: without the guard this result has no flag and would skip the supervisor."""
+    caplog.set_level(logging.INFO, logger="src.agents.qa_scoring")
+    secret = "agent read 4111 1111 1111 1111 aloud at 00:42 then 00:50"
+    result = _run(_qa_with(1, [], justification=secret))
+    assert [f.severity for f in result.compliance_flags] == ["critical"]
+    added = result.compliance_flags[0]
+    assert added.timestamp_ref == "00:42"  # the justification's first MM:SS
+    assert added.description == qa_scoring.ESCALATION_DESCRIPTION
+    assert "4111" not in added.description  # fixed text, never the transcript (P11)
+    lines = [r.getMessage() for r in caplog.records if "compliance escalation" in r.getMessage()]
+    assert lines == ["compliance escalation: escalated=1"]
+    assert "4111" not in caplog.text
+
+
+def test_compliance_one_raises_the_worst_existing_flag() -> None:
+    flags = [
+        _flag("Agent skipped a greeting", "low"),
+        _flag("Account details shared before identity verification", "high"),
+        _flag("Agent interrupted twice", "medium"),
+    ]
+    result = _run(_qa_with(1, flags))
+    assert [f.severity for f in result.compliance_flags] == ["low", "critical", "medium"]
+
+
+def test_compliance_one_raises_the_first_of_equally_bad_flags() -> None:
+    flags = [_flag("Agent interrupted", "medium"), _flag("Agent was curt", "medium")]
+    result = _run(_qa_with(1, flags))
+    assert [f.severity for f in result.compliance_flags] == ["critical", "medium"]
+
+
+def test_compliance_one_keeps_an_existing_critical_flag_untouched(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="src.agents.qa_scoring")
+    flags = [_flag("Agent interrupted", "high"), _flag("Full SSN read aloud")]
+    result = _run(_qa_with(1, flags))
+    assert [f.severity for f in result.compliance_flags] == ["high", "critical"]
+    assert "compliance escalation" not in caplog.text
+
+
+@pytest.mark.parametrize("score", [2, 3, 5])
+def test_compliance_above_one_is_never_escalated(score: int) -> None:
+    flags = [_flag("Account details shared before identity verification", "high")]
+    assert [f.severity for f in _run(_qa_with(score, flags)).compliance_flags] == ["high"]
+    assert _run(_qa_with(score, [])).compliance_flags == []
+
+
+def test_compliance_one_never_re_raises_a_pure_disclosure_flag() -> None:
+    """ADR-021 #6 still holds: a disclosure flag stays medium; a generic critical is added."""
+    flags = [_flag("No recording disclosure was given at the start of the call")]
+    result = _run(_qa_with(1, flags))
+    assert [f.severity for f in result.compliance_flags] == ["medium", "critical"]
+    assert result.compliance_flags[1].description == qa_scoring.ESCALATION_DESCRIPTION
+
+
+def test_escalate_compliance_helper_counts_and_does_not_mutate() -> None:
+    flags = [ComplianceFlag.model_validate(_flag("Agent interrupted", "high"))]
+    out, n = qa_scoring.escalate_compliance(1, "At 00:07 no checks.", flags)
+    assert (n, [f.severity for f in out]) == (1, ["critical"])
+    assert flags[0].severity == "high"
+    out, n = qa_scoring.escalate_compliance(2, "At 00:07 fine.", flags)
+    assert (n, out) == (0, flags)
+
+
+def test_escalate_compliance_without_a_cited_time_anchors_at_call_start() -> None:
+    """The validator always supplies a MM:SS; called directly without one, 00:00 is used."""
+    out, n = qa_scoring.escalate_compliance(1, "no time cited", [])
+    assert n == 1
+    assert out[0].timestamp_ref == "00:00"
+
+
+def test_escalated_result_routes_to_supervisor_review() -> None:
+    from src.graph.edges import route_after_qa
+
+    result = _run(_qa_with(1, []))
+    assert route_after_qa({"qa_scores": result}) == "supervisor_review"

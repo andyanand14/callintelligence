@@ -7,19 +7,21 @@ MP3 is detected by an ID3 tag or the course's sync rule (0xFF then 0xE0 sync bit
 ADTS (0xFF 0xF1/0xF9) also matches; it is rejected later by `extract_audio_properties`.
 Error messages never contain file bytes or the filename (P11).
 
-Properties (REQ-AUD-04) come from container headers only: stdlib `wave` for WAV and
-mutagen for MP3/FLAC/M4A. Audio frames are never decoded.
+Properties (REQ-AUD-04) come from container headers only: the RIFF `fmt `/`data` chunks for
+WAV (any codec: PCM, mu-law, A-law, IEEE float, extensible) and mutagen for MP3/FLAC/M4A.
+Audio frames are never decoded. Every format is held to the same 60-minute limit: WAV here,
+before the size gate; the others in intake, once their properties are read.
 """
 
 import io
 import logging
 import struct
-import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 import mutagen
+import numpy as np
 from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
@@ -35,6 +37,7 @@ SUPPORTED_FORMATS: tuple[str, ...] = ("wav", "mp3", "flac", "m4a")
 _BYTES_PER_MB = 1024 * 1024
 _HEADER_LEN = 12
 
+DURATION_ERROR = f"Audio exceeds maximum duration of {MAX_DURATION_SECONDS // 60} minutes."
 PROPERTIES_ERROR = "Could not read audio properties (corrupt or unreadable file)."
 
 UNSUPPORTED_MESSAGE = (
@@ -85,14 +88,41 @@ def detect_audio_format(data: bytes) -> str | None:
     return None
 
 
-def _wav_duration(data: bytes) -> float | None:
-    """Duration in seconds from the WAV header, or None if the header is unreadable."""
-    try:
-        with wave.open(io.BytesIO(data)) as w:
-            rate = w.getframerate()
-            return w.getnframes() / rate if rate > 0 else None
-    except (wave.Error, EOFError):
+_CHUNK_HEAD = struct.Struct("<4sI")  # chunk id, little-endian body size
+_STREAMED_SIZES = (0, 0xFFFFFFFF)  # what a streamed writer (ffmpeg to a pipe) leaves as data size
+_WAV_FMT = struct.Struct("<HHIIHH")  # codec, channels, sample rate, byte rate, align, bits
+
+
+def _wav_header(data: bytes) -> tuple[float, int, int] | None:
+    """(duration, sample rate, channels) from the RIFF `fmt ` and `data` chunks, else None.
+
+    Codec-agnostic (PCM, mu-law, A-law, IEEE float, extensible): duration is the data size
+    divided by the byte rate. The declared data size is used, so a header that claims more
+    audio than the file holds is judged on its claim (P4); only a streamed writer's placeholder
+    size (0 or 0xFFFFFFFF) is replaced by the bytes actually present. Chunks are word-aligned.
+    """
+    if data[0:4] != b"RIFF" or data[8:12] != b"WAVE":
         return None
+    fmt: tuple[int, ...] | None = None
+    offset = _HEADER_LEN
+    while offset + _CHUNK_HEAD.size <= len(data):
+        chunk_id, size = _CHUNK_HEAD.unpack_from(data, offset)
+        body = offset + _CHUNK_HEAD.size
+        if chunk_id == b"fmt ":
+            if size < _WAV_FMT.size or body + _WAV_FMT.size > len(data):
+                return None
+            fmt = _WAV_FMT.unpack_from(data, body)
+        elif chunk_id == b"data":
+            if fmt is None:
+                return None
+            _, channels, rate, byte_rate, _, _ = fmt
+            if not (channels and rate and byte_rate):
+                return None
+            if size in _STREAMED_SIZES:
+                size = len(data) - body
+            return size / byte_rate, rate, channels
+        offset = body + size + (size & 1)
+    return None
 
 
 def _fail(message: str) -> ValidationResult:
@@ -112,21 +142,15 @@ def validate_audio_file(
         # [MF] M1 line 4: an oversize file of unknown type reports the size, not the format.
         return oversize if len(data) > max_bytes else _fail(UNSUPPORTED_MESSAGE)
     if fmt == "wav":
-        duration = _wav_duration(data)
-        if duration is None:
+        header = _wav_header(data)
+        if header is None:
             return _fail("Could not read WAV header.")
-        if duration > MAX_DURATION_SECONDS:
-            return _fail(f"Audio exceeds maximum duration of {MAX_DURATION_SECONDS // 60} minutes.")
+        if header[0] > MAX_DURATION_SECONDS:
+            return _fail(DURATION_ERROR)
     if len(data) > max_bytes:
         return oversize
     logger.debug("audio accepted: format=%s size=%d", fmt, len(data))
     return ValidationResult(is_valid=True, format=fmt)
-
-
-def _wav_properties(stream: io.BytesIO) -> tuple[float, int | None, int | None]:
-    with wave.open(stream) as w:
-        rate = w.getframerate()
-        return w.getnframes() / rate, rate, w.getnchannels()
 
 
 def _mutagen_properties(
@@ -154,7 +178,10 @@ def extract_audio_properties(data: bytes, fmt: str) -> AudioProperties:
     stream = io.BytesIO(data)
     try:
         if fmt == "wav":
-            duration, rate, channels = _wav_properties(stream)
+            header = _wav_header(data)
+            if header is None:
+                raise ValueError("unreadable WAV header")
+            duration, rate, channels = header
         else:
             duration, rate, channels = _mutagen_properties(stream, _MUTAGEN_READERS[fmt])
         if not rate or not channels:
@@ -163,7 +190,6 @@ def extract_audio_properties(data: bytes, fmt: str) -> AudioProperties:
             {"duration_seconds": duration, "sample_rate": rate, "channels": channels, "format": fmt}
         )
     except (
-        wave.Error,
         EOFError,
         struct.error,
         mutagen.MutagenError,
@@ -173,3 +199,47 @@ def extract_audio_properties(data: bytes, fmt: str) -> AudioProperties:
     ):
         logger.debug("audio properties unreadable: format=%s size=%d", fmt, len(data))
         raise AudioValidationError(PROPERTIES_ERROR) from None
+
+
+# --- voice pitch (diarization signal, REQ-STT-06) ---
+
+PITCH_MIN_HZ = 70.0
+PITCH_MAX_HZ = 400.0
+_PITCH_FRAME_SECONDS = 0.04
+_PITCH_MAX_FRAMES = 60  # evenly spaced voiced frames per segment: bounded cost on long segments
+_PITCH_MIN_FRAMES = 3
+_PITCH_PEAK_RATIO = 0.3  # autocorrelation peak / energy: below this a frame is unvoiced
+_PITCH_RMS_FLOOR = 0.005
+
+
+def median_pitch(samples: Any, sample_rate: int) -> float | None:
+    """Median fundamental frequency (Hz) of the voiced frames in `samples`, or None.
+
+    Autocorrelation per 40 ms frame (via FFT), searched between 70 and 400 Hz. Frames quieter
+    than 30% of the loudest frame are skipped, and at most 60 evenly spaced voiced frames are
+    used, so the cost per segment is bounded. Needs 3 voiced frames, else None.
+    """
+    x = np.asarray(samples, dtype=np.float32)
+    frame = int(sample_rate * _PITCH_FRAME_SECONDS)
+    if frame <= 0 or len(x) < frame:
+        return None
+    starts = np.arange(0, len(x) - frame + 1, frame // 2)
+    rms = np.array([np.sqrt(np.mean(np.square(x[i : i + frame]))) for i in starts])
+    floor = max(_PITCH_RMS_FLOOR, _PITCH_PEAK_RATIO * float(rms.max()))
+    voiced = starts[rms >= floor]
+    if len(voiced) > _PITCH_MAX_FRAMES:
+        voiced = voiced[np.linspace(0, len(voiced) - 1, _PITCH_MAX_FRAMES).astype(int)]
+    lo = int(sample_rate / PITCH_MAX_HZ)
+    hi = int(sample_rate / PITCH_MIN_HZ)
+    n_fft = 1 << (2 * frame - 1).bit_length()
+    found: list[float] = []
+    for i in voiced:
+        w = x[i : i + frame] - float(np.mean(x[i : i + frame]))
+        spec = np.fft.rfft(w, n_fft)
+        ac = np.fft.irfft(spec * np.conj(spec), n_fft)[:frame]
+        if ac[0] <= 0:
+            continue
+        lag = lo + int(np.argmax(ac[lo:hi]))
+        if ac[lag] >= _PITCH_PEAK_RATIO * ac[0]:
+            found.append(sample_rate / lag)
+    return float(np.median(found)) if len(found) >= _PITCH_MIN_FRAMES else None

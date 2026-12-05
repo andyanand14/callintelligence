@@ -14,7 +14,12 @@ from src.database.connection import session_scope
 from src.database.models import AuditLogEntry
 from src.security.audit import AuditLogger
 from src.services import demo_limits as limits
-from src.services.demo_limits import CAP_MESSAGE, RATE_LIMIT_MESSAGE, demo_limits
+from src.services.demo_limits import (
+    CAP_MESSAGE,
+    RATE_LIMIT_MESSAGE,
+    SESSION_REQUIRED_MESSAGE,
+    demo_limits,
+)
 from src.utils.config import Config, load_config
 
 SALT = "unit-test-salt-not-a-secret-" + "0" * 12
@@ -160,8 +165,29 @@ def test_cap_counts_the_current_utc_day_only(db_engine: Engine, utc_now: datetim
     assert demo_limits(db_engine, config, "sess-b") is None
 
 
-def test_limits_off_without_session_id(db_engine: Engine) -> None:
-    config = _config(DAILY_CALL_CAP="1", RATE_LIMIT_PER_MIN="1")
+@pytest.mark.parametrize("session_hash", [None, ""])
+def test_space_without_session_hash_is_refused_not_unlimited(
+    db_engine: Engine, session_hash: str | None
+) -> None:
+    """M7 F6: on the Space a missing or empty `session_hash` is refused (defence in depth),
+    never treated as "no limits", even for the mock provider and with quota to spare."""
+    for config in (_config(), _config(LLM_PROVIDER="mock")):
+        session_id = limits.viewer_session_id(config, session_hash)
+        assert session_id is None
+        assert demo_limits(db_engine, config, session_id) == SESSION_REQUIRED_MESSAGE
+    assert _rows(db_engine, "cap_reached") == [] and _rows(db_engine, "rate_limited") == []
+
+
+def test_refusal_without_session_does_not_touch_the_rate_windows(db_engine: Engine) -> None:
+    config = _config(RATE_LIMIT_PER_MIN="1", RATE_LIMIT_GLOBAL_PER_MIN="1", DAILY_CALL_CAP="1000")
+    for _ in range(3):
+        assert demo_limits(db_engine, config, None) == SESSION_REQUIRED_MESSAGE
+    assert demo_limits(db_engine, config, "sess-a") is None  # the global window is still empty
+
+
+@pytest.mark.parametrize("app_env", ["local", "docker"])
+def test_limits_off_without_session_id_off_the_space(db_engine: Engine, app_env: str) -> None:
+    config = _config(APP_ENV=app_env, DAILY_CALL_CAP="1", RATE_LIMIT_PER_MIN="1")
     _log(db_engine, "llm_call_made", "sess-a", details={"provider": "groq"})
     assert [demo_limits(db_engine, config, None) for _ in range(3)] == [None] * 3
     assert _rows(db_engine, "cap_reached") == [] and _rows(db_engine, "rate_limited") == []
@@ -212,8 +238,8 @@ def test_global_refusal_does_not_use_a_session_slot(db_engine: Engine, clock: li
     assert demo_limits(db_engine, config, "b") is None
 
 
-def test_global_limit_off_without_session_id(db_engine: Engine) -> None:
-    config = _config(RATE_LIMIT_GLOBAL_PER_MIN="1", DAILY_CALL_CAP="1000")
+def test_global_limit_off_without_session_id_off_the_space(db_engine: Engine) -> None:
+    config = _config(APP_ENV="docker", RATE_LIMIT_GLOBAL_PER_MIN="1", DAILY_CALL_CAP="1000")
     assert [demo_limits(db_engine, config, None) for _ in range(3)] == [None] * 3
     assert _rows(db_engine, "rate_limited") == []
 

@@ -20,7 +20,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from src.graph.state import TranscriptionResult
-from src.utils.pii_patterns import PII_PATTERNS, find_pii_spans, replace_pii_spans
+from src.utils.pii_patterns import DASHES, PII_PATTERNS, find_pii_spans, replace_pii_spans
 
 __all__ = ["REDACTOR_VERSION", "RedactionResult", "redact_pii", "redact_transcript"]
 
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Part of the transcription cache version (ADR-017). Bump it whenever the patterns or the
 # redaction logic change, so cached results made by the old redactor are re-made.
-REDACTOR_VERSION = "2"
+REDACTOR_VERSION = "5"  # 5: Whisper number formats (comma-grouped cards, grouped/5-digit-tail SSNs)
 
 Span = tuple[int, int, str]
 
@@ -49,9 +49,15 @@ _SSN_CONTEXT = re.compile(
     r"\b(?:ssn|social(?:\s+security)?)\b(?:\s+(?:number|no\b\.?))?[?.!:,]?[^.!?\d]{0,40}$",
     re.IGNORECASE,
 )
-# SSN with optional spaces around its hyphens: "123-45 -6789" (a pause between segments).
-_LOOSE_SSN = re.compile(r"(?<!\d)\d{3}\s*-\s*\d{2}\s*-\s*\d{4}(?!\d)")
-_NINE_DIGITS = re.compile(r"(?<!\d)\d{9}(?!\d)")
+# SSN with optional spaces around its dashes: "123-45 -6789" (a pause between segments).
+_DASH = f"[{DASHES}]"
+_LOOSE_SSN = re.compile(rf"(?<!\d)\d{{3}}\s*{_DASH}\s*\d{{2}}\s*{_DASH}\s*\d{{4,5}}(?!\d)")
+# Nine digits after an SSN keyword, unbroken or in 3-2-4 / 3-3-3 groups with one space, comma,
+# dot or dash between groups (Whisper writes a spoken SSN as "123,456,789" or "123 456 789").
+_GAP = f"[ ,.\u00a0{DASHES}]?"
+_NINE_DIGITS = re.compile(
+    rf"(?<!\d)\d{{3}}{_GAP}(?:\d{{2}}{_GAP}\d{{4}}|\d{{3}}{_GAP}\d{{3}})(?!\d)"
+)
 _SSN_LOOKBACK = 100
 
 # Spoken email: name(.at.| at )domain(.| dot )tld, dots written "." or " dot ".
@@ -128,15 +134,6 @@ def _spoken_spans(text: str) -> list[Span]:
     ]
 
 
-def _merge_spans(spans: list[Span]) -> list[Span]:
-    """Earlier start wins an overlap; on a tie the longer span wins (same rule as P1 helper)."""
-    kept: list[Span] = []
-    for span in sorted(spans, key=lambda s: (s[0], -s[1])):
-        if not kept or span[0] >= kept[-1][1]:
-            kept.append(span)
-    return kept
-
-
 def _union_spans(spans: list[Span]) -> list[Span]:
     """Fuse overlapping spans into one, keeping the first span's label, so no raw piece is left."""
     out: list[Span] = []
@@ -149,8 +146,12 @@ def _union_spans(spans: list[Span]) -> list[Span]:
 
 
 def _all_spans(text: str) -> list[Span]:
-    """Every PII span in `text` from all finders, overlaps resolved (earlier start wins)."""
-    return _merge_spans(_view_spans(text) + _spoken_spans(text) + _spoken_email_spans(text))
+    """Every PII span in `text` from all finders; overlapping spans are fused, never dropped.
+
+    Fusing (not "earlier start wins") means a later span that runs past an earlier one cannot
+    leave its raw tail behind (M7 CQ1). Full text and segments both go through here (P1).
+    """
+    return _union_spans(_view_spans(text) + _spoken_spans(text) + _spoken_email_spans(text))
 
 
 def redact_pii(text: str) -> RedactionResult:

@@ -114,18 +114,32 @@ def _build_intake_view(intake: IntakeResult, masked: AudioInput, error: str | No
     )
 
 
-def _sweep_temp_dir(max_files: int) -> None:
+def _sweep_temp_dir(config: Config) -> None:
     """Rolling cleanup (P10); never raises, logs the exception class only (P11).
 
-    The sweep is global to the app temp dir and deletes the oldest files beyond the cap. A file
-    still in use by a concurrent request could only be removed if more than `max_files` newer
-    files appeared while it was being processed; with the default cap (50) and the M5 pipeline
-    holding the audio file for one call, that is accepted as negligible (revisit at M5/M6).
+    The sweep is global to the app temp dir and deletes the oldest files beyond the cap, but
+    never a file younger than `TEMP_FILE_GRACE_SECONDS`: a burst of report downloads from other
+    visitors cannot evict an upload that Whisper has not opened yet (M7 F5).
     """
     try:
-        cleanup_rolling(default_temp_dir(), max_files)
+        cleanup_rolling(
+            default_temp_dir(),
+            config.temp_file_max,
+            min_age_seconds=config.temp_file_grace_seconds,
+        )
     except Exception as exc:  # noqa: BLE001 - the service contract is "never raises" (UI-05)
         logger.warning("temp sweep failed: %s", type(exc).__name__)
+
+
+def _remove_upload(path: str) -> None:
+    """Delete the upload's temp file; never raises, logs the exception class only (M7 CQ4, P11).
+
+    Runs in `process_call`'s `finally`, so an `OSError` here must not skip the sweep after it.
+    """
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("upload temp delete failed: %s", type(exc).__name__)
 
 
 def _precheck(audio_path: str | Path | None, max_bytes: int) -> tuple[bytes | None, str | None]:
@@ -329,8 +343,8 @@ def process_call(
             time.monotonic() - started,
         )
         if intake is not None and intake.audio_path:
-            Path(intake.audio_path).unlink(missing_ok=True)
-        _sweep_temp_dir(config.temp_file_max)
+            _remove_upload(intake.audio_path)
+        _sweep_temp_dir(config)
 
 
 def create_runtime(config: Config) -> tuple[CompiledStateGraph, Engine]:

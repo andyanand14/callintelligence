@@ -177,7 +177,7 @@ def test_detail_has_downloads_for_completed(db_engine: Engine) -> None:
     detail = get_call_detail(db_engine, _uid("c1"), None, config=_cfg())
     assert isinstance(detail, CallDetail)
     assert detail.status == "completed"
-    assert detail.transcript_text == "hello [REDACTED_SSN]"
+    assert detail.transcript_text == "[00:00] Customer: hello"  # speaker-labelled (UX-6)
     assert "Billing question" in (detail.summary_md or "")
     assert "Overall score" in (detail.qa_md or "")
     assert detail.pdf_path and Path(detail.pdf_path).read_bytes().startswith(b"%PDF")
@@ -213,14 +213,46 @@ def test_detail_without_report_json(db_engine: Engine) -> None:
     _add(db_engine, "nj", raw_json=None)
     detail = get_call_detail(db_engine, _uid("nj"), None, config=_cfg())
     assert detail is not None and detail.pdf_path is None
+    assert detail.transcript_text == "hello [REDACTED_SSN]"  # no segments: the stored text
+
+
+def test_detail_transcript_falls_back_when_segments_are_empty(db_engine: Engine) -> None:
+    report = _report("noseg")
+    assert report.transcription is not None
+    report = report.model_copy(
+        update={"transcription": report.transcription.model_copy(update={"segments": []})}
+    )
+    _add(db_engine, "noseg", raw_json=report.model_dump_json())
+    detail = get_call_detail(db_engine, _uid("noseg"), None, config=_cfg())
+    assert detail is not None and detail.transcript_text == "hello [REDACTED_SSN]"
+
+
+def test_detail_transcript_segments_are_masked_again(db_engine: Engine) -> None:
+    """Defence in depth (P11): segment text goes through the PII patterns like the flat text."""
+    report = _report("segpii")
+    assert report.transcription is not None
+    seg = report.transcription.segments[0].model_copy(update={"text": "ssn 123-45-6789"})
+    report = report.model_copy(
+        update={"transcription": report.transcription.model_copy(update={"segments": [seg]})}
+    )
+    _add(db_engine, "segpii", raw_json=report.model_dump_json())
+    detail = get_call_detail(db_engine, _uid("segpii"), None, config=_cfg())
+    assert detail is not None
+    assert detail.transcript_text == "[00:00] Customer: ssn [REDACTED_SSN]"
 
 
 def test_detail_sweeps_temp_dir(db_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
-    swept: list[int] = []
-    monkeypatch.setattr(history, "cleanup_rolling", lambda d, n: swept.append(n) or 0)
+    swept: list[tuple[int, float]] = []
+
+    def spy(_dir: object, max_files: int, *, min_age_seconds: float) -> int:
+        swept.append((max_files, min_age_seconds))
+        return 0
+
+    monkeypatch.setattr(history, "cleanup_rolling", spy)
     _add(db_engine, "c1")
-    get_call_detail(db_engine, _uid("c1"), None, config=_cfg(TEMP_FILE_MAX="7"))
-    assert swept == [7]
+    config = _cfg(TEMP_FILE_MAX="7", TEMP_FILE_GRACE_SECONDS="45")
+    get_call_detail(db_engine, _uid("c1"), None, config=config)
+    assert swept == [(7, 45)]  # the grace period spares in-flight uploads (M7 F5)
 
 
 @pytest.mark.parametrize(
@@ -289,7 +321,7 @@ def test_open_call_maps_row_index_to_detail(db_engine: Engine) -> None:
     out = history.open_call(db_engine, full, 0, None, config=_cfg())
     assert len(out) == 5  # no separate flags output: format_qa already carries them
     transcript, summary, qa, pdf, js = out
-    assert transcript == "hello [REDACTED_SSN]"
+    assert transcript == "[00:00] Customer: hello"
     assert "Billing question" in summary and "Overall score" in qa
     assert qa.count("No ID check") == 1
     assert any(icon in qa for icon in ("🔴", "⚠️", "ℹ️", "🔶"))

@@ -17,7 +17,7 @@ from src.database.connection import session_scope
 from src.database.models import CallRecord
 from src.graph.state import CallReport
 from src.utils.config import Config
-from src.utils.formatters import format_qa, format_summary
+from src.utils.formatters import format_qa, format_summary, format_transcript
 from src.utils.pii_patterns import mask_pii
 from src.utils.temp_files import cleanup_rolling, default_temp_dir, write_temp
 
@@ -102,7 +102,10 @@ def _downloads(report: CallReport, config: Config) -> tuple[str, str]:
     """Regenerate the PDF and JSON from the stored report into the app temp dir (P10)."""
     pdf = write_temp(generate_report_pdf(report), ".pdf")
     js = write_temp(generate_report_json(report).encode("utf-8"), ".json")
-    cleanup_rolling(default_temp_dir(), config.temp_file_max)
+    # The grace period keeps a burst of row clicks from evicting another visitor's upload (F5).
+    cleanup_rolling(
+        default_temp_dir(), config.temp_file_max, min_age_seconds=config.temp_file_grace_seconds
+    )
     return str(pdf), str(js)
 
 
@@ -122,6 +125,9 @@ def get_call_detail(
         report = _parse(record.report_json)
     summary = report.summary if report else None
     qa = report.qa if report else None
+    if report is not None and report.transcription and report.transcription.segments:
+        # The stored segments are the redacted ones (P1); show them speaker-labelled like Analyze.
+        transcript = format_transcript(report.transcription.segments)
     pdf_path = json_path = None
     if report is not None and status != "failed":
         pdf_path, json_path = _downloads(report, config)

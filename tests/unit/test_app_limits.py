@@ -90,3 +90,24 @@ def test_app_starts_seeding_after_launch_before_blocking() -> None:
         if name in {"launch", "harden_app", "start_seeding", "block_thread"}
     ]
     assert order == ["launch", "harden_app", "start_seeding", "block_thread"]
+
+
+def test_app_logging_format_has_timestamp_level_and_logger() -> None:
+    """CQ5: `basicConfig(format=LOG_FORMAT)` with asctime, levelname and name (REQ-OBS-04)."""
+    tree = ast.parse(APP.read_text())
+    consts = {
+        t.id: n.value.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+    call = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "basicConfig"
+    )
+    fmt_kw = next(k.value for k in call.keywords if k.arg == "format")
+    fmt = consts[fmt_kw.id] if isinstance(fmt_kw, ast.Name) else fmt_kw.value
+    for field in ("%(asctime)s", "%(levelname)s", "%(name)s", "%(message)s"):
+        assert field in fmt

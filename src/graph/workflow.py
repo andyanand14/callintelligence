@@ -5,9 +5,10 @@ Compiled once at startup, with no checkpointer.
 
 Tracing (P11): `run_workflow` runs the graph under `tracing_context(enabled=False)`;
 `make_steps` re-enables it only for the nodes after `pii_redact_step`, with redacted inputs.
-`error_step` is never traced. Callers MUST run the compiled graph through `run_workflow`, never
-`compiled.invoke` / `.stream` directly: the graph and node runs would otherwise carry the raw
-upload and transcript whenever the environment has tracing on.
+`error_step` is never traced. `run_workflow` is the one entry point: a single run of the
+compiled graph (equivalent to `workflow.invoke(state)`, streamed so the UI can time each stage),
+wrapped with tracing off. Callers do not run the compiled graph any other way, because the graph
+and node runs would otherwise carry the raw upload and transcript whenever tracing is on.
 """
 
 from collections.abc import Callable, Iterable

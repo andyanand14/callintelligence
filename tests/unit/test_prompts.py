@@ -122,5 +122,30 @@ def test_qa_prompt_disclosure_rules_agree_between_anchors_and_severities() -> No
     assert "identity" not in levels["high"].replace("identity was checked only after", "")
 
 
+def test_qa_prompt_defines_identity_verification() -> None:
+    """L3: asking only for a name is not verification; name plus one other identifier on file is."""
+    text = load_prompt("qa_scoring")
+    anchors = " ".join(text.split("## compliance", 1)[1].split("\n## ", 1)[0].lower().split())
+    assert "identity verification means" in anchors
+    assert "name together with at least one other" in anchors
+    for example in ("date of birth", "last four digits", "address", "security question"):
+        assert example in anchors
+    assert "asking only for the name is not identity verification" in anchors
+    assert "compliance 1 and a `critical` flag" in anchors
+
+
+def test_qa_prompt_reads_placeholders_by_speaker() -> None:
+    """L4: an Agent-line placeholder is a spoken disclosure; a Customer-line one is not."""
+    flat = " ".join(load_prompt("qa_scoring").split("# Grounding", 1)[1].lower().split())
+    assert "inside an `agent:` line means the agent spoke that value aloud" in flat
+    assert "inside a `customer:` line are not a violation by the agent" in flat
+
+
+def test_qa_prompt_ties_compliance_one_to_a_critical_flag() -> None:
+    """L1: the prompt states the pairing that Python also enforces."""
+    flat = " ".join(load_prompt("qa_scoring").split("Severity levels:", 1)[1].lower().split())
+    assert "compliance 1 if and only if at least one flag is `critical`" in flat
+
+
 def test_both_prompts_ship_in_package() -> None:
     assert (ROOT / "src" / "agents" / "prompts" / "qa_scoring.md").is_file()

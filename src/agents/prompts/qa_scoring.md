@@ -63,6 +63,13 @@ Judge compliance on these checkable steps: identity is verified before any accou
 shared or changed, required disclosures are given (for example that the call is recorded), and
 sensitive data is handled safely. Anchor on what happened, not on tone.
 
+Identity verification means the agent checks the name together with at least one other
+identifier on file (for example the email, billing zip code or address on the account, date of birth, the
+last four digits of the account or card, or the answer to a security question) before any account
+detail. Name plus one such identifier is verified. Asking only for the name is not identity
+verification: if account details were then shared or changed, that is compliance 1 and a
+`critical` flag.
+
 - 1: account details were discussed or changed without identity verification, or sensitive data
   was breached on purpose (for example reading out full card or SSN digits), or a disclosure that
   the transcript itself states is legally mandatory was skipped.
@@ -115,7 +122,9 @@ Severity levels:
   full card numbers or SSN digits read aloud or asked for, passwords in the open, or a disclosure
   that the transcript itself states is legally mandatory and was skipped.
 
-Use one severity per issue by these rules, so the same call always routes the same way.
+Use one severity per issue by these rules, so the same call always routes the same way. Score
+compliance 1 if and only if at least one flag is `critical`: the events behind the two are the
+same.
 
 # Short calls
 
@@ -128,7 +137,9 @@ a good call. Do not mark an agent down for length, and do not expect steps the c
 - When the transcript does not show something, say "not stated" in your justification rather than
   inventing it, and do not penalise the agent for something that was never in scope.
 - Redaction placeholders such as `[REDACTED_SSN]`, `[REDACTED_EMAIL]` or `[REDACTED_CREDIT_CARD]`
-  stand for removed personal data. They are not a sign of a violation by themselves. Never try to
-  guess or rebuild the hidden value.
+  stand for removed personal data. Never try to guess or rebuild the hidden value. Read them by
+  speaker: a placeholder inside an `Agent:` line means the agent spoke that value aloud, which is
+  a disclosure (a full card number or SSN is `critical`). Placeholders inside a `Customer:` line
+  are not a violation by the agent.
 - Lines look like `[MM:SS-MM:SS] Speaker: text`. A final line saying the transcript was truncated
   means the call continues beyond what you can see, so do not judge the missing part.

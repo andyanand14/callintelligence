@@ -235,6 +235,36 @@ def wav_claiming(seconds: float, rate: int = 8000, extra: int = 0) -> bytes:
     )
 
 
+def riff_wav(
+    codec: int,
+    *,
+    rate: int = 8000,
+    channels: int = 1,
+    bits: int = 8,
+    data: bytes = b"",
+    data_size: int | None = None,
+    fmt_extra: bytes = b"",
+    before_data: bytes = b"",
+) -> bytes:
+    """A WAV of any codec built byte by byte: 1 PCM, 3 IEEE float, 6 A-law, 7 mu-law,
+    0xFFFE extensible. `fmt_extra` extends the fmt chunk (cbSize + extension), `before_data`
+    holds raw chunks placed between fmt and data, `data_size` overrides the declared size."""
+    align = channels * bits // 8
+    fmt = struct.pack("<HHIIHH", codec, channels, rate, rate * align, align, bits) + fmt_extra
+    size = len(data) if data_size is None else data_size
+    body = (
+        b"WAVE"
+        + b"fmt "
+        + struct.pack("<I", len(fmt))
+        + fmt
+        + before_data
+        + b"data"
+        + struct.pack("<I", size)
+        + data
+    )
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
 # --- integration: bundled samples, a Space test salt and a scripted Whisper -------------------
 
 SAMPLES = ROOT / "data" / "samples"

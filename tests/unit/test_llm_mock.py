@@ -114,7 +114,7 @@ def test_03_has_mmss_range_flag() -> None:
     assert high
     assert re.fullmatch(r"\d{2}:\d{2}(-\d{2}:\d{2})?", high[0]["timestamp_ref"])
     assert "-" in high[0]["timestamp_ref"]
-    assert _qa("03_compliance_no_id_check")["compliance"]["score"] == 2
+    assert _qa("03_compliance_no_id_check")["compliance"]["score"] == 1
 
 
 def test_05_has_critical_flag() -> None:

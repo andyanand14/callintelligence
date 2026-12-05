@@ -82,21 +82,61 @@ _SERIOUS_RE = re.compile(
 )
 
 
+def _pure_disclosure(text: str) -> bool:
+    return bool(_DISCLOSURE_RE.search(text)) and not _SERIOUS_RE.search(text)
+
+
 def clamp_severities(flags: list[ComplianceFlag]) -> tuple[list[ComplianceFlag], int]:
     """Lower `critical` to `medium` for recording-disclosure flags naming no serious term."""
     out: list[ComplianceFlag] = []
     lowered = 0
     for flag in flags:
-        text = flag.description
-        if (
-            flag.severity == "critical"
-            and _DISCLOSURE_RE.search(text)
-            and not _SERIOUS_RE.search(text)
-        ):
+        if flag.severity == "critical" and _pure_disclosure(flag.description):
             flag = flag.model_copy(update={"severity": "medium"})
             lowered += 1
         out.append(flag)
     return out, lowered
+
+
+# L1 (M7 gate): the prompt's compliance-1 anchor and its `critical` definition describe the same
+# events, but the model does not always pair them, so a compliance-1 call could skip the
+# supervisor. Python makes the pairing deterministic, fail-safe like the clamp above. The added
+# flag's text is fixed: it never quotes the transcript or the model's justification (P11).
+ESCALATION_DESCRIPTION: Final = (
+    "Compliance scored 1 (serious violation) without a critical flag; escalated for "
+    "supervisor review."
+)
+_SEVERITY_RANK: Final[Mapping[str, int]] = MappingProxyType(
+    {"low": 0, "medium": 1, "high": 2, "critical": 3}
+)
+_FIRST_MMSS_RE = re.compile(r"[0-9]{2}:[0-9]{2}")
+
+
+def escalate_compliance(
+    score: int, justification: str, flags: list[ComplianceFlag]
+) -> tuple[list[ComplianceFlag], int]:
+    """Compliance 1 ⇒ at least one `critical` flag. Returns ``(flags, escalated)``.
+
+    Raises the worst flag (first on a tie) to `critical`. Pure recording-disclosure flags stay as
+    the clamp left them (ADR-021 #6); if no other flag exists, a generic critical flag is added at
+    the justification's first MM:SS (the validator guarantees one).
+    """
+    if score != 1 or any(f.severity == "critical" for f in flags):
+        return flags, 0
+    out = list(flags)
+    candidates = [i for i, f in enumerate(out) if not _pure_disclosure(f.description)]
+    if candidates:
+        worst = max(candidates, key=lambda i: _SEVERITY_RANK[out[i].severity])
+        out[worst] = out[worst].model_copy(update={"severity": "critical"})
+    else:
+        match = _FIRST_MMSS_RE.search(justification)
+        ref = match.group(0) if match else "00:00"
+        out.append(
+            ComplianceFlag(
+                description=ESCALATION_DESCRIPTION, severity="critical", timestamp_ref=ref
+            )
+        )
+    return out, 1
 
 
 class QAScoringError(LLMCallError):
@@ -126,7 +166,7 @@ def run_qa_scoring(
     human = f"{_SUMMARY_LABEL}\n{format_llm_summary(summary)}\n\n{block}"
     messages = [SystemMessage(content=load_prompt("qa_scoring")), HumanMessage(content=human)]
     parsed, meta = invoke_structured(
-        llm or get_llm(),
+        llm or get_llm(config=cfg),
         QALLMOutput,
         messages,
         max_retries=cfg.max_retries_per_node if max_retries is None else max_retries,
@@ -144,9 +184,14 @@ def run_qa_scoring(
     # exclude: a value the provider or a fake smuggled in must never reach the result.
     data = parsed.model_dump(exclude={"overall_score", "call_id"})
     flags, lowered = clamp_severities(parsed.compliance_flags)
-    data["compliance_flags"] = flags
     if lowered:
         logger.info("severity clamp: lowered=%d", lowered)  # count only (P11)
+    flags, escalated = escalate_compliance(
+        parsed.compliance.score, parsed.compliance.justification, flags
+    )
+    if escalated:
+        logger.info("compliance escalation: escalated=%d", escalated)  # count only (P11)
+    data["compliance_flags"] = flags
     overall = compute_overall(parsed)
     logger.debug("overall recomputed in python")
     return QAScoreResult(call_id=transcript.call_id, **data, overall_score=overall)

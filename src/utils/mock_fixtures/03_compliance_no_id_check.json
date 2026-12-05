@@ -38,10 +38,10 @@
     },
     "problem_resolution": {
       "score": 4,
-      "justification": "Every request was handled in the call, for example 01:10."
+      "justification": "Every request was handled in the call, for example 00:42."
     },
     "compliance": {
-      "score": 2,
+      "score": 1,
       "justification": "Account details were disclosed at 00:30 before any identity check."
     },
     "communication_clarity": {
@@ -52,7 +52,7 @@
       {
         "description": "Account details disclosed before identity verification",
         "severity": "critical",
-        "timestamp_ref": "00:25-00:55"
+        "timestamp_ref": "00:13-00:30"
       }
     ]
   }

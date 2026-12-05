@@ -1,5 +1,10 @@
 # CallIntelligence Architecture
 
+Rule numbers (P1–P11) are the product rules listed in `CLAUDE.md`; `REQ-*` IDs are the requirements in
+`docs/spec/SPEC.md` §3.1. Milestone IDs (M1–M7) name the build stages in SPEC §15, and
+`scripts/smoke.py --milestone M<n>` runs that stage's live checks plus every earlier one. Decision
+records (ADR-*) are kept private; the decisions they record are summarised here and in the SPEC.
+
 ## Layers
 
 ```mermaid
@@ -7,6 +12,9 @@ flowchart TD
     app["app.py (thin entrypoint)"] --> ui["src/ui: Gradio tabs, wiring only"]
     ui --> services["src/services: process_call, demo_limits, views, history, observability, seed, progress"]
     services --> graph["src/graph: workflow (StateGraph), edges, state (models)"]
+    services --> agents
+    services --> security
+    services --> database
     graph --> agents["src/agents: intake, transcription, summarization, qa_scoring, report"]
     agents --> security["src/security: injection_detector, pii_redactor, audit"]
     agents --> database["src/database: models, connection"]
@@ -15,12 +23,15 @@ flowchart TD
 
 ## Dependency direction
 
-- Imports point downward through the layers, with one exception: `src/graph/state.py` (the data contracts) is a leaf module with no project imports, and any layer may import it. `src/graph/__init__.py` stays empty so importing `graph.state` never pulls in the workflow.
+- Imports point downward through the layers. `services` sits above both `graph` and the lower
+  layers: besides running the graph, it reads `database` (history, observability, the demo cap),
+  uses `security` (audit rows, placeholder counts) and calls `agents` helpers directly (the
+  report builders, `error_step`, the Whisper preload). One exception to the downward rule: `src/graph/state.py` (the data contracts) is a leaf module with no project imports, and any layer may import it. `src/graph/__init__.py` stays empty so importing `graph.state` never pulls in the workflow.
 - `utils`, `security` and `database` never import from `agents`, `graph.workflow`, `services` or `ui`. `security` may import `database` (for the audit logger) and `utils`.
 - `ui` never imports `agents` or `database` directly.
 - `agents` never import `ui`, `services` or `graph.workflow`.
 - An AST-based import test enforces these rules.
-- Inside `services` (M7 split, ADR-022): `pipeline.py` holds the runtime (`create_runtime`, `warm_up`, `PIPELINE_LOCK`, `new_run_id`) and `process_call`; `demo_limits.py` holds the session HMAC, rate windows, daily cap, banner and estimate, and never imports the graph; `views.py` holds the view dataclasses, Markdown formatters and the sample list, and imports no database, engine or graph code. Neither imports `pipeline.py`, so there is no cycle. Tests patch a name in the module that defines it (for example `demo_limits._clock`); there are no re-export shims.
+- Inside `services`: `pipeline.py` holds the runtime (`create_runtime`, `warm_up`, `PIPELINE_LOCK`, `new_run_id`) and `process_call`; `demo_limits.py` holds the session HMAC, rate windows, daily cap, banner and estimate, and never imports the graph; `views.py` holds the view dataclasses, Markdown formatters and the sample list, and imports no database, engine or graph code. Neither imports `pipeline.py`, so there is no cycle. Tests patch a name in the module that defines it (for example `demo_limits._clock`); there are no re-export shims.
 
 ## Audio layer
 
@@ -28,21 +39,29 @@ Flow: `src/ui/analyze.py` (wiring, `api_name="analyze"`) calls `src/services/pip
 which calls `src/utils/audio.py`. The UI formats nothing itself and never touches the file bytes.
 
 - `utils/audio.py` detects the format from magic bytes (the first 12 bytes), never the extension.
-  Only wav, mp3, flac and m4a are accepted. Gate order: empty file, format, WAV duration (checked
-  before the size gate), 50 MB size, then the 60 minute limit. An oversize file of unknown type
-  reports the size. On success it extracts duration, sample rate and channels (mutagen, or the WAV
-  header).
+  Only wav, mp3, flac and m4a are accepted. Gate order: empty file, format, WAV duration (read from
+  the RIFF header, checked before the size gate), then the 50 MB size. An oversize file of unknown
+  type reports the size. On success it extracts duration, sample rate and channels: for WAV from
+  the RIFF `fmt ` and `data` chunks for any codec (PCM, mu-law, A-law, IEEE float, extensible;
+  duration = data size ÷ byte rate), for the others with mutagen.
+- The 60 minute limit holds for every format, at three points: the WAV header before the size
+  gate, the MP3/FLAC/M4A container headers at intake, and the decoded length just before
+  Whisper runs (`AudioTooLongError`, same message).
 - `services/pipeline.analyze_audio` validates, extracts, and returns an `AudioView` (the properties
-  or one error message); it never raises. `format_audio_view` renders it as Markdown for the tab.
+  or one error message); it never raises. The Analyze tab uses it for the "est. ~N s" message
+  shown while a call runs.
 - `graph/state.py` holds the data contracts (`AudioProperties`, `AudioInput`, and the rest of SPEC section 5). It is a
   leaf module with no project imports, so `ui`, `services` and `utils` can all import it.
-- `scripts/smoke.py --milestone M1` (and the later milestones, each including the earlier checks) exercises this path live through the Gradio API.
+- `scripts/smoke.py --milestone M1` (and every later milestone, each including the earlier checks)
+  exercises this path live through the Gradio API.
 
 ## Data contracts and intake
 
 - `graph/state.py` holds all SPEC section 5 contracts (`AudioInput`, `IntakeResult`,
   `PIIScanResult`, `TranscriptionResult`, `SummaryResult`, `QAScoreResult`, `CallReport`, ...) and the
-  `PipelineState` TypedDict. It stays a leaf module with no project imports.
+  `PipelineState` TypedDict. It stays a leaf module with no project imports. The graph has no
+  reducers (last write wins): `intake_step` returns a partial update, and every other node returns
+  a full copy of the state (`{**state, ...}`), which is what lets `error_step` strip the transcript.
 - `agents/intake.py` (`run_intake`) never raises. In order it: assigns a UUID `call_id`, scans
   `caller_id`, `department` and the file name for PII with the shared `utils/pii_patterns.py`,
   validates the audio through `utils/audio.validate_audio_file` (the P4 order above), extracts the
@@ -52,8 +71,10 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
 - `intake_step` is the graph node wrapper: it also replaces PII in the metadata fields of
   `audio_input` with `[REDACTED_<TYPE>]` placeholders, so later stages and the UI see only the masked
   text (P1, P11).
-- `services/pipeline.analyze_intake` builds the view for the Analyze tab and deletes the temp file in
-  `finally`, even on error (REQ-SEC-04). `format_intake_view` renders it as Markdown.
+- `services/pipeline.process_call` turns the intake part of the final state into the Analyze tab's
+  call ID, audio properties and masked metadata through `_build_intake_view`, and deletes the
+  upload's temp file in `finally`, even on error (REQ-SEC-04). That delete never raises and logs
+  the exception class only.
 - `scripts/smoke.py --milestone M2` checks this live: UUID `call_id`, `caller_id` flagged, the
   `[REDACTED_SSN]` mask present and the raw SSN absent.
 
@@ -67,17 +88,42 @@ endpoint (`api_name="analyze"`).
 1. `transcribe_step`: looks the SHA-256 of the audio up in `transcription_cache` first. A hit skips
    Whisper, is marked `cached=True` and writes a `cache_hit` audit row. A miss runs the module-level
    faster-whisper singleton (P5), cleans the text, labels speakers (Agent and Customer) and flags
-   low-confidence segments and low-quality calls. No speech is an error.
+   low-confidence segments and low-quality calls. No speech is an error. In `auto` device mode a
+   failed CUDA load falls back to CPU `int8` with a warning; an explicit `cuda` setting still
+   fails. Cleaning removes footer phrases ("thanks for watching", "please subscribe") only when
+   they are the whole segment, and non-speech captions in `[]`, `()` or `**`.
 2. `injection_check_step`: `security/injection_detector.detect_injection` (22+ named patterns, P2)
    runs on the transcript before anything else. A match records pattern names only and routes to
    `error_step`, so the call ends `failed`.
 3. `pii_redact_step`: `security/pii_redactor.redact_transcript` redacts `full_text` and every
-   segment (P1), collects all matches first and replaces right to left. Spoken digit runs are
-   detected and mapped back to the original words.
+   segment (P1), collects all matches first, fuses overlapping matches into one span and replaces
+   right to left. Spoken digit runs are detected and mapped back to the original words.
+
+**Speaker labels (diarization).** `SpeakerDiarizer` in `agents/transcription.py` uses the voice
+first. `utils/audio.median_pitch` estimates each segment's median pitch (autocorrelation on 40 ms
+frames, 70–400 Hz). The log pitches are split into two groups; when there are at least four
+pitched segments, at least two per group, and the group means differ by at least 25%
+(`PITCH_RATIO_MIN`), each pitched segment takes its group's label. Content-pattern votes ("thank
+you for calling" for the Agent, "I'm calling about…" for the Customer) decide which group is the Agent; on
+a tie the first pitched segment's group is the Agent unless it matches a customer pattern.
+Segments without a pitch, and calls without two clear voices, fall back to the text rules in
+priority order: content pattern, a gap over 1.2 s, a previous segment ending in "?", a short
+affirmation after a long segment, else the same speaker.
+
+**Decoding cost.** On a cache miss the audio is decoded three times: a streaming frame count for
+the 60-minute check (flat memory, stops at the limit), Whisper's own 16 kHz decode, and one more
+16 kHz decode for the pitch estimate. The pitch array is the same size as Whisper's (about 230 MB
+for a 60-minute call) and is released before the labels are written. Sharing one decode between
+Whisper and the pitch step would halve that; it is left as is so the graded `transcribe` call
+keeps taking the file path. A cache hit decodes nothing.
+
+**Cache version.** Each cached result carries `r<REDACTOR_VERSION>-t<TRANSCRIPT_VERSION>-<model
+size>-b<beam>`; a row written by older redaction, cleaning or labelling code, or by another model,
+is never served.
 
 **Cache read/write split.** Reading the cache happens in `transcribe_step` (raw text never leaves
 the step); writing happens only in `pii_redact_step`, and only when the result did not come from the
-cache. So the cache holds redacted text only (P11, ADR-002): a cache hit still goes through the
+cache. So the cache holds redacted text only (P11): a cache hit still goes through the
 injection check and the redactor, and PII never reaches disk in raw form. On a hit the
 `pii_redacted` audit counts come from the `[REDACTED_<TYPE>]` placeholders of the cached text
 (`pii_redactor.count_placeholders`), so they match the first run without any raw text. The call
@@ -132,9 +178,17 @@ sequenceDiagram
     Note over F,S: retries used up or non-retryable error -> fixed error message, no provider text
 ```
 
+- **Retries live inside each LLM call.** Nodes catch their own errors and route to `error_step`,
+  so there is no graph-level retry; the only retry loop is `invoke_structured`. Both agents build
+  their client with `get_llm(config=cfg)`.
 - **P3 recompute.** The model returns the five dimension scores and flags. `qa_scoring` computes
   `overall_score` in Python as the weighted sum and drops any model-supplied value. The smoke
   check re-derives it from the numbers on screen.
+- **Severity guards.** After parsing, a recording-disclosure-only flag is lowered from `critical`
+  to `medium`. Then `escalate_compliance()` enforces the converse: a compliance score of 1 always
+  carries a critical flag. It raises the worst other flag to `critical`, or adds a fixed-text
+  critical flag at the first `MM:SS` of the compliance justification, and logs a count only. So a
+  call the model scores 1 on compliance always reaches `supervisor_step`.
 - **Where the mock sits.** `LLM_PROVIDER=mock` swaps in `MockChatModel` in `get_llm`, keyed by the
   audio hash to a fixture under `utils/mock_fixtures/`. It goes through the same
   `with_structured_output` and retry path, needs no key or network, and exists for CI and the
@@ -185,7 +239,7 @@ flowchart TD
   `flagged_for_review`, report still produced) and `error_step` (status `failed`) each end the
   graph and write exactly one terminal audit row. `error_step` takes its reason from
   `state["error"]`, then `intake.validation_error`, then a default message (P6).
-- **Failure isolation.** Each node catches its own exceptions and records an error in the state;
+- **Failure isolation.** Each node catches its own exceptions (intake's `run_intake` never raises) and records an error in the state;
   the router then sends the call to `error_step`, so one failing node never aborts the run.
 - **Persistence.** `report_step`, `supervisor_step` and `error_step` write the `call_records` row
   through `persist_report` and `session_scope`; audit rows go through the append-only
@@ -193,7 +247,8 @@ flowchart TD
   (`tests/integration/test_persistence_restart.py`). In Docker the file is `/app/data/calls.db`
   (the `DB_PATH` default, relative to `/app`) on the `callintelligence-data` volume; the image
   creates `/app/data` owned by uid 1000 so the volume is writable.
-- **Tracing boundary (P11).** `process_call` runs the graph under `tracing_context(enabled=False)`,
+- **Tracing boundary (P11).** `graph/workflow.run_workflow`, the only way the graph is run, wraps
+  it in `tracing_context(enabled=False)`,
   so graph and node runs, which carry the raw upload and transcript, are never traced, whatever
   the environment says. `agents/steps.make_steps` switches tracing back on only for the nodes
   after `pii_redact_step` (summary and QA, report, supervisor), only when `LANGCHAIN_TRACING_V2`
@@ -209,15 +264,21 @@ flowchart TD
   Progress when enabled); each tab module only wires components to a service function, so the UI
   holds no logic and never imports `agents` or `database`. Event handlers that are not part of the
   public API use `api_name=False`; `/analyze` is the one endpoint the smoke script drives.
+- **Header.** `views.intro_markdown(config)` puts a header above the tabs: what the demo produces
+  and its limits, read from the same config the validators use. On the Analyze tab, alerts (a
+  critical flag, a low-quality transcript) come first in the status area, and an injection block
+  is explained in plain words with the pattern names in code format. Empty tables show a hint.
 - **Read services.** `services/history.py` and `services/observability.py` read `call_records` and
-  the audit log inside one `session_scope`. Both apply the same `viewer_filter` (SEC-06): outside a
+  the audit log inside one `session_scope`. Both apply the same `viewer_filter` (REQ-SEC-06): outside a
   Space there is no filter; on a Space a viewer sees seeded rows (no session id) plus their own.
   Text is rebuilt from the redacted report and passed through the PII patterns again, so the raw
   transcript is never read (P11).
 - **Session ids.** `process_call` derives `session_id` from Gradio's `session_hash` and
   `SESSION_ID_SALT` (never the raw hash, never the client IP) and stores it on records and audit
-  rows. Without a Space and a salt it is `None` and the limits below are off.
-- **Demo limits (SEC-06).** `demo_limits.demo_limits` (in `services/demo_limits.py`) runs before the graph. A per-session sliding
+  rows. Without a Space and a salt it is `None` and the limits below are off. On a Space, a request
+  with a missing or empty `session_hash` is refused ("Your session was not recognised…") instead
+  of running without limits.
+- **Demo limits (REQ-SEC-06).** `demo_limits.demo_limits` (in `services/demo_limits.py`) runs before the graph. A per-session sliding
   window (`RATE_LIMIT_PER_MIN`, in memory, expired entries pruned on each call), a global window
   over all sessions (`RATE_LIMIT_GLOBAL_PER_MIN`; the client chooses `session_hash`, so only this
   and the cap bound cost) and a global daily cap (`DAILY_CALL_CAP`) counted from `llm_call_made`
@@ -226,17 +287,25 @@ flowchart TD
   every route except `/gradio_api/upload`, which has its own `max_file_size`.
 - **Seeding.** On `APP_ENV=space` with an empty `call_records`, `services/seed.py` runs the six
   bundled samples through the real graph with the mock LLM in a background thread (under the same
-  pipeline lock as visitors), with no session id so everyone sees them. No `llm_call_made` rows
-  are written, so the cap never counts them.
+  pipeline lock as visitors), with no session id so everyone sees them. It compiles its own,
+  second workflow with a mock-LLM factory (`partial(get_llm, provider="mock")`) and a mock config,
+  so no `llm_call_made` rows are written and the cap never counts them.
 - **Run id.** Each run logs `pipeline start: run_id=...` and a matching finish line; the intake
-  step logs the same id, so one call's log lines can be correlated (OBS-04).
+  step logs the same id, so one call's log lines can be correlated (REQ-OBS-04). Log lines use
+  `%(asctime)s %(levelname)s %(name)s %(message)s`.
+- **Database connections.** Every SQLite connection sets WAL and `busy_timeout=5000` ms
+  (`BUSY_TIMEOUT_MS`), so concurrent requests wait briefly for a lock instead of failing.
+- **Temp files.** The rolling cleanup keeps at most `TEMP_FILE_MAX` files but never deletes one
+  younger than `TEMP_FILE_GRACE_SECONDS` (default 600), so another visitor's upload is not removed
+  before Whisper opens it.
 - **History detail.** Selecting a row fills five outputs: transcript, summary, QA, PDF and JSON.
+  The transcript is speaker-labelled, rebuilt from the stored redacted segments.
   The compliance flags (with severity icons) are part of the QA Markdown from `format_qa`, the same
   text the Analyze tab shows, so they appear once.
 
 ## Release checks
 
-- `scripts/smoke.py --milestone M7` is the M6 gate run against the public URL. The Build Progress
+- `scripts/smoke.py --milestone M7` runs the full set of user-journey checks against the public URL. The Build Progress
   tab must be absent from `/config` and the run adds no extra analysis; `--anonymous` runs it
   signed out, without a token (a saved token is ignored).
 - `make clean-clone` clones HEAD into a temporary directory and runs `make install`,

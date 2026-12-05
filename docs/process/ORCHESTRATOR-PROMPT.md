@@ -1,5 +1,8 @@
 # CallIntelligence — Orchestrator Prompt (Opus)
 
+> **For outside readers:** this is the working instruction file used to build the project with Claude Code as a course capstone.
+> Local-only files it mentions (STATE.md, ADRs, reviews, course sources) are not in the repo.
+
 > **How to use:** open Claude Code at the repo root, run `/model opus`, and say *"Read §0–§5 of docs/process/ORCHESTRATOR-PROMPT.md, then load other sections as they say, and follow it."* On every later day, say **"resume"**, or type `/ec-resume` once M0 S1 has added that command.
 > v1.25 · 2026-11-23 · process only (product detail in docs/spec/SPEC.md). Reviewed repeatedly before use. Reviews and scores stay local in docs/reviews/ (git-ignored, never checked in).
 

@@ -26,6 +26,7 @@ from src.database.models import AuditLogEntry, TranscriptionCache
 from src.graph.state import PipelineState, TranscriptionResult
 from src.security.audit import AuditLogger, list_actions
 from src.security.injection_detector import INJECTION_PATTERNS, detect_injection
+from src.utils.audio import DURATION_ERROR
 from tests.helpers import (
     CALL_ID,
     PAYLOADS,
@@ -61,6 +62,22 @@ def audit_rows(engine: Engine) -> list[AuditLogEntry]:
 
 
 # --- transcribe_step ---
+
+
+def test_transcribe_step_rejects_decoded_audio_over_the_limit(
+    monkeypatch: pytest.MonkeyPatch, db_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A forged header passed intake; the decoded length still ends the run (REQ-AUD-03)."""
+    model = fake_model([seg("never transcribed")])
+    patch_model(monkeypatch, model)
+    monkeypatch.setattr(tr, "_decoded_seconds", lambda path, limit: limit + 1)
+    with caplog.at_level(logging.DEBUG):
+        out = transcribe_step(start(), config=cfg(), db_engine=db_engine)
+    assert out["error"] == DURATION_ERROR
+    assert "transcription" not in out
+    model.transcribe.assert_not_called()
+    assert list_actions(db_engine, CALL_ID) == []
+    assert "/tmp/x.wav" not in caplog.text
 
 
 def test_transcribe_step_happy_path_writes_completed_audit(

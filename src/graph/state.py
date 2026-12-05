@@ -208,7 +208,7 @@ class CallReport(BaseModel):
 
 
 class PipelineState(TypedDict, total=False):
-    """LangGraph state; every node returns a partial update."""
+    """LangGraph state; `intake_step` returns a partial update, every other node a full copy."""
 
     session_id: str | None
     run_id: str  # uuid4 hex[:12], correlates one run's log lines (REQ-OBS-04); not stored

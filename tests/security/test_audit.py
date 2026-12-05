@@ -123,7 +123,11 @@ def test_bulk_update_and_delete_of_other_tables_unaffected(db_engine: Engine) ->
         s.add(CallRecord(call_id="c", status="a"))
     with session_scope(db_engine) as s:
         s.execute(update(CallRecord).values(status="b"))
+    with session_scope(db_engine) as s:
+        assert s.scalars(select(CallRecord.status)).all() == ["b"]
         s.execute(delete(CallRecord))
+    with session_scope(db_engine) as s:
+        assert s.scalars(select(CallRecord)).all() == []
 
 
 def _audit_tree() -> ast.Module:

@@ -4,8 +4,10 @@ import importlib.util
 import logging
 import subprocess
 import sys
+import types
+import wave
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from mutagen.mp3 import MP3
@@ -29,6 +31,7 @@ STEMS = [
     "06_short_efficient",
 ]
 CARD = "4111 1111 1111 1111"
+_MODEL_ARGS = ["--model", "missing-model.onnx", "--voices", "missing-voices.bin"]
 
 
 def _script(stem: str) -> str:
@@ -87,7 +90,9 @@ def test_scripts_alternate_agent_customer(stem: str) -> None:
 
 def test_pii_script_contains_planted_values() -> None:
     text = _script("02_pii_card")
-    for value in (CARD, "123-45-6789", "jane.doe@example.com", "555-010-0199"):
+    # The email is written as it is spoken, so the voice says it the way a caller would and
+    # Whisper's transcript ("jane.doe at example.com") exercises the spoken-email pattern.
+    for value in (CARD, "123-45-6789", "jane dot doe at example dot com", "555-010-0199"):
         assert value in text
 
 
@@ -117,27 +122,68 @@ def test_parse_script_rejects_bad(bad: str) -> None:
         ms.parse_script(bad)
 
 
-def test_say_args_uses_voice_rate_and_file() -> None:
-    args = ms.say_args("Samantha", 180, Path("/t/a.aiff"), "Hello")
-    assert args[0] == "say"
-    assert args[args.index("-v") + 1] == "Samantha"
-    assert args[args.index("-r") + 1] == "180"
-    assert args[args.index("-o") + 1] == "/t/a.aiff"
-    assert args[-1] == "Hello"
-
-
-def test_say_args_text_starting_with_dash_is_safe() -> None:
-    assert "--" in ms.say_args("Daniel", 180, Path("a.aiff"), "-v nope")[:-1]
-
-
 def test_voice_for_speaker() -> None:
     assert ms.VOICES["Agent"] != ms.VOICES["Customer"]
+    assert all(v.startswith(("af_", "am_")) for v in ms.VOICES.values())  # Kokoro-82M voices
+
+
+def _fake_tts(rate: int = 24000) -> MagicMock:
+    tts = create_autospec(ms.Synthesizer, instance=True)
+    tts.create.return_value = ([0.0, 0.5, -2.0], rate)
+    return tts
+
+
+def test_pcm16_clips_and_is_little_endian() -> None:
+    pcm = ms.pcm16([0.0, 2.0, -2.0])
+    assert pcm == (0).to_bytes(2, "little", signed=True) + (32767).to_bytes(
+        2, "little", signed=True
+    ) + (-32767).to_bytes(2, "little", signed=True)
+
+
+def test_render_turn_writes_mono_16bit_wav(tmp_path: Path) -> None:
+    out = tmp_path / "t.wav"
+    tts = _fake_tts()
+    ms.render_turn(tts, "af_heart", "Hello", out)
+    tts.create.assert_called_once_with(
+        "Hello", voice="af_heart", speed=ms.SPEECH_SPEED, lang="en-us"
+    )
+    with wave.open(str(out)) as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 24000)
+        assert wav.getnframes() == 3
+
+
+def test_render_turn_rejects_unexpected_rate(tmp_path: Path) -> None:
+    with pytest.raises(ms.SampleError, match="sample rate"):
+        ms.render_turn(_fake_tts(rate=22050), "af_heart", "Hi", tmp_path / "t.wav")
+
+
+def test_load_tts_missing_model_file(tmp_path: Path) -> None:
+    with pytest.raises(ms.SampleError, match="not found"):
+        ms.load_tts(tmp_path / "m.onnx", tmp_path / "v.bin")
+
+
+def test_load_tts_missing_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("m.onnx", "v.bin"):
+        (tmp_path / name).write_bytes(b"x")
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", None)
+    with pytest.raises(ms.SampleError, match="pip install kokoro-onnx"):
+        ms.load_tts(tmp_path / "m.onnx", tmp_path / "v.bin")
+
+
+def test_load_tts_builds_kokoro(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("m.onnx", "v.bin"):
+        (tmp_path / name).write_bytes(b"x")
+    fake = types.ModuleType("kokoro_onnx")
+    fake.Kokoro = MagicMock(name="Kokoro")  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", fake)
+    ms.load_tts(tmp_path / "m.onnx", tmp_path / "v.bin")
+    fake.Kokoro.assert_called_once_with(str(tmp_path / "m.onnx"), str(tmp_path / "v.bin"))  # type: ignore[attr-defined]
 
 
 def test_silence_args_deterministic() -> None:
     args = ms.silence_args(Path("/t/s.wav"), 0.5)
     assert "lavfi" in args and "-bitexact" in args
-    assert str(ms.SAMPLE_RATE) in " ".join(args)
+    assert f"anullsrc=r={ms.TTS_SAMPLE_RATE}" in " ".join(args)  # same rate as the TTS turns
 
 
 def test_concat_list_text_escapes_quotes() -> None:
@@ -171,11 +217,11 @@ def test_not_audio_text_is_not_riff() -> None:
 
 def test_run_cmd_missing_binary_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*a: object, **k: object) -> None:
-        raise FileNotFoundError("say")
+        raise FileNotFoundError("ffmpeg")
 
     monkeypatch.setattr(ms.subprocess, "run", boom)
-    with pytest.raises(ms.SampleError, match="say"):
-        ms.run_cmd(["say", "x"])
+    with pytest.raises(ms.SampleError, match="ffmpeg"):
+        ms.run_cmd(["ffmpeg", "x"])
 
 
 def test_run_cmd_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,17 +240,6 @@ def test_run_cmd_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     assert mock.call_args.args[0] == ["echo", "hi"]
 
 
-def test_check_voices_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ms, "list_voices", lambda: "Samantha en_US # hi\n")
-    with pytest.raises(ms.SampleError, match="Daniel"):
-        ms.check_voices()
-
-
-def test_check_voices_ok(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ms, "list_voices", lambda: "Samantha en_US\nDaniel en_GB\n")
-    ms.check_voices()
-
-
 def test_main_orchestrates_without_real_tools(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -217,33 +252,35 @@ def test_main_orchestrates_without_real_tools(
     def fake_run(cmd: list[str]) -> None:
         calls.append(cmd)
         target = Path(cmd[-1]) if cmd[0] == "ffmpeg" else None
-        if cmd[0] == "say":
-            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"x")
-        elif target is not None:
+        if target is not None:
             target.write_bytes(b"x")
 
+    tts = _fake_tts()
     monkeypatch.setattr(ms, "run_cmd", fake_run)
-    monkeypatch.setattr(ms, "check_voices", lambda: None)
+    monkeypatch.setattr(ms, "load_tts", lambda model, voices: tts)
     monkeypatch.setattr(ms, "audio_duration", lambda p: 42.0)
     with caplog.at_level(logging.INFO, logger="make_samples"):
-        rc = ms.main(["--out", str(out)])
+        rc = ms.main(["--out", str(out), *_MODEL_ARGS])
     assert rc == 0
     assert (out / "01_x.mp3").exists()
     assert (out / "bad.ogg").exists()
     wav = (out / "text_as.wav").read_bytes()
     assert not wav.startswith(b"RIFF")
-    assert sum(c[0] == "say" for c in calls) == 2
+    assert [c.kwargs["voice"] for c in tts.create.call_args_list] == ["af_heart", "am_michael"]
+    assert (out / "01_x.mp3").exists() and calls
     assert "01_x.mp3" in caplog.text
 
 
-def test_main_reports_error_exit_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail() -> None:
-        raise ms.SampleError("no say")
-
-    monkeypatch.setattr(ms, "check_voices", fail)
-    assert ms.main(["--out", str(tmp_path)]) == 1
+def test_main_reports_error_exit_code(tmp_path: Path) -> None:
+    # The model files do not exist, so load_tts fails with a clear SampleError.
+    assert ms.main(["--out", str(tmp_path), *_MODEL_ARGS]) == 1
 
 
 def test_main_no_scripts_is_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ms, "check_voices", lambda: None)
-    assert ms.main(["--out", str(tmp_path)]) == 1
+    monkeypatch.setattr(ms, "load_tts", lambda model, voices: _fake_tts())
+    assert ms.main(["--out", str(tmp_path), *_MODEL_ARGS]) == 1
+
+
+def test_main_requires_model_paths(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        ms.main(["--out", str(tmp_path)])

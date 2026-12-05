@@ -275,7 +275,8 @@ def test_output_files_rolled_under_cap(
     monkeypatch: pytest.MonkeyPatch, db_engine: Engine, isolated_tempdir: Path
 ) -> None:
     cap = 4
-    config = _config(TEMP_FILE_MAX=str(cap))
+    # Grace 0: every file here is seconds old, and this test is about the cap alone.
+    config = _config(TEMP_FILE_MAX=str(cap), TEMP_FILE_GRACE_SECONDS="0")
     app_dir = isolated_tempdir / "callintelligence"
     for _ in range(5):  # 2 download files per call
         _whisper(monkeypatch)

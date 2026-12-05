@@ -3,6 +3,11 @@
 One engine per resolved DB path and one sessionmaker per engine, so no connection or factory
 is built per request. ``session_scope`` is the unit of work: commit on success, roll back on
 error, always close.
+
+Every new connection runs in WAL mode with an explicit busy timeout (M7 D1): History and
+Observability reads then never block the pipeline's commits, and a briefly locked database makes
+a writer wait up to ``BUSY_TIMEOUT_MS`` instead of failing (an audit row is not dropped on
+"database is locked"). The timeout is a fixed engineering constant, not a deployment setting.
 """
 
 import logging
@@ -18,6 +23,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from src.database.models import Base
 
 logger = logging.getLogger(__name__)
+
+# How long a connection waits for a lock before "database is locked" (SQLite busy_timeout, ms).
+BUSY_TIMEOUT_MS = 5000
 
 
 def _sqlcipher_available() -> bool:
@@ -37,6 +45,14 @@ def _set_sqlcipher_key(dbapi_connection: Any, key: str) -> None:
     cursor.close()
 
 
+def _set_sqlite_pragmas(dbapi_connection: Any) -> None:
+    """WAL journal and the busy timeout on a new connection (M7 D1)."""
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS:d}")
+    cursor.close()
+
+
 @cache
 def _engine_for(resolved_path: str, encryption_key: str | None) -> Engine:
     Path(resolved_path).parent.mkdir(parents=True, exist_ok=True)
@@ -48,6 +64,8 @@ def _engine_for(resolved_path: str, encryption_key: str | None) -> Engine:
             )
         else:
             logger.warning("DB_ENCRYPTION_KEY is set but SQLCipher is not available; key ignored")
+    # Registered after the key listener: PRAGMA key must be the first statement (SQLCipher).
+    event.listen(engine, "connect", lambda conn, _rec: _set_sqlite_pragmas(conn))
     return engine
 
 

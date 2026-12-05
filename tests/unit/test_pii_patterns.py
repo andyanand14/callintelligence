@@ -97,8 +97,29 @@ def test_card_and_phone_do_not_cross_match() -> None:
     assert _spans("SSN", "4111-1111-1111-1111") == []
 
 
-def test_card_separators_must_be_consistent() -> None:
-    assert _spans("CREDIT_CARD", "4111-1111 1111-1111") == []
+@pytest.mark.parametrize(
+    "card",
+    [
+        "4111-1111 1111-1111",  # mixed separators (M7 F2)
+        "4111.1111.1111.1111",
+        "4111–1111–1111–1111",
+        "3056 930902 5904",  # Diners 4-6-4
+        "3782.822463.10005",
+        "4111 1111 1111 1111 111",
+    ],
+)
+def test_card_separator_and_layout_variants_match_whole(card: str) -> None:
+    assert _spans("CREDIT_CARD", card) == [card]
+    assert find_pii_spans(card) == [(0, len(card), "CREDIT_CARD")]
+
+
+def test_card_gap_holds_at_most_one_separator() -> None:
+    assert _spans("CREDIT_CARD", "4111 - 1111 - 1111 - 1111") == []
+
+
+@pytest.mark.parametrize("ssn", ["123.45.6789", "123–45–6789", "123.45-6789"])
+def test_ssn_dot_and_dash_variants(ssn: str) -> None:
+    assert _spans("SSN", ssn) == [ssn]
 
 
 def test_clean_text_matches_nothing() -> None:

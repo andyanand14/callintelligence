@@ -117,7 +117,7 @@ def test_space_url_placeholders_pass(text: str) -> None:
     assert _rule_ids(text) == []
 
 
-@pytest.mark.parametrize("text", ["07:00" + "–19:00", "9:00" + "-17:00", "07:00" + " to 19:00"])
+@pytest.mark.parametrize("text", ["06:15" + "–18:45", "8:30" + "-16:30", "05:45" + " to 20:15"])
 def test_window_time_caught(text: str) -> None:
     assert _rule_ids(f"hours {text} weekdays") == ["WINDOW_TIME"]
 
@@ -180,8 +180,8 @@ def test_allow_entry_suppresses_only_matching_finding() -> None:
 
 def test_allow_entry_with_substring_needs_the_substring() -> None:
     allow = pc.load_allow("docs/*.md WINDOW_TIME rule text\n")
-    ok = "rule text 07:00" + "-19:00"
-    bad = "other 07:00" + "-19:00"
+    ok = "rule text 06:15" + "-18:45"
+    bad = "other 06:15" + "-18:45"
     assert _rule_ids(ok, "docs/a.md", allow) == []
     assert _rule_ids(bad, "docs/a.md", allow) == ["WINDOW_TIME"]
 

@@ -44,6 +44,7 @@ SPEC_VARS: dict[str, str] = {
     "DB_PATH": "db_path",
     "DB_ENCRYPTION_KEY": "db_encryption_key",
     "TEMP_FILE_MAX": "temp_file_max",
+    "TEMP_FILE_GRACE_SECONDS": "temp_file_grace_seconds",
     "DAILY_CALL_CAP": "daily_call_cap",
     "LANGCHAIN_TRACING_V2": "langchain_tracing_v2",
     "LANGCHAIN_API_KEY": "langchain_api_key",
@@ -98,6 +99,7 @@ def test_defaults_with_empty_env() -> None:
     assert c.low_confidence_halt_ratio == 0.5
     assert c.db_path == Path("data/calls.db")
     assert (c.temp_file_max, c.daily_call_cap, c.rate_limit_per_min) == (50, 100, 10)
+    assert c.temp_file_grace_seconds == 600
     assert c.rate_limit_global_per_min == 30  # above the smoke run's <= 10 analyses a minute
     assert c.langchain_tracing_v2 is False
     assert c.langchain_project == "callintelligence"
@@ -139,6 +141,7 @@ def test_valid_overrides_are_parsed() -> None:
             "GEMINI_MODEL": "gemini-x",
             "  HF_SPACE_ID": "ignored-because-key-has-spaces",
             "APP_VERSION": " v1 ",
+            "TEMP_FILE_GRACE_SECONDS": "0",
         }
     )
     assert (c.llm_provider, c.llm_temperature, c.max_retries_per_node) == ("mock", 1.5, 0)
@@ -150,6 +153,7 @@ def test_valid_overrides_are_parsed() -> None:
     assert c.progress_file == Path("x/p.json")
     assert (c.app_env, c.gemini_model, c.app_version) == ("docker", "gemini-x", "v1")
     assert c.hf_space_id is None
+    assert c.temp_file_grace_seconds == 0  # 0 is allowed: no grace period
 
 
 def test_blank_value_counts_as_unset() -> None:
@@ -191,6 +195,8 @@ INVALID: list[tuple[str, str]] = [
     ("LLM_MAX_TRANSCRIPT_CHARS", "-5"),
     ("WHISPER_BEAM_SIZE", "0"),
     ("TEMP_FILE_MAX", "ten"),
+    ("TEMP_FILE_GRACE_SECONDS", "-1"),
+    ("TEMP_FILE_GRACE_SECONDS", "soon"),
     ("DAILY_CALL_CAP", "0"),
     ("RATE_LIMIT_PER_MIN", "-1"),
     ("RATE_LIMIT_GLOBAL_PER_MIN", "0"),

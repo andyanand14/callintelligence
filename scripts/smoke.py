@@ -216,11 +216,28 @@ def wait_for_running(api: HfApi, space_id: str) -> None:
     raise SmokeError("timed out waiting for the Space to reach RUNNING", EXIT_DEPLOY)
 
 
-def ensure_private_space(api: HfApi, space_id: str) -> None:
-    """Create the Space as private if missing; refuse (exit 2) if it is public."""
+ALLOW_PUBLIC_ENV = "ALLOW_PUBLIC_SPACE"
+
+
+def allow_public_space(env: Mapping[str, str]) -> bool:
+    """True only for an explicit `ALLOW_PUBLIC_SPACE=1` (the opt-in after the public flip)."""
+    return env.get(ALLOW_PUBLIC_ENV, "").strip() == "1"
+
+
+def ensure_private_space(api: HfApi, space_id: str, *, allow_public: bool = False) -> None:
+    """Create the Space as private if missing; refuse (exit 2) if it is public.
+
+    `allow_public` (from `ALLOW_PUBLIC_SPACE=1`) lets a redeploy go to a Space that was made
+    public on purpose; without it a public Space is always refused.
+    """
     api.create_repo(space_id, repo_type="space", space_sdk="docker", private=True, exist_ok=True)
     if not api.space_info(space_id).private:
-        raise SmokeError("refusing to deploy: the Space is public (must be private)", EXIT_DEPLOY)
+        if not allow_public:
+            raise SmokeError(
+                f"refusing to deploy: the Space is public (set {ALLOW_PUBLIC_ENV}=1 to allow)",
+                EXIT_DEPLOY,
+            )
+        logger.warning("deploying to a public Space (%s=1)", ALLOW_PUBLIC_ENV)
 
 
 # --- checks -------------------------------------------------------------------------------------
@@ -1189,7 +1206,7 @@ def _upload_deploy(folder: Path, message: str) -> int:
         raise SmokeError("no Hugging Face token (run: hf auth login, or set HF_TOKEN)", EXIT_DEPLOY)
     try:
         api = HfApi(token=token)
-        ensure_private_space(api, space_id)
+        ensure_private_space(api, space_id, allow_public=allow_public_space(os.environ))
         api.upload_folder(
             repo_id=space_id,
             repo_type="space",
