@@ -874,6 +874,14 @@ def test_report_explains_method_cache_and_na(whisper: SimpleNamespace, tmp_path:
     assert "correct no-flag counts too" in text
 
 
+def test_verdicts_carry_a_symbol(whisper: SimpleNamespace, tmp_path: Path) -> None:
+    out = tmp_path / "eval.md"
+    run_main(out)
+    text = out.read_text(encoding="utf-8")
+    assert re.search(r"^overall == formula: .* PASS ✅$", text, flags=re.M)
+    assert re.search(r"^Supervisor routing: .* (PASS ✅|FAIL ❌)$", text, flags=re.M)
+
+
 def test_drift_table_header_names_every_column(whisper: SimpleNamespace, tmp_path: Path) -> None:
     out = tmp_path / "eval.md"
     run_main(out)

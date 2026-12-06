@@ -500,7 +500,7 @@ def _ratio(rows: Mapping[str, tuple[int, int]], sample: str) -> str:
 def _metric_section(title: str, rule: str, metric: PerSample, *, gate: bool = True) -> list[str]:
     rows, passed, total = metric
     pct = round(100 * passed / total) if total else 0
-    verdict = (" PASS" if total and passed == total else " FAIL") if gate else ""
+    verdict = (" PASS ✅" if total and passed == total else " FAIL ❌") if gate else ""
     return [
         f"## {title}",
         "",
@@ -602,7 +602,8 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
         "",
         "## Determinism",
         "",
-        f"overall == formula: {det.matching}/{det.total} ({pct}%) {'PASS' if det.ok else 'FAIL'}",
+        f"overall == formula: {det.matching}/{det.total} ({pct}%) "
+        f"{'PASS ✅' if det.ok else 'FAIL ❌'}",
         "",
     ]
     precision = flag_precision(runs)

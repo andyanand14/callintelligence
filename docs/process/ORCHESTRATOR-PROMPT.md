@@ -1,5 +1,6 @@
 # CallIntelligence — Orchestrator Prompt (Opus)
 
+> [!NOTE]
 > **For outside readers:** this is the working instruction file used to build the project with Claude Code as a course capstone.
 > Local-only files it mentions (STATE.md, ADRs, reviews, course sources) are not in the repo.
 > It records the process as run during the build; where it differs from docs/spec/SPEC.md, the SPEC wins.

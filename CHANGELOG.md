@@ -17,6 +17,11 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
   the docs now match the code on gate order, `make smoke` defaults, mutation scope, endpoint list
   and the request body cap.
 
+- Docs are easier to scan: colour-coded Mermaid diagrams with the LLM step highlighted (pipeline,
+  a "which path is mine" chooser, the Analyze request sequence, the raw-versus-redacted data
+  boundary, call status and the database tables), GitHub callouts for tips and warnings, icons,
+  badges, and tables for limitations and troubleshooting. Eval verdicts show ✅ or ❌.
+
 ### Fixed
 
 - The Layers and LLM-retry diagrams in `docs/architecture.md` render on GitHub.

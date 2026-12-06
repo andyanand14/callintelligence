@@ -74,7 +74,7 @@ All samples pooled, so the variance mixes differences between calls with run-to-
 
 ## Determinism
 
-overall == formula: 15/15 (100%) PASS
+overall == formula: 15/15 (100%) PASS ✅
 
 ## Flag precision
 
@@ -87,7 +87,7 @@ overall == formula: 15/15 (100%) PASS
 | 05_critical_violation | 3/3 |
 | 06_short_efficient | 3/3 |
 
-Flag precision: 12/12 (100%) PASS
+Flag precision: 12/12 (100%) PASS ✅
 
 ## Supervisor routing
 
@@ -100,7 +100,7 @@ Flag precision: 12/12 (100%) PASS
 | 05_critical_violation | 3/3 |
 | 06_short_efficient | 3/3 |
 
-Supervisor routing: 12/12 (100%) PASS
+Supervisor routing: 12/12 (100%) PASS ✅
 
 ## Score/flag consistency
 

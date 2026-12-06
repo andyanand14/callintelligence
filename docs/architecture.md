@@ -1,9 +1,30 @@
 # CallIntelligence Architecture
 
-Rule numbers (P1–P11) are the product rules listed in `CLAUDE.md`; `REQ-*` IDs are the requirements in
-`docs/spec/SPEC.md` §3.1. Milestone IDs (M0–M7) name the build stages in SPEC §15, and
+How CallIntelligence is built: the layers, where raw data may live, the LLM stage, the pipeline
+graph, call status and the saved data. The diagrams give the overview; the bullets are reference.
+
+Rule numbers (P1–P11) are the product rules listed in [CLAUDE.md](../CLAUDE.md); `REQ-*` IDs are the requirements in
+[docs/spec/SPEC.md](spec/SPEC.md) §3.1. Milestone IDs (M0–M7) name the build stages in SPEC §15, and
 `scripts/smoke.py --milestone M<n>` runs that stage's live checks plus every earlier one. Decision
 records (ADR-*) are kept private; the decisions they record are summarised here and in the SPEC.
+
+| 🧱 [Layers](#layers) | 🧩 [Dependency direction](#dependency-direction) | 🎧 [Audio layer](#audio-layer) | 📥 [Data contracts and intake](#data-contracts-and-intake) |
+|---|---|---|---|
+| 🛡️ [Transcription and security](#transcription-and-security-stages) | 🔐 [Where raw data may live](#where-raw-data-may-live) | 🤖 [LLM stage](#llm-stage-summary-and-qa) | 🧭 [Pipeline graph](#the-pipeline-graph) |
+| 🚦 [Call status](#call-status) | 🗄️ [Saved data](#saved-data) | 🖥️ [UI and demo](#ui-history-and-the-public-demo) | ✅ [Release checks](#release-checks) |
+
+The coloured diagrams use these colours:
+
+| Colour | Meaning |
+|---|---|
+| 🟦 Blue | Processing and app code |
+| 🟥 Red | Security: the injection check and PII redaction gates, and the `src/security` package |
+| 🟪 Purple, thick border | **An LLM call**: the only step that sends data to an external AI provider (Whisper speech-to-text runs locally) |
+| 🟨 Amber | Plain Python decisions, no AI |
+| 🟧 Orange | Supervisor review |
+| 🩷 Pink, dashed | Raw, unredacted data |
+| 🟩 Green | Stored or returned outputs |
+| ⬜ Grey, dashed | Errors |
 
 ## Layers
 
@@ -17,7 +38,7 @@ flowchart TD
     ui_layer["src/ui: Gradio tabs, wiring only"]
     services_layer["src/services: process_call, demo_limits, views, history, observability, seed, progress"]
     graph_layer["src/graph: workflow (StateGraph), edges, state (models)"]
-    agents_layer["src/agents: intake, transcription, summarization, qa_scoring, report"]
+    agents_layer["src/agents: intake, transcription, report,<br/>summarization + qa_scoring (build the LLM requests)"]
     security_layer["src/security: injection_detector, pii_redactor, audit"]
     database_layer["src/database: models, connection"]
     utils_layer["src/utils: config, audio, llm_factory, formatters"]
@@ -39,7 +60,26 @@ flowchart TD
     services_layer --> utils_layer
     graph_layer --> utils_layer
     ui_layer --> utils_layer
+
+    llm_ext["🤖 External LLM provider"]
+    utils_layer -. "llm_factory.invoke_structured" .-> llm_ext
+
+    class app_layer,ui_layer,services_layer,graph_layer,agents_layer,utils_layer proc
+    class llm_ext llm
+    class security_layer sec
+    class database_layer out
+
+    classDef proc fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+    classDef sec fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D,stroke-width:2px
+    classDef llm fill:#EDE9FE,stroke:#7C3AED,color:#4C1D95,stroke-width:4px
+    classDef code fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef out fill:#DCFCE7,stroke:#16A34A,color:#14532D
+    classDef warn fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
+    classDef err fill:#F3F4F6,stroke:#6B7280,color:#111827,stroke-dasharray:5 3
 ```
+
+The dotted arrow is not an import: it is the one call that leaves the app. The summary and QA
+agents build the requests, and `utils/llm_factory.invoke_structured` sends them (with retries).
 
 ## Dependency direction
 
@@ -50,7 +90,8 @@ flowchart TD
 - One exception to the downward rule: `src/graph/state.py` (the data contracts) is a leaf module
   with no project imports, and any layer may import it. `src/graph/__init__.py` stays empty so
   importing `graph.state` never pulls in the workflow.
-- `utils`, `security` and `database` never import from `agents`, `graph.workflow`, `services` or `ui`. `security` may import `database` (for the audit logger) and `utils`.
+- `utils`, `security` and `database` never import from `agents`, `graph.workflow`, `services` or `ui`.
+- `security` may import `database` (for the audit logger) and `utils`.
 - `ui` never imports `agents` or `database` directly.
 - `agents` never import `ui`, `services` or `graph.workflow`.
 - An AST-based import test (`tests/unit/test_import_rules.py`) enforces these rules.
@@ -67,12 +108,18 @@ flowchart TD
 
 ## Audio layer
 
-Flow: `src/ui/analyze.py` (wiring, `api_name="analyze"`) calls `src/services/pipeline.analyze_audio`,
-which calls `src/utils/audio.py`. The UI formats nothing itself and never touches the file bytes.
+Flow: the `/analyze` endpoint in `src/ui/analyze.py` calls `services/pipeline.process_call`, which
+first refuses a missing, unreadable or oversize file (`_precheck`: a `stat` size check before any
+bytes are read, so an oversize WAV reports its size, not its duration; Gradio's `max_file_size`
+usually stops it at upload). Such a file never reaches the graph and leaves no record or audit
+row. Otherwise the intake step validates the bytes through `src/utils/audio.py`. Before the run,
+`pipeline.processing_message` calls `analyze_audio` (same validator) for the time estimate. The UI
+formats nothing itself and never touches the file bytes.
 
 - `utils/audio.py` detects the format from magic bytes (the first 12 bytes), never the extension.
   Only wav, mp3, flac and m4a are accepted. Gate order: empty file, format, WAV duration (read from
-  the RIFF header, checked before the size gate), then the 50 MB size. An oversize file of unknown
+  the RIFF header, checked before the size gate), then the 50 MB size. This order applies inside `validate_audio_file`, so to every file under the
+  size cap; a larger file is refused earlier, by the precheck. An oversize file of unknown
   type reports the size. On success it extracts duration, sample rate and channels: for WAV from
   the RIFF `fmt ` and `data` chunks for any codec (PCM, mu-law, A-law, IEEE float, extensible;
   duration = data size ÷ byte rate), for the others with mutagen.
@@ -82,8 +129,6 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
 - `services/pipeline.analyze_audio` validates, extracts, and returns an `AudioView` (the properties
   or one error message); it never raises. The Analyze tab uses it for the "est. ~N s" message
   shown while a call runs.
-- `graph/state.py` holds the data contracts (`AudioProperties`, `AudioInput`, and the rest of SPEC section 5). It is a
-  leaf module with no project imports, so `ui`, `services` and `utils` can all import it.
 - `scripts/smoke.py --milestone M1` (and every later milestone, each including the earlier checks)
   exercises this path live through the Gradio API.
 
@@ -91,7 +136,7 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
 
 - `graph/state.py` holds all SPEC section 5 contracts (`AudioInput`, `IntakeResult`,
   `PIIScanResult`, `TranscriptionResult`, `SummaryResult`, `QAScoreResult`, `CallReport`, ...) and the
-  `PipelineState` TypedDict. It stays a leaf module with no project imports. The graph has no
+  `PipelineState` TypedDict. The graph has no
   reducers (last write wins): `intake_step` returns a partial update, and every other node returns
   a full copy of the state (`{**state, ...}`), which is what lets `error_step` strip the transcript.
 - `agents/intake.py` (`run_intake`) never raises. In order it: assigns a UUID `call_id`, scans
@@ -112,7 +157,7 @@ which calls `src/utils/audio.py`. The UI formats nothing itself and never touche
 
 ## Transcription and security stages
 
-`services/pipeline.process_call` runs this flow through the compiled graph (see "The pipeline graph") and never raises: intake, then three steps from `agents/transcription.py` in order, and
+`services/pipeline.process_call` runs this flow through the compiled graph (see [The pipeline graph](#the-pipeline-graph)) and never raises: intake, then three steps from `agents/transcription.py` in order, and
 `agents/report.error_step` after the first failure. The Analyze tab calls it and renders
 `format_call_view`; the transcript box and the status Markdown are outputs of one `/analyze`
 endpoint (`api_name="analyze"`).
@@ -134,6 +179,58 @@ endpoint (`api_name="analyze"`).
 3. `pii_redact_step`: `security/pii_redactor.redact_transcript` redacts `full_text` and every
    segment (P1), collects all matches first, fuses overlapping matches into one span and replaces
    right to left. Spoken digit runs are detected and mapped back to the original words.
+
+### Where raw data may live
+
+Raw (unredacted) data exists only on the left, along with the caller ID, department and file name
+until intake masks them. Transcript text reaches the LLM, the database, the
+reports and traces only after both red gates. Steps before redaction write only IDs, counts, field
+names and pattern names to the logs and the audit log, and a blocked call stores a `failed`
+record with no transcript (P1, P2, P11).
+
+```mermaid
+flowchart LR
+    subgraph rawzone["⚠️ Raw zone: unredacted"]
+        audio["🎧 Uploaded audio<br/>Gradio cache (up to ~2 h)<br/>+ 0600 temp copy, deleted after the call"]:::raw
+        rawtext["📝 Raw transcript<br/>in memory only"]:::raw
+    end
+    subgraph gates["🛡️ Gates"]
+        inj{"Injection check"}:::sec
+        red["PII redaction<br/>full text + every segment"]:::sec
+    end
+    subgraph safezone["Redacted zone: SSN, card, email, phone masked"]
+        llm["🤖 LLM provider"]:::llm
+        db[("🗄️ SQLite records<br/>+ transcription cache")]:::out
+        files["📄 PDF / JSON reports"]:::out
+        logs["📜 Logs + audit log<br/>counts and names only"]:::out
+        traces["🔭 LangSmith traces (opt-in)<br/>redacted text"]:::out
+    end
+    blocked["⛔ Error node<br/>transcript withheld"]:::err
+
+    audio --> rawtext --> inj
+    inj -- clean --> red
+    inj -- match --> blocked
+    blocked -- "failed record + pattern names, no transcript" --> db
+    red --> llm
+    red --> db
+    red --> files
+    red --> logs
+    red --> traces
+    rawzone -. "IDs, counts, field and pattern names" .-> logs
+
+    style rawzone fill:#FFF1F2,stroke:#BE123C,color:#881337
+    style gates fill:#FEF2F2,stroke:#DC2626,color:#7F1D1D
+    style safezone fill:#F0FDF4,stroke:#16A34A,color:#14532D
+
+    classDef raw fill:#FFE4E6,stroke:#BE123C,color:#881337,stroke-dasharray:4 2
+    classDef proc fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+    classDef sec fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D,stroke-width:2px
+    classDef llm fill:#EDE9FE,stroke:#7C3AED,color:#4C1D95,stroke-width:4px
+    classDef code fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef out fill:#DCFCE7,stroke:#16A34A,color:#14532D
+    classDef warn fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
+    classDef err fill:#F3F4F6,stroke:#6B7280,color:#111827,stroke-dasharray:5 3
+```
 
 **Speaker labels (diarization).** `SpeakerDiarizer` in `agents/transcription.py` uses the voice
 first. `utils/audio.median_pitch` estimates each segment's median pitch (autocorrelation on 40 ms
@@ -160,14 +257,16 @@ is never served.
 **Cache read/write split.** Reading the cache happens in `transcribe_step` (raw text never leaves
 the step); writing happens only in `pii_redact_step`, and only when the result did not come from the
 cache. So the cache holds redacted text only (P11): a cache hit still goes through the
-injection check and the redactor, and PII never reaches disk in raw form. On a hit the
+injection check and the redactor, and no unredacted transcript text reaches disk. Two caveats: the uploaded
+audio does reach disk (see [Where raw data may live](#where-raw-data-may-live)), and only the four
+pattern types are masked. On a hit the
 `pii_redacted` audit counts come from the `[REDACTED_<TYPE>]` placeholders of the cached text
 (`pii_redactor.count_placeholders`), so they match the first run without any raw text. The call
 view's `PII detected` line covers the file name and caller fields only; transcript redactions are
 the separate `Redacted` line.
 
 `security/audit.AuditLogger` is append-only (P8) and redacts details; the status line shows this
-call's audit actions. `scripts/smoke.py --milestone M3` checks the path live (see the README).
+call's audit actions. `scripts/smoke.py --milestone M3` checks the path live (see the [README](../README.md#live-checks)).
 
 ## LLM stage: summary and QA
 
@@ -176,10 +275,20 @@ from the redacted transcript: first the summary, then the QA score. `services/pi
 runs it inside the graph, and `format_call_view` plus the `summary_md` and `qa_md` fields feed the
 Analyze tab's first four outputs (transcript, status, summary, QA) from the same `/analyze` endpoint.
 
-```
-transcript (redacted) -> summarization -> SummaryResult
-                                              |
-transcript (redacted) + summary context  -> qa_scoring -> QAScoreResult (overall recomputed)
+```mermaid
+flowchart LR
+    tx["🔒 Redacted transcript<br/>(after both gates)"]:::proc
+    sumc["🤖 Summary call<br/>summarization"]:::llm
+    qac["🤖 QA call<br/>qa_scoring, transcript + summary"]:::llm
+    py["🧮 Python, no AI<br/>overall_score recomputed<br/>+ escalate_compliance"]:::code
+    res["📦 SummaryResult<br/>QAScoreResult"]:::out
+    tx --> sumc --> qac --> py --> res
+    tx --> qac
+
+    classDef proc fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+    classDef llm fill:#EDE9FE,stroke:#7C3AED,color:#4C1D95,stroke-width:4px
+    classDef code fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef out fill:#DCFCE7,stroke:#16A34A,color:#14532D
 ```
 
 - **Order and context.** The QA call receives the redacted transcript and the summary (as a
@@ -202,7 +311,9 @@ transcript (redacted) + summary context  -> qa_scoring -> QAScoreResult (overall
 sequenceDiagram
     participant S as summarize_and_qa_step
     participant F as invoke_structured
-    participant L as LLM (with_structured_output)
+    box rgba(124,58,237,0.18) 🤖 LLM provider
+        participant L as LLM (with_structured_output)
+    end
     S->>F: messages, schema, max_retries
     F->>L: invoke
     L-->>F: 429 / 5xx / timeout / invalid output
@@ -218,8 +329,8 @@ sequenceDiagram
   so there is no graph-level retry; the only retry loop is `invoke_structured`. The step builds
   one client (`get_llm` bound to its config) and passes it to both agents.
 - **P3 recompute.** The model returns the five dimension scores and flags. `qa_scoring` computes
-  `overall_score` in Python as the weighted sum (weights in SPEC §9 and the README's
-  Architecture section) and drops any model-supplied value (`tests/unit/test_qa_scoring.py::test_mf_6_llm_overall_discarded`). The
+  `overall_score` in Python as the weighted sum (weights in SPEC §9 and the
+  [README's Architecture section](../README.md#architecture)) and drops any model-supplied value (`tests/unit/test_qa_scoring.py::test_mf_6_llm_overall_discarded`). The
   smoke check re-derives it from the numbers on screen.
 - **Severity guards.** After parsing, a recording-disclosure-only flag is lowered from `critical`
   to `medium`. Then `escalate_compliance()` enforces the converse: a compliance score of 1 always
@@ -236,7 +347,7 @@ sequenceDiagram
   carry provider text. LangSmith tracing stays off unless it is switched on in the config.
 - **Manual tools.** `make check-models` (one tiny call per provider with a key) and `make eval`
   spend your API quota, so they are never part of CI or the agents' runs.
-- `scripts/smoke.py --milestone M4` checks this live (see the README).
+- `scripts/smoke.py --milestone M4` checks this live (see the [README](../README.md#live-checks)).
 
 ## The pipeline graph
 
@@ -265,6 +376,21 @@ flowchart TD
     report_step --> END([end])
     supervisor_step --> END
     error_step --> END
+
+    class intake_step,transcribe_step proc
+    class injection_check_step,pii_redact_step sec
+    class summarize_and_qa_step llm
+    class report_step out
+    class supervisor_step warn
+    class error_step err
+
+    classDef proc fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+    classDef sec fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D,stroke-width:2px
+    classDef llm fill:#EDE9FE,stroke:#7C3AED,color:#4C1D95,stroke-width:4px
+    classDef code fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef out fill:#DCFCE7,stroke:#16A34A,color:#14532D
+    classDef warn fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
+    classDef err fill:#F3F4F6,stroke:#6B7280,color:#111827,stroke-dasharray:5 3
 ```
 
 The requirement's named stages map onto these nodes as in SPEC §4.2; summary and QA scoring share
@@ -292,11 +418,83 @@ The requirement's named stages map onto these nodes as in SPEC §4.2; summary an
   so graph and node runs, which carry the raw upload and transcript, are never traced, whatever
   the environment says. `agents/steps.make_steps` switches tracing back on only for the nodes
   after `pii_redact_step` (summary and QA, report, supervisor), only when `LANGCHAIN_TRACING_V2`
-  is enabled, and only with redacted inputs and outputs (`process_inputs`, `process_outputs`).
-  `error_step` and every node before redaction are never traced. Reports and records hold
-  redacted text only.
+  is enabled, with the node runs cut down to redacted fields (`process_inputs`, `process_outputs`);
+  the LLM calls inside `summarize_and_qa_step` are traced as child runs with their full, redacted
+  prompts and responses. `error_step` and every node before redaction are never traced. Reports
+  and records hold pattern-redacted text only (SSN, card, email, phone masked).
 - `scripts/smoke.py --milestone M5` checks this live: PDF and JSON downloads that open, a
   `flagged_for_review` call and a failed call with `intake_failed` in its audit line.
+
+## Call status
+
+Every upload that reaches the graph starts as `processing` and ends in exactly one of three
+statuses, each written by one terminal node with one terminal audit row. An upload refused by the
+precheck or the demo limits never becomes a call.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> processing: upload accepted
+    processing --> completed: report_step
+    processing --> flagged_for_review: supervisor_step, a critical flag
+    processing --> failed: error_step, invalid audio, injection or any node error
+    completed --> [*]
+    flagged_for_review --> [*]
+    failed --> [*]
+
+    classDef ok fill:#DCFCE7,stroke:#16A34A,color:#14532D
+    classDef review fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
+    classDef bad fill:#F3F4F6,stroke:#6B7280,color:#111827,stroke-dasharray:5 3
+    class completed ok
+    class flagged_for_review review
+    class failed bad
+```
+
+| Status | Report files | Shown in History |
+|---|---|---|
+| ✅ `completed` | PDF and JSON | yes |
+| 🚩 `flagged_for_review` | PDF and JSON | yes, with the critical flag |
+| ⛔ `failed` | none | yes |
+
+## Saved data
+
+Three tables (`src/database/models.py`). The audit log is append-only: an ORM listener and SQLite
+triggers refuse updates and deletes (P8). `call_id` links a call to its audit rows by value; there
+is no foreign key. Demo-limit refusals use the fixed `call_id` `demo-limits` and have no call
+record.
+
+```mermaid
+erDiagram
+    call_records |o..o{ audit_log : "call_id (by value)"
+    call_records {
+        int id PK
+        string call_id UK
+        string session_id "null outside a Space"
+        string status "completed, flagged_for_review, failed"
+        string audio_filename "masked"
+        text transcript_text "redacted"
+        text summary_json
+        text qa_scores_json
+        text report_json
+        datetime processed_at "UTC"
+        string trace_id
+    }
+    audit_log {
+        int id PK
+        string call_id
+        string session_id
+        string action "for example llm_call_made"
+        string user
+        datetime timestamp "UTC"
+        text details "counts and names only"
+    }
+    transcription_cache {
+        int id PK
+        string audio_hash UK "SHA-256 of the upload"
+        text transcription_json "redacted, versioned"
+        datetime created_at "UTC"
+    }
+```
 
 ## UI, history and the public demo
 

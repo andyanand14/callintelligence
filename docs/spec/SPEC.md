@@ -1,5 +1,11 @@
 # CallIntelligence — Product & Technical Specification
 
+> [!NOTE]
+> **Who this is for:** this is the build contract the code follows. New to the project? Start with
+> [README.md](../../README.md), then [docs/architecture.md](../architecture.md). The most useful
+> parts here are 📋 §3.1 (every requirement with the test that proves it), 🧭 §4.2 (the pipeline
+> graph), ⚙️ §11 (configuration) and 🔐 §17 (threats and mitigations).
+
 | | |
 |---|---|
 | **Version** | 1.54 · 2026-12-06 |
@@ -767,7 +773,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.51 | 2026-12-02 | M7 S6: README v1.0.0, UI display fixes (History detail shows the compliance flags once, inside `qa_md`; a cache hit's `pii_redacted` counts come from the cached text's placeholders; the call view labels metadata PII as such) | M7 plan S6 |
 | 1.52 | 2026-12-02 | M7 gate R1 fixes: `SHOW_PROGRESS_TAB` defaults to `false`; smoke sends the HF token only to Hugging Face hosts (`token=False` elsewhere); History detail masks `summary_md`/`qa_md` | M7 gate R1 |
 | 1.53 | 2026-12-05 | v1.0.1 review fixes: 60-min limit for every format (container headers at intake, decoded length before transcription); WAV properties from RIFF chunks for any codec; CUDA→CPU fallback in `auto`; footer/caption cleaning narrowed; pitch-first diarization (REQ-STT-06) with the text rules as fallback; cache version `r<REDACTOR_VERSION>-t<TRANSCRIPT_VERSION>-<size>-b<beam>`; overlapping PII spans fused, wider card/SSN separators, Whisper number formats (comma-grouped cards, grouped and 5-digit-tail SSNs), a linear-time EMAIL pattern, `REDACTOR_VERSION` 5; more injection phrasings within the 22 patterns; `TEMP_FILE_GRACE_SECONDS`; Space refuses an empty session; SQLite WAL + busy timeout; `escalate_compliance` fail-safe and eval routing/consistency metrics; `PROGRESS_FILE`, `GRADIO_ANALYTICS_ENABLED`, `ALLOW_PUBLIC_SPACE` added to §11; `APP_ENV`/bind wording corrected; Kokoro-82M samples (§14) | v1.0.1 release review |
-| 1.54 | 2026-12-06 | Docs accuracy fixes from a five-persona docs review (no behaviour change): §6 gate order matches `utils/audio.py` (format before the WAV duration); REQ-LLM-03/RPT-02/RPT-03 Verify names match the tests; REQ-ARC-05 names `run_workflow`; `make_steps` sits on `compile_workflow`; §11 salt is checked at startup; §13 Space providers `gemini` or `groq`; §17 states the residual risks of regex injection and PII detection; §4.1 services list, provider and layer counts, sample length, CI order and the CHANGELOG note corrected. | Learner, 2026-12-06 ("review all docs … fix and push") |
+| 1.54 | 2026-12-06 | Docs accuracy fixes from a five-persona docs review (no behaviour change): §6 gate order matches `utils/audio.py` (format before the WAV duration); REQ-LLM-03/RPT-02/RPT-03 Verify names match the tests; REQ-ARC-05 names `run_workflow`; `make_steps` sits on `compile_workflow`; §11 salt is checked at startup; §13 Space providers `gemini` or `groq`; §17 states the residual risks of regex injection and PII detection; §4.1 services list, provider and layer counts, sample length, CI order and the CHANGELOG note corrected; a reader note at the top points newcomers to the README and the key sections. | Learner, 2026-12-06 ("review all docs … fix and push") |
 
 ---
 
