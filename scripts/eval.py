@@ -143,6 +143,7 @@ class EvalResult:
     input_tokens: int = 0
     output_tokens: int = 0
     calls_with_usage: int = 0
+    whisper: str = ""  # model size, device setting and beam used for the transcripts
 
 
 # ---- pure analysis -----------------------------------------------------------------------------
@@ -432,7 +433,15 @@ def run_eval(
         return _CountedLLM(base(**kwargs), tracker)
 
     planned = len(LLM_SAMPLES) * runs
-    result = EvalResult(config.llm_provider, _model_label(config), planned_analyses=planned)
+    result = EvalResult(
+        config.llm_provider,
+        _model_label(config),
+        planned_analyses=planned,
+        whisper=(
+            f"{config.whisper_model_size} (device setting {config.whisper_device}, "
+            f"beam {config.whisper_beam_size})"
+        ),
+    )
     estimate = planned * CALLS_PER_ANALYSIS * EST_TOKENS_PER_CALL
 
     engine = get_engine(config.db_path, config.db_encryption_key)
@@ -491,7 +500,7 @@ def _ratio(rows: Mapping[str, tuple[int, int]], sample: str) -> str:
 def _metric_section(title: str, rule: str, metric: PerSample, *, gate: bool = True) -> list[str]:
     rows, passed, total = metric
     pct = round(100 * passed / total) if total else 0
-    verdict = (" PASS" if total and passed == total else " FAIL") if gate else ""
+    verdict = (" PASS ✅" if total and passed == total else " FAIL ❌") if gate else ""
     return [
         f"## {title}",
         "",
@@ -523,6 +532,12 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
         f"- Provider: {result.provider}",
         f"- Model: {result.model}",
         f"- Analyses: {len(runs)} of {result.planned_analyses}",
+        *([f"- Whisper: {result.whisper}"] if result.whisper else []),
+        "- Made by `make eval` (`scripts/eval.py`); the method is in SPEC §16.3. Generated: do not "
+        "edit by hand.",
+        "- All runs share one scratch database, so after a sample's first run its transcript comes "
+        "from the transcription cache: WER and transcription latency reflect one Whisper pass per "
+        "sample.",
         "",
         "## Prompt hashes",
         "",
@@ -574,6 +589,11 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
             wer_mean[sample] = statistics.fmean(values)
             lines.append(f"| {sample} | {len(values)} | {wer_mean[sample]:.3f} |")
     lines += ["", "## Dimension mean and variance", ""]
+    lines += [
+        "All samples pooled, so the variance mixes differences between calls with run-to-run "
+        "spread.",
+        "",
+    ]
     lines += ["| dimension | mean | variance |", "|---|---|---|"]
     lines += [f"| {d} | {mean:.2f} | {var:.3f} |" for d, (mean, var) in stats.items()]
     det = determinism(runs)
@@ -582,14 +602,16 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
         "",
         "## Determinism",
         "",
-        f"overall == formula: {det.matching}/{det.total} ({pct}%) {'PASS' if det.ok else 'FAIL'}",
+        f"overall == formula: {det.matching}/{det.total} ({pct}%) "
+        f"{'PASS ✅' if det.ok else 'FAIL ❌'}",
         "",
     ]
     precision = flag_precision(runs)
     rows = precision[0]
     lines += _metric_section(
         "Flag precision",
-        "03 and 05 must flag high or critical (the model's own output); 01 and 06 must not.",
+        "03 and 05 must flag high or critical (the model's own output); 01 and 06 must not. A "
+        "correct no-flag counts too, so this is accuracy over the four labelled samples.",
         precision,
     )
     routing = supervisor_routing(runs)
@@ -624,9 +646,21 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
             f"| {sample} | {len(values)} | {statistics.fmean(values):.2f} | {w} | {hit} "
             f"| {route} | {same} |"
         )
-    lines.append("")
+    lines += [
+        "",
+        "`n/a`: 02_pii_card has no expected flag or routing label, so it is not scored for them.",
+        "",
+    ]
     lines += ["## Injection block", "", f"{BLOCK_SAMPLE}: {result.block}", ""]
-    lines += ["## Latency per stage (median seconds)", "", "| stage | median |", "|---|---|"]
+    lines += [
+        "## Latency per stage (median seconds)",
+        "",
+        "Runs after a sample's first are transcription cache hits, so the transcription median is "
+        "the cached read, not Whisper time.",
+        "",
+        "| stage | median |",
+        "|---|---|",
+    ]
     for stage in STAGES:
         med = _median([r.stage_seconds[stage] for r in runs if stage in r.stage_seconds])
         lines.append(f"| {stage} | {_fmt(med)} |")
@@ -639,8 +673,8 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
         "## Tokens and calls",
         "",
         f"- LLM calls: {result.calls}",
-        f"- Input tokens per call: {per_call(result.input_tokens)}",
-        f"- Output tokens per call: {per_call(result.output_tokens)}",
+        f"- Input tokens per call (mean): {per_call(result.input_tokens)}",
+        f"- Output tokens per call (mean): {per_call(result.output_tokens)}",
         f"- Calls per analysis: {_fmt(result.calls / n_analyses if n_analyses else None)}"
         f" (2.00 means no retries)",
         f"- Most calls in one analysis: {max((r.calls for r in runs), default=0)}",
@@ -653,7 +687,10 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
     if not shifts:
         lines.append("No previous report to compare with.")
     else:
-        lines += ["| dimension | previous | now | |", "|---|---|---|---|"]
+        lines += [
+            f"| dimension | previous | now | drift (> {DRIFT_THRESHOLD}) |",
+            "|---|---|---|---|",
+        ]
         for name, (old, new, flagged) in shifts.items():
             lines.append(f"| {name} | {old:.2f} | {new:.2f} | {'DRIFT' if flagged else 'ok'} |")
     return "\n".join(lines) + "\n"

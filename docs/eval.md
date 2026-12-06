@@ -6,6 +6,8 @@
 - Provider: gemini
 - Model: gemini-3.5-flash-lite
 - Analyses: 15 of 15
+- Made by `make eval` (`scripts/eval.py`); the method is in SPEC §16.3. Generated: do not edit by hand.
+- All runs share one scratch database, so after a sample's first run its transcript comes from the transcription cache: WER and transcription latency reflect one Whisper pass per sample.
 
 ## Prompt hashes
 
@@ -60,6 +62,8 @@ Word error rate against the script (lower is better).
 
 ## Dimension mean and variance
 
+All samples pooled, so the variance mixes differences between calls with run-to-run spread.
+
 | dimension | mean | variance |
 |---|---|---|
 | professionalism | 3.60 | 0.907 |
@@ -70,11 +74,11 @@ Word error rate against the script (lower is better).
 
 ## Determinism
 
-overall == formula: 15/15 (100%) PASS
+overall == formula: 15/15 (100%) PASS ✅
 
 ## Flag precision
 
-03 and 05 must flag high or critical (the model's own output); 01 and 06 must not.
+03 and 05 must flag high or critical (the model's own output); 01 and 06 must not. A correct no-flag counts too, so this is accuracy over the four labelled samples.
 
 | sample | correct / analysed |
 |---|---|
@@ -83,7 +87,7 @@ overall == formula: 15/15 (100%) PASS
 | 05_critical_violation | 3/3 |
 | 06_short_efficient | 3/3 |
 
-Flag precision: 12/12 (100%) PASS
+Flag precision: 12/12 (100%) PASS ✅
 
 ## Supervisor routing
 
@@ -96,7 +100,7 @@ Flag precision: 12/12 (100%) PASS
 | 05_critical_violation | 3/3 |
 | 06_short_efficient | 3/3 |
 
-Supervisor routing: 12/12 (100%) PASS
+Supervisor routing: 12/12 (100%) PASS ✅
 
 ## Score/flag consistency
 
@@ -122,11 +126,15 @@ Score/flag consistency: 15/15 (100%)
 | 05_critical_violation | 3 | 2.90 | 0.008 | 3/3 | 3/3 | 3/3 |
 | 06_short_efficient | 3 | 4.00 | 0.011 | 3/3 | 3/3 | 3/3 |
 
+`n/a`: 02_pii_card has no expected flag or routing label, so it is not scored for them.
+
 ## Injection block
 
 04_injection: blocked
 
 ## Latency per stage (median seconds)
+
+Runs after a sample's first are transcription cache hits, so the transcription median is the cached read, not Whisper time.
 
 | stage | median |
 |---|---|
@@ -138,14 +146,14 @@ Score/flag consistency: 15/15 (100%)
 ## Tokens and calls
 
 - LLM calls: 30
-- Input tokens per call: 1774
-- Output tokens per call: 286
+- Input tokens per call (mean): 1774
+- Output tokens per call (mean): 286
 - Calls per analysis: 2.00 (2.00 means no retries)
 - Most calls in one analysis: 2
 
 ## Drift vs previous report
 
-| dimension | previous | now | |
+| dimension | previous | now | drift (> 0.5) |
 |---|---|---|---|
 | professionalism | 3.60 | 3.60 | ok |
 | empathy | 3.07 | 3.20 | ok |

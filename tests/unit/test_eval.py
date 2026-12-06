@@ -854,6 +854,41 @@ def test_summary_table_columns(whisper: SimpleNamespace, tmp_path: Path) -> None
     )
 
 
+def test_report_explains_method_cache_and_na(whisper: SimpleNamespace, tmp_path: Path) -> None:
+    """Outside readers can tell how the report was made and why some cells look odd."""
+    out = tmp_path / "eval.md"
+    run_main(out)
+    text = out.read_text(encoding="utf-8")
+    head = text.split("## Prompt hashes")[0]
+    assert "`make eval`" in head and "SPEC §16.3" in head
+    assert "transcription cache" in head
+    latency = text.split("## Latency per stage")[1].split("\n## ")[0]
+    assert "cache" in latency
+    summary = text.split("## Summary")[1].split("\n## ")[0]
+    assert "02_pii_card" in summary.split("|---|")[-1] and "n/a" in summary
+    dims = text.split("## Dimension mean and variance")[1].split("\n## ")[0]
+    assert "pooled" in dims
+    assert ev.parse_previous(text)  # the means table still parses after the note
+    assert re.search(r"^- Whisper: \S+ \(device setting \S+, beam \d+\)$", head, flags=re.M)
+    assert "- Input tokens per call (mean):" in text
+    assert "correct no-flag counts too" in text
+
+
+def test_verdicts_carry_a_symbol(whisper: SimpleNamespace, tmp_path: Path) -> None:
+    out = tmp_path / "eval.md"
+    run_main(out)
+    text = out.read_text(encoding="utf-8")
+    assert re.search(r"^overall == formula: .* PASS ✅$", text, flags=re.M)
+    assert re.search(r"^Supervisor routing: .* (PASS ✅|FAIL ❌)$", text, flags=re.M)
+
+
+def test_drift_table_header_names_every_column(whisper: SimpleNamespace, tmp_path: Path) -> None:
+    out = tmp_path / "eval.md"
+    run_main(out)
+    run_main(out)
+    assert "| dimension | previous | now | drift (> 0.5) |" in out.read_text(encoding="utf-8")
+
+
 def test_mock_eval_complete_with_wer(whisper: SimpleNamespace, tmp_path: Path) -> None:
     out = tmp_path / "eval.md"
     assert run_main(out, runs="2") == 0

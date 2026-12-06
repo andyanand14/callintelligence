@@ -51,16 +51,18 @@ Root files (Makefile, Dockerfile, `.github/`, `.claude/commands/`, dotfiles): se
 
 ## Commands
 ```
-make install           # pip install -e ".[dev]" && pre-commit install
+make install           # hashed lock (requirements.lock), then pip install -e ".[dev]", then pre-commit install
 make test              # unit + security
 make test-integration  # integration
 make test-all          # all suites + coverage (fails under 90%)
 make lint / make format
 make run               # python app.py → http://localhost:7860
 make clean
-make smoke             # manual: 7 live checks (UJ1–UJ6 + UJ3b); URL=<url> M=M<n> runs them on a deployed URL
-make mutation          # manual: mutmut on src/security in a temp copy (slow)
+make smoke             # manual: live checks; M=M<n> (default M0; M6/M7 = the 7 journeys UJ1–UJ6 + UJ3b); URL=<url>, else the Space from HF_SPACE_ID
+make mutation          # manual: mutmut on src/security + src/agents/qa_scoring.py in a temp copy (slow)
 make eval              # manual: eval harness → docs/eval.md
+make lock              # regenerate requirements.lock with hashes (needs network)
+make clean-clone       # manual: clone HEAD to a temp dir, run install, test-all and docker build
 make check-models      # manual: one tiny call per provider
 make docker-build      # build the image (Whisper tiny baked in)
 make docker-run        # run it with --env-file .env on :7860
@@ -106,7 +108,7 @@ make public-check      # scan for secrets, personal details, course text (runs i
 - **Everything committed becomes public** at v1.0.0 (SPEC §21.4): no personal details, home paths, course text or reference-solution links; repo-relative paths only.
 - **Never commit:** `BUILD_INFO` (generated), `docs/decisions/` (ADRs), `docs/progress/progress.json`, `.env`, `.claude/settings.local.json`, `.public-check.local`, `docs/progress/STATE.md`, `docs/progress/daily/`, keys, `data/audio/`, `data/*.db`, model caches, `docs/source/`, `.queue/`, `docs/reviews/` (all reviews, scores and the rubric matrix are private), `docs/learn/` (local study notes), `docs/plan/`, deploy logs and the Space ID (local `.env` only). No HF account name or Space ID in any tracked file; use `<owner>/<space>` (one exception after the public flip: the demo link in README.md, SPEC §21.4).
 - **Check in only what the product needs:** the allowlist in SPEC §21.3. Show `git status --short` before every check-in; anything off the list stays local.
-- **Secrets stay out of chat:** never ask for them. The learner sets them via `.env`, `gh auth login`, `huggingface-cli login` or Space secrets.
+- **Secrets stay out of chat:** never ask for them. The learner sets them via `.env`, `gh auth login`, `hf auth login` or Space secrets.
 
 ## Keep current
 - **Every slice:** `docs/progress/progress.json` (single status source, local, git-ignored; copied into deploys), `STATE.md` and `daily/YYYY-MM-DD.md` (local, git-ignored), and the learning note `docs/learn/M<n>-S<k>.md` (local, git-ignored).
