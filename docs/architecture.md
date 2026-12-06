@@ -9,16 +9,25 @@ records (ADR-*) are kept private; the decisions they record are summarised here 
 
 ```mermaid
 flowchart TD
-    app["app.py (thin entrypoint)"] --> ui["src/ui: Gradio tabs, wiring only"]
-    ui --> services["src/services: process_call, demo_limits, views, history, observability, seed, progress"]
-    services --> graph["src/graph: workflow (StateGraph), edges, state (models)"]
-    services --> agents
-    services --> security
-    services --> database
-    graph --> agents["src/agents: intake, transcription, summarization, qa_scoring, report"]
-    agents --> security["src/security: injection_detector, pii_redactor, audit"]
-    agents --> database["src/database: models, connection"]
-    agents --> utils["src/utils: config, audio, llm_factory, formatters"]
+    app_layer["app.py (thin entrypoint)"]
+    ui_layer["src/ui: Gradio tabs, wiring only"]
+    services_layer["src/services: process_call, demo_limits, views, history, observability, seed, progress"]
+    graph_layer["src/graph: workflow (StateGraph), edges, state (models)"]
+    agents_layer["src/agents: intake, transcription, summarization, qa_scoring, report"]
+    security_layer["src/security: injection_detector, pii_redactor, audit"]
+    database_layer["src/database: models, connection"]
+    utils_layer["src/utils: config, audio, llm_factory, formatters"]
+
+    app_layer --> ui_layer
+    ui_layer --> services_layer
+    services_layer --> graph_layer
+    services_layer --> agents_layer
+    services_layer --> security_layer
+    services_layer --> database_layer
+    graph_layer --> agents_layer
+    agents_layer --> security_layer
+    agents_layer --> database_layer
+    agents_layer --> utils_layer
 ```
 
 ## Dependency direction
