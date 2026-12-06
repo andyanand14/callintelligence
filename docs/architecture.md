@@ -1,11 +1,15 @@
 # CallIntelligence Architecture
 
 Rule numbers (P1–P11) are the product rules listed in `CLAUDE.md`; `REQ-*` IDs are the requirements in
-`docs/spec/SPEC.md` §3.1. Milestone IDs (M1–M7) name the build stages in SPEC §15, and
+`docs/spec/SPEC.md` §3.1. Milestone IDs (M0–M7) name the build stages in SPEC §15, and
 `scripts/smoke.py --milestone M<n>` runs that stage's live checks plus every earlier one. Decision
 records (ADR-*) are kept private; the decisions they record are summarised here and in the SPEC.
 
 ## Layers
+
+The five layers are `ui`, `services`, `graph`, `agents` and `database`; `security` and `utils` are
+supporting packages that the layers above them use. Arrows point from the importer to what it
+imports.
 
 ```mermaid
 flowchart TD
@@ -19,6 +23,8 @@ flowchart TD
     utils_layer["src/utils: config, audio, llm_factory, formatters"]
 
     app_layer --> ui_layer
+    app_layer --> services_layer
+    app_layer --> utils_layer
     ui_layer --> services_layer
     services_layer --> graph_layer
     services_layer --> agents_layer
@@ -28,6 +34,11 @@ flowchart TD
     agents_layer --> security_layer
     agents_layer --> database_layer
     agents_layer --> utils_layer
+    security_layer --> database_layer
+    security_layer --> utils_layer
+    services_layer --> utils_layer
+    graph_layer --> utils_layer
+    ui_layer --> utils_layer
 ```
 
 ## Dependency direction
@@ -35,12 +46,24 @@ flowchart TD
 - Imports point downward through the layers. `services` sits above both `graph` and the lower
   layers: besides running the graph, it reads `database` (history, observability, the demo cap),
   uses `security` (audit rows, placeholder counts) and calls `agents` helpers directly (the
-  report builders, `error_step`, the Whisper preload). One exception to the downward rule: `src/graph/state.py` (the data contracts) is a leaf module with no project imports, and any layer may import it. `src/graph/__init__.py` stays empty so importing `graph.state` never pulls in the workflow.
+  report builders, `error_step`, the Whisper preload).
+- One exception to the downward rule: `src/graph/state.py` (the data contracts) is a leaf module
+  with no project imports, and any layer may import it. `src/graph/__init__.py` stays empty so
+  importing `graph.state` never pulls in the workflow.
 - `utils`, `security` and `database` never import from `agents`, `graph.workflow`, `services` or `ui`. `security` may import `database` (for the audit logger) and `utils`.
 - `ui` never imports `agents` or `database` directly.
 - `agents` never import `ui`, `services` or `graph.workflow`.
-- An AST-based import test enforces these rules.
-- Inside `services`: `pipeline.py` holds the runtime (`create_runtime`, `warm_up`, `PIPELINE_LOCK`, `new_run_id`) and `process_call`; `demo_limits.py` holds the session HMAC, rate windows, daily cap, banner and estimate, and never imports the graph; `views.py` holds the view dataclasses, Markdown formatters and the sample list, and imports no database, engine or graph code. Neither imports `pipeline.py`, so there is no cycle. Tests patch a name in the module that defines it (for example `demo_limits._clock`); there are no re-export shims.
+- An AST-based import test (`tests/unit/test_import_rules.py`) enforces these rules.
+- Inside `services`:
+  - `pipeline.py` holds the runtime (`create_runtime`, `warm_up`, `PIPELINE_LOCK`, `new_run_id`)
+    and `process_call`.
+  - `demo_limits.py` holds the session HMAC, rate windows, daily cap, banner and estimate, and
+    never imports the graph.
+  - `views.py` holds the view dataclasses, Markdown formatters and the sample list, and imports no
+    database, engine or graph code.
+  - Neither `demo_limits.py` nor `views.py` imports `pipeline.py`, so there is no cycle. Tests
+    patch a name in the module that defines it (for example `demo_limits._clock`); there are no
+    re-export shims.
 
 ## Audio layer
 
@@ -100,8 +123,12 @@ endpoint (`api_name="analyze"`).
    low-confidence segments and low-quality calls. No speech is an error. In `auto` device mode a
    failed CUDA load falls back to CPU `int8` with a warning; an explicit `cuda` setting still
    fails. Cleaning removes footer phrases ("thanks for watching", "please subscribe") only when
-   they are the whole segment, and non-speech captions in `[]`, `()` or `**`.
-2. `injection_check_step`: `security/injection_detector.detect_injection` (22+ named patterns, P2)
+   they are the whole segment, non-speech captions in `[]`, `()` or `**` (including
+   `[BLANK_AUDIO]`) and runs of four or more dots, and collapses a 1–4 word phrase repeated three
+   or more times in a row to one. Each segment's confidence is
+   `round(0.7 × clamp(1 + avg_logprob) + 0.3 × clamp(1 − no_speech_prob), 4)`; a segment below
+   `CONFIDENCE_THRESHOLD` (default 0.6) is marked `[LOW CONF]`.
+2. `injection_check_step`: `security/injection_detector.detect_injection` (22 named patterns, P2)
    runs on the transcript before anything else. A match records pattern names only and routes to
    `error_step`, so the call ends `failed`.
 3. `pii_redact_step`: `security/pii_redactor.redact_transcript` redacts `full_text` and every
@@ -180,7 +207,7 @@ sequenceDiagram
     F->>L: invoke
     L-->>F: 429 / 5xx / timeout / invalid output
     F->>S: on_retry(attempt, error class) -> llm_retry audit row
-    Note over F: wait min(2**attempt, 10) s; validation error added to the prompt
+    Note over F: wait min(2**attempt, 10) s, validation error added to the prompt
     F->>L: invoke (retry)
     L-->>F: parsed model
     F-->>S: result and meta (attempts, tokens, latency)
@@ -188,11 +215,12 @@ sequenceDiagram
 ```
 
 - **Retries live inside each LLM call.** Nodes catch their own errors and route to `error_step`,
-  so there is no graph-level retry; the only retry loop is `invoke_structured`. Both agents build
-  their client with `get_llm(config=cfg)`.
+  so there is no graph-level retry; the only retry loop is `invoke_structured`. The step builds
+  one client (`get_llm` bound to its config) and passes it to both agents.
 - **P3 recompute.** The model returns the five dimension scores and flags. `qa_scoring` computes
-  `overall_score` in Python as the weighted sum and drops any model-supplied value. The smoke
-  check re-derives it from the numbers on screen.
+  `overall_score` in Python as the weighted sum (weights in SPEC §9 and the README's
+  Architecture section) and drops any model-supplied value (`tests/unit/test_qa_scoring.py::test_mf_6_llm_overall_discarded`). The
+  smoke check re-derives it from the numbers on screen.
 - **Severity guards.** After parsing, a recording-disclosure-only flag is lowered from `critical`
   to `medium`. Then `escalate_compliance()` enforces the converse: a compliance score of 1 always
   carries a critical flag. It raises the worst other flag to `critical`, or adds a fixed-text
@@ -203,8 +231,8 @@ sequenceDiagram
   `with_structured_output` and retry path, needs no key or network, and exists for CI and the
   Docker smoke run only. The status line shows `LLM: mock (fixtures)` so it cannot be mistaken for
   a real analysis.
-- **Audit and data hygiene (P8, P11).** A real-provider call writes one `llm_call_made` row
-  (provider and model), each retry an `llm_retry` row. Errors are logged by class name and never
+- **Audit and data hygiene (P8, P11).** A real-provider analysis writes one `llm_call_made`
+  row (provider and model) before its first call, and each retry an `llm_retry` row. Errors are logged by class name and never
   carry provider text. LangSmith tracing stays off unless it is switched on in the config.
 - **Manual tools.** `make check-models` (one tiny call per provider with a key) and `make eval`
   spend your API quota, so they are never part of CI or the agents' runs.
@@ -239,6 +267,9 @@ flowchart TD
     error_step --> END
 ```
 
+The requirement's named stages map onto these nodes as in SPEC §4.2; summary and QA scoring share
+`summarize_and_qa_step`.
+
 - **Eight nodes, five routers.** `graph/edges.py` holds the pure routing functions
   (`route_after_intake`, `_transcription`, `_injection`, `_pii`, `_qa`). Each sends any error to
   `error_step`. No path reaches `summarize_and_qa_step` without passing `injection_check_step` and
@@ -272,7 +303,8 @@ flowchart TD
 - **UI layer.** `ui/app_ui.py` builds the tabs (Analyze, All MP3 History, Observability, and Build
   Progress when enabled); each tab module only wires components to a service function, so the UI
   holds no logic and never imports `agents` or `database`. Event handlers that are not part of the
-  public API use `api_name=False`; `/analyze` is the one endpoint the smoke script drives.
+  public API use `api_name=False`. The named endpoints are `/analyze`, `/history` and
+  `/observability` (the last two read-only and viewer-filtered); the smoke script drives all three.
 - **Header.** `views.intro_markdown(config)` puts a header above the tabs: what the demo produces
   and its limits, read from the same config the validators use. On the Analyze tab, alerts (a
   critical flag, a low-quality transcript) come first in the status area, and an injection block
@@ -292,8 +324,9 @@ flowchart TD
   over all sessions (`RATE_LIMIT_GLOBAL_PER_MIN`; the client chooses `session_hash`, so only this
   and the cap bound cost) and a global daily cap (`DAILY_CALL_CAP`) counted from `llm_call_made`
   audit rows since 00:00 UTC that have a session id and a JSON `provider` other than `mock`. A refusal writes `rate_limited` or `cap_reached` with counts only.
-- **Request body cap.** `ui/app_ui.py` adds a middleware that refuses POST bodies over 1 MB on
-  every route except `/gradio_api/upload`, which has its own `max_file_size`.
+- **Request body cap.** `ui/app_ui.py` adds a middleware that refuses a POST body over 1 MB
+  (64 KB on `/gradio_api/component_server`), or one with no `Content-Length`, on every route
+  except `/gradio_api/upload`, which has its own `max_file_size`.
 - **Seeding.** On `APP_ENV=space` with an empty `call_records`, `services/seed.py` runs the six
   bundled samples through the real graph with the mock LLM in a background thread (under the same
   pipeline lock as visitors), with no session id so everyone sees them. It compiles its own,

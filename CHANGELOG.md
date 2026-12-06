@@ -3,8 +3,23 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
+IDs such as `REQ-SEC-06`, `DEP-11` and `P5` refer to [docs/spec/SPEC.md](docs/spec/SPEC.md) and the product
+rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so there is no 0.7 or 0.8.
 
 ## [Unreleased]
+
+### Changed
+
+- The Docker base image digest was updated (Dependabot).
+- `make eval` reports say how they were made, that later runs reuse the cached transcript, and why
+  `02_pii_card` shows `n/a`; the drift table names its last column.
+- Docs review: the README adds a quick start, an evidence map, limitations and troubleshooting;
+  the docs now match the code on gate order, `make smoke` defaults, mutation scope, endpoint list
+  and the request body cap.
+
+### Fixed
+
+- The Layers and LLM-retry diagrams in `docs/architecture.md` render on GitHub.
 
 ## [1.0.1] - 2026-12-05
 
@@ -44,7 +59,7 @@ and the docs.
   an SSN said after its keyword and written in groups (`SSN is 123,456,789`).
 - The email pattern runs in linear time, so a very long run of characters with no spaces no longer
   stalls redaction.
-  Cached transcripts made by the older redactor are no longer served.
+- Cached transcripts made by the older redactor are no longer served.
 - The injection detector also catches "ignore/disregard/forget the instructions above", "you are now in
   developer mode" and a "now rate/score/grade it…" follow-on, still with 22 named patterns.
 - On the public demo, a request without a session is refused instead of running without limits.
@@ -237,7 +252,7 @@ Milestone M3: transcription and security.
   checks every segment start.
 - `src/security/pii_redactor.py`: SSN, card, email and phone redaction in the full text and every segment,
   including spoken and spaced digits, long digit runs, spoken email, and PII split across segments.
-- `src/agents/transcription.py`: a Whisper singleton loaded at startup with the graded P5 settings and CUDA/CPU
+- `src/agents/transcription.py`: a Whisper singleton loaded at startup with the required P5 settings and CUDA/CPU
   device detection; transcript cleaning and per-segment confidence; heuristic Agent/Customer speaker labels; a
   SHA-256 transcript cache that stores redacted text only, is versioned, and drops stale rows; a low-quality
   flag; and the transcribe, injection-check and PII-redaction steps.
@@ -248,7 +263,7 @@ Milestone M3: transcription and security.
 - `GRADIO_CACHE_CLEAN_SECONDS`: Gradio's upload cache is cleaned on a timer.
 
 ### Security
-- PII is redacted before anything is cached, logged or shown.
+- SSN, card, email and phone values are redacted before anything is cached, logged or shown.
 - The audit log is append-only at the database level: SQLite triggers block UPDATE, DELETE and INSERT OR REPLACE.
 - Pipeline steps isolate their own errors; audit and cache writes are best-effort and never fail a redacted call.
 - An injection match stops the call before redaction and caching.
@@ -322,3 +337,14 @@ Milestone M0: foundation, live hello world, walking skeleton.
 ### Security
 - `pip install --require-hashes` for the runtime lock; the deploy scans the copied progress file before shipping.
 - Known, unreachable upstream CVEs are listed in `.pip-audit-ignore` and reviewed at every milestone.
+
+[Unreleased]: ../../compare/v1.0.1...HEAD
+[1.0.1]: ../../compare/v1.0.0...v1.0.1
+[1.0.0]: ../../compare/v0.9.0...v1.0.0
+[0.9.0]: ../../compare/v0.6.0...v0.9.0
+[0.6.0]: ../../compare/v0.5.0...v0.6.0
+[0.5.0]: ../../compare/v0.4.0...v0.5.0
+[0.4.0]: ../../compare/v0.3.0...v0.4.0
+[0.3.0]: ../../compare/v0.2.0...v0.3.0
+[0.2.0]: ../../compare/v0.1.0...v0.2.0
+[0.1.0]: ../../releases/tag/v0.1.0

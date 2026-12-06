@@ -21,7 +21,7 @@ install: ## Install the hashed lock, then the package with dev extras and pre-co
 test: ## Unit and security tests
 	$(PY) -m pytest $(UNIT_SUITES)
 
-test-integration: ## Integration tests (if the suite exists)
+test-integration: ## Integration tests
 	@if [ -d tests/integration ]; then $(PY) -m pytest tests/integration; else echo "no integration suite yet"; fi
 
 test-all: ## All suites with coverage (fails under 90%)

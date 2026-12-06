@@ -2,9 +2,10 @@
 
 > **For outside readers:** this is the working instruction file used to build the project with Claude Code as a course capstone.
 > Local-only files it mentions (STATE.md, ADRs, reviews, course sources) are not in the repo.
+> It records the process as run during the build; where it differs from docs/spec/SPEC.md, the SPEC wins.
 
 > **How to use:** open Claude Code at the repo root, run `/model opus`, and say *"Read §0–§5 of docs/process/ORCHESTRATOR-PROMPT.md, then load other sections as they say, and follow it."* On every later day, say **"resume"**, or type `/ec-resume` once M0 S1 has added that command.
-> v1.25 · 2026-11-23 · process only (product detail in docs/spec/SPEC.md). Reviewed repeatedly before use. Reviews and scores stay local in docs/reviews/ (git-ignored, never checked in).
+> v1.26 · 2026-12-06 · process only (product detail in docs/spec/SPEC.md). Reviewed repeatedly before use. Reviews and scores stay local in docs/reviews/ (git-ignored, never checked in).
 
 ---
 
@@ -64,7 +65,7 @@ The learner wants two things equally:
   - §6.0 is the procedure for this window.
   - Before `make deploy-space`, a release, or any tag push, run the §5 step-2 window check yourself: the hook may not see a push made inside a script.
 - **R2 Secrets.**
-  - Never ask for keys or tokens in chat. The learner sets them via `.env`, `! gh auth login`, `! huggingface-cli login`, a shell `export`, or Space secrets.
+  - Never ask for keys or tokens in chat. The learner sets them via `.env`, `! gh auth login`, `! hf auth login`, a shell `export`, or Space secrets.
   - No agent reads, opens or prints `.env` or `HF_TOKEN`. `.env.example` holds placeholder values only, and gitleaks scans it.
   - Reviewers never get secret content.
 - **R3 Outward actions need an explicit "yes" each time:** creating the GitHub repo, the HF Space or branch protection; anything going public; any remote delete; any paid service; changing Claude Code hooks or settings.
@@ -129,7 +130,7 @@ Spawn subagents with the Agent tool and set `model` explicitly (`"opus"`, `"sonn
 ### 3.1 Implementer contract (paste into every implementer brief)
 - Read `CLAUDE.md` and the slice card. Touch only the files the card lists; if you need others, stop and report.
 - **TDD**: failing test → see it fail → implement → see it pass → refactor.
-- Build mocks from the **real Pydantic models** and `spec=`/`create_autospec` (P8, §9).
+- Build mocks from the **real Pydantic models** and `spec=`/`create_autospec` (CLAUDE.md engineering rules, §9).
 - Run `make lint`, `make test`, and `make test-integration` if relevant.
 - Don't commit, push or open PRs. Don't read `.env`. Don't call real APIs or the network. Don't open the reference repo.
 - **Report exactly:**
@@ -214,11 +215,11 @@ Every Space push (S2b, S4, S5, and each milestone deploy) follows the window rul
 3. Show this to the learner and wait for **"go"**.
 
 ### 4.2 Progress in the UI
-- `docs/progress/progress.json` is the **single status source**: milestones, slices, status, release, date, tests, coverage and whether the milestone review passed (✅/⏳ only, no scores; the file is public).
+- `docs/progress/progress.json` is the **single status source**: milestones, slices, status, release, date, tests, coverage and whether the milestone review passed (✅/⏳ only, no scores; the file ships in the deployed image).
   - `ROADMAP.md` is generated from it.
   - `make deploy-space` and the Docker image both include it.
 - The **Build Progress** tab renders it, through `src/services/progress.py`.
-  - The flag is `SHOW_PROGRESS_TAB`. It is `true` until M7 and then defaults to `false`; the README explains it.
+  - The flag is `SHOW_PROGRESS_TAB`. It is `true` until M7 and then defaults to `false`; the README's Configuration table lists it.
 - Update `progress.json` when each slice completes and at each release.
 
 ---
@@ -286,11 +287,11 @@ On **"stop"/"pause"** or at the end of a session:
 - After the deploy, run the Space smoke test. If it fails, fixing it comes before anything else.
 
 **Example:**
-- A weekday, window closed: M1 slices S2 and S3 (illustrative numbers) are built and verified locally and queued (window closed).
-- Later, once the window opens: the drain runs: one PR "M1: S2–S3" with 2 commits, CI goes green, it is rebase-merged and the queue is cleared.
+- While the window is closed, M1 slices S2 and S3 (illustrative numbers) are built and verified locally and queued.
+- Later, once the window opens, the drain runs one PR "M1: S2–S3" with 2 commits, CI goes green, it is rebase-merged and the queue is cleared.
 - Next open window: the M1 gate runs, the learner approves, and `v0.2.0` is tagged, released, deployed and smoke-tested.
 
-**Deploy material stays local.** No HF account name or Space ID in any tracked file (use `<owner>/<space>`). The Space ID and account name come from the local `.env`, the HF token from `huggingface-cli login`, and keys and `SESSION_ID_SALT` are Space secrets. **Needs you:** add the provider key as a Space secret before the M4 deploy, and `SESSION_ID_SALT` before the M5 deploy. Tag the approved commit recorded in `STATE.md`, never a later HEAD, and deploy it with `make deploy-space TAG=v<x>`.
+**Deploy material stays local.** No HF account name or Space ID in any tracked file (use `<owner>/<space>`). The Space ID and account name come from the local `.env`, the HF token from `hf auth login`, and keys and `SESSION_ID_SALT` are Space secrets. **Needs you:** add the provider key as a Space secret before the M4 deploy, and `SESSION_ID_SALT` before the M5 deploy. Tag the approved commit recorded in `STATE.md`, never a later HEAD, and deploy it with `make deploy-space TAG=v<x>`.
 
 **Check in only what the product needs (learner rule, SPEC §21.3).** The code goes public, so before every check-in show the learner `git status --short` and confirm each staged path is on the SPEC §21.3 allowlist. Learning notes (`docs/learn/`), plans (`docs/plan/`), reviews, progress logs and the queue stay local. `make public-check` fails on any tracked path outside the allowlist.
 
@@ -375,7 +376,7 @@ On **"stop"/"pause"** or at the end of a session:
    - Run `make deploy-space`, wait for the Space build to finish, and confirm the deployed version matches the tag (the page footer shows version + commit).
    - Run the **live milestone check** against the real URL: `scripts/smoke.py --url <space-url> --milestone M<n>`. It runs the cumulative live-URL acceptance from SPEC §15 (for example, M1: an upload shows the detected format; M3: a sample shows a labelled transcript with redactions; M5: a PDF downloads; M6: all 7 live checks, UJ1–UJ6 + UJ3b).
    - Give the learner a short **"test it on the server"** list (URL, which sample to upload, what they should see) and wait for them to confirm.
-   - For a private Space the learner is logged in with `huggingface-cli login` (or has `HF_TOKEN` exported in their own shell); agents never read the token.
+   - For a private Space the learner is logged in with `hf auth login` (or has `HF_TOKEN` exported in their own shell); agents never read the token.
    - **Rollback:** if the Space build or the live check fails, redeploy the previous tag (`make deploy-space TAG=<prev>`; at M0, with no tag yet, redeploy the last good commit), keep the milestone open, and show the learner the failure.
    - Record the deployed version and commit in the release notes (`gh release edit`). The Space URL goes only in the local `STATE.md`; the public demo link is added to the README at v1.0.0.
 7. **M7 only — pre-public checklist** (evidence for every line):
@@ -419,7 +420,7 @@ Don't start M<n+1> without **"approve M<n>"**.
 ## 8. Hosting (ADR-001 — decided; confirm with the learner in M0)
 
 **Decision and runtime matrix: SPEC §13.** Your jobs here:
-- Draft `ADR-001-hosting.md` in the first session (§15) and keep it locally (git-ignored, SPEC v1.23), from SPEC §13, with the rejected options (Vercel, Cloud Run, AWS) and why.
+- Draft `ADR-001-hosting.md` in the first session (§15) and keep it locally (git-ignored, SPEC v1.23), from SPEC §13, with the rejected options (Vercel, AWS), the backup (Cloud Run) and why.
 - **Verify and record current numbers** in the ADR: GitHub Actions minutes for private repos; HF free CPU limits and sleep; whether branch protection is available on the private repo (record only "available / not available", never the plan tier); free-tier RPM/RPD/TPM per LLM provider (check that one max-size transcript, `LLM_MAX_TRANSCRIPT_CHARS`, fits the TPM limit); the **quota-exhausted plan** (the learner switches `LLM_PROVIDER`; never automatic, per P7); LangSmith off by default (P11).
 - `make deploy-space` follows SPEC §13; the GitHub README is untouched.
 
@@ -432,7 +433,7 @@ Don't start M<n+1> without **"approve M<n>"**.
    - a per-test `tmp_path` DB engine;
    - mocked Whisper segments and a mocked LLM;
    - autouse `pytest-socket` (no network) and a patched `time.sleep`;
-   - `freezegun`/`time-machine` for anything time-dependent.
+   - Injectable clocks (for example `demo_limits._clock`) for anything time-dependent.
 2. **Coverage.** From M0 S3b, CI runs `pytest --cov=src --cov-branch --cov-fail-under=90`.
    - Only `src/ui/*` is omitted, and it is **wiring only**; any logic lives in `src/services`/`src/utils` and is tested there.
    - **≥ 110 tests** by M6 (REQ-TST-01).
@@ -450,7 +451,7 @@ Don't start M<n+1> without **"approve M<n>"**.
    - integration (mocked): completed, failed with the real reason, injection, critical → flagged, persistence, cache hit.
 6. **Eval harness:** defined in SPEC §16.3. v1 at M4, v2 at M7. It never runs in CI and asks for a "y" before spending calls.
 7. **Manual targets:**
-   - `make smoke`: the 7 live checks (UJ1–UJ6 + UJ3b) against a local app; `make smoke URL=<url> M=M<n>` runs `scripts/smoke.py` against a deployed URL (SPEC §15.1).
+   - `make smoke URL=<url> M=M<n>` runs `scripts/smoke.py` (SPEC §15.1): `M` defaults to M0, `M=M6`/`M7` runs the 7 live checks (UJ1–UJ6 + UJ3b), and without `URL` it targets the Space named by `HF_SPACE_ID`; use `URL=http://127.0.0.1:7860` for a local app.
    - `make check-models`: one tiny call per configured provider, printing the model IDs. Run it before every release.
 
 ---
@@ -521,7 +522,7 @@ Otherwise decide, record it (ADR or slice note), and continue.
 - **Branches:** `m<n>/s<k>-<name>`. Each holds one slice.
 - **Merging:** one PR per slice, or one PR per drained batch (§6.0). Squash-merge single-slice PRs; rebase-merge batches. Main is protected where branch protection is available (S3b; otherwise the ADR-001 fallback: PR-only by convention and green CI before merge, protection enabled when the repo goes public).
 - **Tags:** annotated `v<x>`, in milestone order only. `git push origin v<x>` is a push, so it is blocked in the window too. Releases are published with `gh release`.
-- **CHANGELOG:** generated from the merged PR titles, including drained batches.
+- **CHANGELOG:** drafted from the merged PR titles (including drained batches), then edited.
 
 ---
 
@@ -538,5 +539,5 @@ Otherwise decide, record it (ADR or slice note), and continue.
    - the plan, ADR-001 and the budget;
    - whether the check-in window is open;
    - an **optional** SessionStart hook that prints `docs/progress/STATE.md` at every session start, installed in `.claude/settings.local.json` (git-ignored), never `.claude/settings.json`. It needs an R3 "yes";
-   - what you need from them: "start M0", a "yes" to create the private GitHub repo `callintelligence` and the private HF Space, and that they run `! gh auth login` and `! huggingface-cli login` themselves.
+   - what you need from them: "start M0", a "yes" to create the private GitHub repo `callintelligence` and the private HF Space, and that they run `! gh auth login` and `! hf auth login` themselves.
 5. When the learner says **"start M0"**, run §6 from S1.
