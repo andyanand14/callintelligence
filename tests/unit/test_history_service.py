@@ -313,7 +313,7 @@ def test_no_raw_pii_in_dashboard_or_history(db_engine: Engine) -> None:
 def test_history_refresh_hides_call_id_column(db_engine: Engine) -> None:
     _add(db_engine, "a", minutes=1)
     table, full = history.history_refresh(db_engine, None, config=_cfg())
-    assert history.HISTORY_HEADERS == ["Time", "File", "Status", "Score", "Flags"]
+    assert history.HISTORY_HEADERS == ["Time", "File", "Status", "Score (/5)", "Flags"]
     assert [len(r) for r in table] == [5] and [len(r) for r in full] == [6]
     assert full[0][5] == _uid("a") and _uid("a") not in str(table)
 
