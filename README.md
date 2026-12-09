@@ -23,9 +23,10 @@ score computed in code, not by the model.
 downloads the Whisper model; uses canned model answers):
 
 ```
-git clone <repo-url> callintelligence && cd callintelligence
+git clone <repo-url> callintelligence && cd callintelligence   # or unzip the ZIP, cd callintelligence-main
 python3.11 -m venv .venv && source .venv/bin/activate
-make install && cp .env.example .env
+make install
+cp .env.example .env
 make run           # http://localhost:7860, then pick 01_normal.mp3 and press Analyze Call
 ```
 
@@ -54,7 +55,9 @@ Version 1.0.1. Demo: <link added when the demo goes public> (until then, run it 
 
 Audio goes in; a report comes out. One LangGraph workflow, compiled once at startup, runs eight
 nodes: intake, transcription, injection check, PII redaction, summary and QA scoring, then one of
-three terminal nodes (report, supervisor, error).
+three terminal nodes (report, supervisor, error). These are the brief's seven stages: summary and
+QA scoring share `summarize_and_qa_step`, and supervisor review and error are the extra terminal
+nodes (SPEC §4.2).
 
 ```mermaid
 flowchart LR
@@ -208,6 +211,10 @@ make install
 cp .env.example .env
 ```
 
+`<repo-url>` is the address under the green **Code** button on GitHub. From a downloaded ZIP,
+unzip it, `cd callintelligence-main` and run the same steps from `python3.11 -m venv`: git is
+not needed, and `make install` skips the pre-commit hooks there.
+
 `.env` is your local, git-ignored settings file; `.env.example` lists every setting with its
 default. Both `make run` and `make docker-run` read `.env`. The example ships with
 `LLM_PROVIDER=mock`, so a fresh copy runs without a key and sends nothing to an LLM provider,
@@ -224,6 +231,7 @@ analysis).
 
 ```
 make run           # http://localhost:7860
+python app.py      # the same app without make (inside the activated .venv)
 make docker-build  # image with the Whisper tiny model baked in
 make docker-run    # http://localhost:7860, records kept in the callintelligence-data volume
 ```
@@ -374,6 +382,9 @@ Transcription uses faster-whisper on CTranslate2. The device is picked once, at 
   image sets `HF_HUB_OFFLINE=1` and only bakes in `tiny`, so a bigger model there must be baked in
   at build time, or the image run with `HF_HUB_OFFLINE=0`.
 - CTranslate2 has no Apple MPS backend, so on a Mac the app runs on the CPU with `int8`.
+- Decoding defaults, the same on every device: `beam_size=1`, `vad_filter=True` (minimum
+  silence 300 ms), `condition_on_previous_text=False`, `word_timestamps=True`, `language="en"`.
+  `WHISPER_BEAM_SIZE` can raise the beam size.
 
 To run on a GPU (for example a T4 Space), use hardware with an NVIDIA GPU and a CUDA 12 runtime
 with cuDNN that CTranslate2 can load, then set `WHISPER_MODEL_SIZE=large-v3`. The Dockerfile in
@@ -451,7 +462,8 @@ audit log or the cache. Matching is pattern-based and can miss unusual formats (
 [Limitations](#limitations-and-trade-offs)). The optional **Caller ID** and **Department**
 boxes are masked the same way, and the `PII detected` line names the field, never the value. The
 `Redacted` line counts the redactions in the transcript. Uploading the same file again is served
-from the cache (`Cached: yes`) with the same counts.
+from the transcription cache, keyed by the SHA-256 of the uploaded bytes (`Cached: yes`), with the
+same counts.
 
 ### A flagged call
 
@@ -528,6 +540,8 @@ failure, 3 version mismatch, 4 assertion failure.
 make smoke URL=http://127.0.0.1:7860 M=M7
 ```
 
+The smoke script needs a git checkout: it compares the page footer with the version from git.
+
 Mutation testing on `src/security` and QA scoring (`src/agents/qa_scoring.py`) is manual and slow:
 `make mutation`.
 
@@ -579,7 +593,7 @@ Linux image too.
 ## Evaluation
 
 `make eval` (manual, uses your key) runs the five LLM samples three times and writes `docs/eval.md`:
-QA score mean and variance, determinism, flag accuracy (reported as "Flag precision": correct flags and correct no-flags), supervisor routing, score/flag consistency,
+QA score mean and variance, determinism, flag accuracy (correct flags and correct no-flags), supervisor routing, score/flag consistency,
 latency, tokens and transcript word error rate (WER) against the sample scripts. The numbers below are copied from the `## Summary` table in
 `docs/eval.md`; they are not hand-written.
 

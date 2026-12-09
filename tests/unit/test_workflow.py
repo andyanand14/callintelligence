@@ -305,3 +305,10 @@ def test_invoke_invalid_audio_goes_to_error(
     final = workflow.invoke({"audio_input": audio, "status": "processing"})
     assert final["status"] == "failed"
     assert final["error"]
+
+
+def test_missing_audio_input_routes_to_error_not_a_crash() -> None:
+    # Per-node isolation also covers a malformed state passed straight to the graph.
+    result = compile_workflow(_cfg(), None).invoke({})
+    assert result["status"] == "failed"
+    assert result["error"] == "No audio input provided"

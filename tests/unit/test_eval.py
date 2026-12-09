@@ -236,7 +236,7 @@ def test_mock_run_writes_report(whisper: SimpleNamespace, tmp_path: Path) -> Non
         "## Per-sample results",
         "## Dimension mean and variance",
         "## Determinism",
-        "## Flag precision",
+        "## Flag accuracy",
         "## Injection block",
         "## Latency per stage",
         "## Tokens and calls",
@@ -350,7 +350,7 @@ def test_flag_precision(whisper: SimpleNamespace, tmp_path: Path) -> None:
     run_main(out, plan=Plan(qa_edit=edit))
     text = out.read_text(encoding="utf-8")
     assert "| 01_normal | 0/1 |" in text
-    assert "Flag precision: 3/4 (75%) FAIL" in text
+    assert "Flag accuracy: 3/4 (75%) FAIL" in text
 
 
 def test_supervisor_routing_pure() -> None:

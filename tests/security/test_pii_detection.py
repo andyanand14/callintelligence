@@ -596,7 +596,8 @@ def test_card_then_a_separate_year_keeps_the_year() -> None:
 
 
 def test_redactor_version_bumped_for_union_and_new_patterns() -> None:
-    assert pii_redactor.REDACTOR_VERSION == "5"
+    # 6: comma-lead card layouts; cached rows redacted by version 5 may hold a card digit.
+    assert pii_redactor.REDACTOR_VERSION == "6"
 
 
 @pytest.mark.parametrize(
@@ -625,3 +626,28 @@ def test_long_unbroken_run_is_redacted_in_linear_time() -> None:
     started = time.perf_counter()
     redact_pii("9" * 50_000 + " a" + "b" * 30_000)
     assert time.perf_counter() - started < 2.0
+
+
+# Live v1.0.1 finding: Whisper wrote a card with a thousands comma in its first group and the
+# first digit survived ("4,[REDACTED_CREDIT_CARD]"); the comma-first layout was not caught at all.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the card is 4,111 1111 1111 1111.",
+        "the card is 4,4111 1111 1111 1111.",
+        "the card is 4, 4111 1111 1111 1111 thanks",
+        "the card is 4,111-1111-1111-1111",
+    ],
+)
+def test_card_with_a_comma_in_the_first_group_leaves_no_digit(text: str) -> None:
+    result = redact_pii(text)
+    assert result.counts == {"CREDIT_CARD": 1}
+    assert not re.search(r"\d", result.redacted_text), result.redacted_text
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["I paid 4, then 1111 more", "rooms 4,111 and 1111 are free", "it costs $4,111 today"],
+)
+def test_comma_number_near_digits_is_not_a_card(text: str) -> None:
+    assert redact_pii(text) == RedactionResult(text, False, {})

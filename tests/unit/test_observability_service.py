@@ -126,6 +126,12 @@ def test_metrics_ignore_unreadable_qa(db_engine: Engine) -> None:
     assert "**Compliance flags:** 1" in metrics
 
 
+def test_event_headers_match_spec() -> None:
+    from src.ui.observability import EVENT_HEADERS
+
+    assert EVENT_HEADERS == ["Timestamp", "Call ID", "Action", "Details"]  # REQ-OBS-02
+
+
 def test_recent_20(db_engine: Engine) -> None:
     for n in range(25):
         _audit(db_engine, n, action="completed", details=json.dumps({"n": n}))

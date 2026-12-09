@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.54 · 2026-12-06 |
+| **Version** | 1.55 · 2026-12-08 |
 | **Status** | **APPROVED** by the learner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + learner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -118,11 +118,11 @@ Each requirement has an ID, a source, **one owning milestone** (the gate that mu
 | REQ-RPT-07 ✱ | `process_call` writes the PDF and JSON to temp files and returns their paths in `PipelineResult` for `gr.File` downloads | RB5 | M5 | `tests/integration/test_pipeline.py::test_download_paths` |
 | **Observability** |
 | REQ-OBS-01 | Metrics: total calls, completed/failed/flagged counts, success rate, average QA score of completed calls, total compliance flags, total audit events. Computed in one `session_scope` | RD 5.7, UJ6 | M6 | `tests/unit/test_observability_service.py::test_metrics` |
-| REQ-OBS-02 | Shows the 20 most recent audit events (Timestamp, Call ID, Action, Details) | RD 5.7 | M6 | `tests/unit/test_observability_service.py::test_recent_20` |
+| REQ-OBS-02 | Shows the 20 most recent audit events (Timestamp, Call ID, Action, Details) | RD 5.7 | M6 | `tests/unit/test_observability_service.py::test_recent_20`, `::test_event_headers_match_spec` |
 | REQ-OBS-03 | LangSmith status (enabled/disabled), with a project link when enabled | RD 5.7 | M6 | `tests/unit/test_observability_service.py::test_langsmith_status` |
 | REQ-OBS-04 | Structured logging of model load, pipeline events and LLM retries | RB7 | M6 (audit of all) | `caplog` tests in each module's suite |
 | **UI** |
-| REQ-UI-01 | Analyze tab (§12.1) | RD 5.8, MF M6 | M1 (grows to M6; the M0 shell is REQ-UI-06) | live (each milestone's §15 row) |
+| REQ-UI-01 | Analyze Call tab (§12.1) | RD 5.8, MF M6 | M1 (grows to M6; the M0 shell is REQ-UI-06) | live (each milestone's §15 row) |
 | REQ-UI-02 | All MP3 History tab (§12.2) | RD §1 | M6 | `tests/unit/test_history_service.py` + live |
 | REQ-UI-03 | Observability tab, which auto-refreshes when selected and has a Refresh button (§12.3) | RD 5.8 | M6 | `tests/unit/test_observability_service.py` + live |
 | REQ-UI-04 | A processing status message with an estimated duration and a "do not refresh" warning | RD 5.8 | M6 | `tests/integration/test_pipeline.py::test_estimate_message` + live |
@@ -646,7 +646,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 - **Reports:**
   - QA dimension mean and variance;
   - overall determinism, i.e. the overall score always equals the formula;
-  - flag precision on the labelled samples (UJ3 and UJ3b must flag; `01` and `06` must not);
+  - flag accuracy on the labelled samples (UJ3 and UJ3b must flag; `01` and `06` must not);
   - transcript WER against the scripts (`data/samples/scripts/`): word-level Levenshtein over the reference length, after `normalise()` (lower-case, no punctuation, speaker labels or timestamps; `[REDACTED_*]` stay single tokens). The reference is passed through the pipeline's own redactor first, so placeholders match (P1). Only numbers and sample names are printed (P11);
   - supervisor routing: `03` and `05` must reach the supervisor (a critical flag), `01` and `06` must not; PASS/FAIL per sample;
   - score/flag consistency on the model's raw output (before `escalate_compliance`): compliance 1 comes with a critical flag, and only then; reported as a count, not a gate;
@@ -774,6 +774,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.52 | 2026-12-02 | M7 gate R1 fixes: `SHOW_PROGRESS_TAB` defaults to `false`; smoke sends the HF token only to Hugging Face hosts (`token=False` elsewhere); History detail masks `summary_md`/`qa_md` | M7 gate R1 |
 | 1.53 | 2026-12-05 | v1.0.1 review fixes: 60-min limit for every format (container headers at intake, decoded length before transcription); WAV properties from RIFF chunks for any codec; CUDA→CPU fallback in `auto`; footer/caption cleaning narrowed; pitch-first diarization (REQ-STT-06) with the text rules as fallback; cache version `r<REDACTOR_VERSION>-t<TRANSCRIPT_VERSION>-<size>-b<beam>`; overlapping PII spans fused, wider card/SSN separators, Whisper number formats (comma-grouped cards, grouped and 5-digit-tail SSNs), a linear-time EMAIL pattern, `REDACTOR_VERSION` 5; more injection phrasings within the 22 patterns; `TEMP_FILE_GRACE_SECONDS`; Space refuses an empty session; SQLite WAL + busy timeout; `escalate_compliance` fail-safe and eval routing/consistency metrics; `PROGRESS_FILE`, `GRADIO_ANALYTICS_ENABLED`, `ALLOW_PUBLIC_SPACE` added to §11; `APP_ENV`/bind wording corrected; Kokoro-82M samples (§14) | v1.0.1 release review |
 | 1.54 | 2026-12-06 | Docs accuracy fixes from a five-persona docs review (no behaviour change): §6 gate order matches `utils/audio.py` (format before the WAV duration); REQ-LLM-03/RPT-02/RPT-03 Verify names match the tests; REQ-ARC-05 names `run_workflow`; `make_steps` sits on `compile_workflow`; §11 salt is checked at startup; §13 Space providers `gemini` or `groq`; §17 states the residual risks of regex injection and PII detection; §4.1 services list, provider and layer counts, sample length, CI order and the CHANGELOG note corrected; a reader note at the top points newcomers to the README and the key sections. | Learner, 2026-12-06 ("review all docs … fix and push") |
+| 1.55 | 2026-12-08 | v1.0.2 fixes from the pre-submission review: §8 card pattern takes a comma lead (redactor version 6); the `llama_system_tag` and `disregard_prior` patterns also catch ChatML tokens and a bare "disregard your instructions" (still 22 names); transcript cleaning collapses punctuated repeats (transcript version 3); `intake_step` routes a missing `audio_input` to error; §12.1 tab label **Analyze Call** and REQ-OBS-02 headers as the brief names them; `make install`/`make run` work outside a git checkout | Learner request to validate and submit; pre-submission persona review |
 
 ---
 

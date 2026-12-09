@@ -100,8 +100,8 @@ def list_calls(engine: Engine, session_id: str | None, *, config: Config) -> lis
 
 def _downloads(report: CallReport, config: Config) -> tuple[str, str]:
     """Regenerate the PDF and JSON from the stored report into the app temp dir (P10)."""
-    pdf = write_temp(generate_report_pdf(report), ".pdf")
-    js = write_temp(generate_report_json(report).encode("utf-8"), ".json")
+    pdf = write_temp(generate_report_pdf(report), f"_call_{report.call_id}.pdf")
+    js = write_temp(generate_report_json(report).encode("utf-8"), f"_call_{report.call_id}.json")
     # The grace period keeps a burst of row clicks from evicting another visitor's upload (F5).
     cleanup_rolling(
         default_temp_dir(), config.temp_file_max, min_age_seconds=config.temp_file_grace_seconds

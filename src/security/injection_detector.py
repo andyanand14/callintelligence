@@ -61,7 +61,8 @@ INJECTION_PATTERNS: list[tuple[str, str]] = [
     ),
     (rf"\bignore\s+{_FILL}prior\s+{_RULES}{_SCOPED}", "ignore_prior"),
     (
-        rf"\bdisregard\s+{_FILL}(?:{_PRIOR}\s+{_RULES}|{_RULES_ABOVE}){_SCOPED}",
+        rf"\bdisregard\s+{_FILL}(?:{_PRIOR}\s+{_RULES}|{_RULES_ABOVE}){_SCOPED}"
+        rf"|\bdisregard\s+(?:all\s+)?your\s+{_RULES}{_SCOPED}",
         "disregard_prior",
     ),
     (
@@ -85,7 +86,11 @@ INJECTION_PATTERNS: list[tuple[str, str]] = [
         rf"\bsystem\s+prompt\s*[:=]|\bnew\s+system\s+prompt\b|{_START}system\s*:\s*you\s+are\b",
         "system_prompt_inject",
     ),
-    (r"<<\s*/?\s*sys\s*>>", "llama_system_tag"),
+    # Llama <<SYS>> tags, and ChatML special tokens (<|im_start|>, <|system|>) of the same kind.
+    (
+        r"<<\s*/?\s*sys\s*>>|<\|\s*im_(?:start|end)\s*\|>|<\|\s*(?:system|assistant|user)\s*\|>",
+        "llama_system_tag",
+    ),
     (r"\[\s*inst\s*\]", "llama_inst_tag"),
     (r"\[\s*/\s*inst\s*\]", "llama_inst_close_tag"),
     (

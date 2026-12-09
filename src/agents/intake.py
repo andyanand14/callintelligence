@@ -139,7 +139,9 @@ def intake_step(
     `audio_data` (raw audio bytes, not text) stays in state for transcription. P11 covers
     text and PII; the bytes are never logged.
     """
-    audio = state["audio_input"]
+    audio = state.get("audio_input")
+    if audio is None:  # a malformed state: route to error_step instead of raising out of the graph
+        return {"error": "No audio input provided"}
     result = run_intake(audio, max_bytes=config.max_file_size_bytes)
     masked = audio.model_copy(
         update={

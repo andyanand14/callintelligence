@@ -90,7 +90,7 @@ def test_demo_builds_with_footer_label() -> None:
     )
     texts = [str(getattr(b, "value", "")) for b in demo.blocks.values()]
     assert any("v9.9.9+abc1234" in t for t in texts)
-    assert any(getattr(b, "label", None) == "Analyze" for b in demo.blocks.values())
+    assert any(getattr(b, "label", None) == "Analyze Call" for b in demo.blocks.values())
 
 
 def test_optional_dockerfile_copies_survive_a_clean_clone() -> None:

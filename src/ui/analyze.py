@@ -1,4 +1,4 @@
-"""Analyze tab (M5: transcript, status line, summary and QA, PDF and JSON downloads).
+"""Analyze Call tab (M5: transcript, status line, summary and QA, PDF and JSON downloads).
 
 Wiring only: the compiled workflow and the engine arrive from `app.py` and go straight to
 `process_call`; the Gradio session hash is passed on and hashed there (P11).
@@ -51,7 +51,7 @@ def build_analyze_tab(
     def hide() -> dict[str, Any]:
         return gr.update(visible=False)
 
-    with gr.Tab("Analyze") as tab:
+    with gr.Tab("Analyze Call") as tab:
         banner = demo_limits.demo_banner(config)
         if banner:
             gr.Markdown(banner)

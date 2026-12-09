@@ -183,6 +183,9 @@ def test_detail_has_downloads_for_completed(db_engine: Engine) -> None:
     assert detail.pdf_path and Path(detail.pdf_path).read_bytes().startswith(b"%PDF")
     assert detail.json_path
     assert json.loads(Path(detail.json_path).read_text())["call_id"] == _uid("c1")
+    # Same names as the Analyze downloads, so a saved file says which call it is.
+    assert detail.pdf_path.endswith(f"_call_{_uid('c1')}.pdf")
+    assert detail.json_path.endswith(f"_call_{_uid('c1')}.json")
 
 
 def test_detail_masks_raw_pii_in_summary_and_qa_flags(db_engine: Engine) -> None:

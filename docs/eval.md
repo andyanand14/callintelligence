@@ -76,7 +76,7 @@ All samples pooled, so the variance mixes differences between calls with run-to-
 
 overall == formula: 15/15 (100%) PASS ✅
 
-## Flag precision
+## Flag accuracy
 
 03 and 05 must flag high or critical (the model's own output); 01 and 06 must not. A correct no-flag counts too, so this is accuracy over the four labelled samples.
 
@@ -87,7 +87,7 @@ overall == formula: 15/15 (100%) PASS ✅
 | 05_critical_violation | 3/3 |
 | 06_short_efficient | 3/3 |
 
-Flag precision: 12/12 (100%) PASS ✅
+Flag accuracy: 12/12 (100%) PASS ✅
 
 ## Supervisor routing
 

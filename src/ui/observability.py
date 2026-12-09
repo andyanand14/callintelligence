@@ -14,7 +14,7 @@ from src.services.observability import get_observability_dashboard
 from src.services.views import EVENTS_EMPTY_HINT, empty_table_hint
 from src.utils.config import Config
 
-EVENT_HEADERS = ["Time", "Call", "Action", "Details"]
+EVENT_HEADERS = ["Timestamp", "Call ID", "Action", "Details"]  # REQ-OBS-02
 
 
 def build_observability_tab(config: Config, db_engine: Engine) -> gr.Tab:
