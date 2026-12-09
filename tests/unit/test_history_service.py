@@ -370,3 +370,29 @@ def test_space_banner() -> None:
     assert "canned demo answers (mock LLM)" in history.SPACE_BANNER
     assert history.banner_for(_cfg("space")) == history.SPACE_BANNER
     assert history.banner_for(_cfg("local")) == ""
+
+
+def test_detail_survives_a_download_write_failure(
+    db_engine: Engine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Like the Analyze downloads: a failed write costs only the files, never the detail view."""
+    _add(db_engine, "w1", flags=1)
+
+    def boom(*_a: object, **_k: object) -> None:
+        raise OSError("disk full at /secret/path")
+
+    monkeypatch.setattr(history, "write_temp", boom)
+    detail = get_call_detail(db_engine, _uid("w1"), None, config=_cfg())
+    assert detail is not None and detail.summary_md
+    assert (detail.pdf_path, detail.json_path) == (None, None)
+    assert "OSError" in caplog.text and "/secret/path" not in caplog.text
+
+
+def test_history_times_are_labelled_utc(db_engine: Engine) -> None:
+    _add(db_engine, "t1")
+    _, full = history.history_refresh(db_engine, None, config=_cfg())
+    assert full[0][0].endswith(" UTC")
+
+
+def test_space_banner_says_history_is_per_session() -> None:
+    assert "only the calls analysed in this browser session" in history.SPACE_BANNER

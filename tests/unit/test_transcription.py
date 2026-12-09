@@ -537,3 +537,10 @@ def test_run_passes_pitches_to_the_diarizer(monkeypatch: pytest.MonkeyPatch) -> 
 def test_transcript_version_bumped_for_punctuated_repeats() -> None:
     # 3: punctuated runaway repeats collapse, so cached cleaned text must be rebuilt.
     assert tr.TRANSCRIPT_VERSION == "3"
+
+
+def test_steps_called_with_a_partial_state_return_a_fixed_error() -> None:
+    """Per-node isolation (P6) also holds when a step is called on its own without its inputs."""
+    assert tr.transcribe_step({}, config=cfg())["error"] == tr.TRANSCRIPTION_FAILED_ERROR
+    no_transcript = tr.pii_redact_step({"intake": intake()}, config=cfg())
+    assert no_transcript["error"] == tr.PII_REDACTION_FAILED_ERROR

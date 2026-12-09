@@ -139,6 +139,38 @@ def escalate_compliance(
     return out, 1
 
 
+# v1.0.4: the model can miss a missing recording disclosure (seen live), and can pair a critical
+# flag with a compliance score above 1. Python checks both from the (redacted) transcript and the
+# flags; the added text is fixed and never quotes the call (P11).
+NO_DISCLOSURE_DESCRIPTION: Final = "No recording disclosure was found in the call."
+_CAPPED_NOTE: Final = " (Python: capped at 2, no recording disclosure found in the call.)"
+_CRITICAL_NOTE: Final = " (Python: set to 1, a critical compliance flag was raised.)"
+
+
+def enforce_compliance(
+    segments_text: list[str], compliance: BaseModel, flags: list[ComplianceFlag]
+) -> tuple[BaseModel, list[ComplianceFlag]]:
+    """Missing disclosure ⇒ a medium flag and compliance ≤ 2; a critical flag ⇒ compliance 1."""
+    out = list(flags)
+    score = compliance.score  # type: ignore[attr-defined]
+    note = ""
+    disclosed = any(_DISCLOSURE_RE.search(t) for t in segments_text)
+    if not disclosed and not any(_DISCLOSURE_RE.search(f.description) for f in out):
+        out.append(
+            ComplianceFlag(
+                description=NO_DISCLOSURE_DESCRIPTION, severity="medium", timestamp_ref="00:00"
+            )
+        )
+    if not disclosed and score > 2:
+        score, note = 2, _CAPPED_NOTE
+    if any(f.severity == "critical" for f in out) and score > 1:
+        score, note = 1, _CRITICAL_NOTE
+    if score == compliance.score:  # type: ignore[attr-defined]
+        return compliance, out
+    justification = compliance.justification + note  # type: ignore[attr-defined]
+    return compliance.model_copy(update={"score": score, "justification": justification}), out
+
+
 class QAScoringError(LLMCallError):
     """The QA score could not be produced (retries used up, or a non-retryable failure)."""
 
@@ -191,7 +223,11 @@ def run_qa_scoring(
     )
     if escalated:
         logger.info("compliance escalation: escalated=%d", escalated)  # count only (P11)
+    compliance, flags = enforce_compliance(
+        [seg.text for seg in transcript.segments], parsed.compliance, flags
+    )
+    data["compliance"] = compliance.model_dump()
     data["compliance_flags"] = flags
-    overall = compute_overall(parsed)
+    overall = compute_overall(parsed.model_copy(update={"compliance": compliance}))
     logger.debug("overall recomputed in python")
     return QAScoreResult(call_id=transcript.call_id, **data, overall_score=overall)

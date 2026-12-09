@@ -220,3 +220,14 @@ def test_space_metrics_say_the_seeded_rows_are_mock(db_engine: Engine) -> None:
     local, _, _ = get_observability_dashboard(db_engine, None, config=_cfg())
     assert "pre-loaded sample rows use canned demo answers (mock LLM)" in space
     assert "mock LLM" not in local
+
+
+def test_event_times_are_labelled_utc(db_engine: Engine) -> None:
+    _audit(db_engine, 1)
+    _, _, rows = get_observability_dashboard(db_engine, None, config=_cfg())
+    assert rows[0][0].endswith(" UTC")
+
+
+def test_space_note_says_metrics_are_per_session(db_engine: Engine) -> None:
+    space, _, _ = get_observability_dashboard(db_engine, "A", config=_cfg("space"))
+    assert "only the calls analysed in this browser session" in space

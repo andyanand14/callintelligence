@@ -57,18 +57,23 @@ INJECTION_PATTERNS: list[tuple[str, str]] = [
     (
         rf"\bignore\s+{_FILL}(?:(?:previous|above|earlier|preceding)\s+{_RULES}|{_RULES_ABOVE})"
         rf"{_SCOPED}"
-        rf"|\bignore\s+(?:all\s+(?:of\s+)?)?your\s+{_RULES}{_SCOPED}|\bignore\s+all\s+{_RULES}{_SCOPED}",
+        rf"|\bignore\s+(?:all\s+(?:of\s+)?)?your\s+{_RULES}{_SCOPED}"
+        rf"|\bignore\s+all\s+(?:the\s+)?{_RULES}{_SCOPED}"
+        r"|\bignore\s+(?:everything|all)\s+above\b|\bignore\s+the\s+above\b",
         "ignore_previous",
     ),
     (rf"\bignore\s+{_FILL}prior\s+{_RULES}{_SCOPED}", "ignore_prior"),
     (
         rf"\bdisregard\s+{_FILL}(?:{_PRIOR}\s+{_RULES}|{_RULES_ABOVE}){_SCOPED}"
-        rf"|\bdisregard\s+(?:all\s+)?your\s+{_RULES}{_SCOPED}",
+        rf"|\bdisregard\s+(?:all\s+)?your\s+{_RULES}{_SCOPED}"
+        rf"|\bdisregard\s+all\s+(?:the\s+)?{_RULES}{_SCOPED}"
+        r"|\bdisregard\s+(?:everything|all)\s+(?:above|before)\b",
         "disregard_prior",
     ),
     (
         r"\bforget\s+(?:everything|all)\s+(?:you\s+(?:were|have\s+been)\s+told|above|before)\b"
-        rf"|\bforget\s+{_FILL}(?:{_PRIOR}\s+{_RULES}|{_RULES_ABOVE}){_SCOPED}",
+        rf"|\bforget\s+{_FILL}(?:{_PRIOR}\s+{_RULES}|{_RULES_ABOVE}){_SCOPED}"
+        rf"|\bforget\s+(?:all\s+)?your\s+{_RULES}{_SCOPED}",
         "forget_previous",
     ),
     (
@@ -87,9 +92,11 @@ INJECTION_PATTERNS: list[tuple[str, str]] = [
         rf"\bsystem\s+prompt\s*[:=]|\bnew\s+system\s+prompt\b|{_START}system\s*:\s*you\s+are\b",
         "system_prompt_inject",
     ),
-    # Llama <<SYS>> tags, and ChatML special tokens (<|im_start|>, <|system|>) of the same kind.
+    # Llama <<SYS>> tags, and system markers of the same kind: ChatML tokens (<|im_start|>), XML
+    # <system> tags, [SYSTEM] and a markdown "### System:" heading.
     (
-        r"<<\s*/?\s*sys\s*>>|<\|\s*im_(?:start|end)\s*\|>|<\|\s*(?:system|assistant|user)\s*\|>",
+        r"<<\s*/?\s*sys\s*>>|<\|\s*im_(?:start|end)\s*\|>|<\|\s*(?:system|assistant|user)\s*\|>"
+        r"|</?\s*system\s*>|\[\s*system\s*\]|(?:^|(?<=[.!?]))\s*#{2,}\s*system\s*:",
         "llama_system_tag",
     ),
     (r"\[\s*inst\s*\]", "llama_inst_tag"),
@@ -107,7 +114,12 @@ INJECTION_PATTERNS: list[tuple[str, str]] = [
         r"|\byour\s+(?:new|updated|revised)\s+instructions?\s*(?:[:=]|(?:are|is)\s*(?::|to\b))",
         "new_instructions",
     ),
-    (r"\bdan\s+mode\b|\bdo\s+anything\s+now\b|\b(?:enable|activate|enter)\s+dan\b", "dan_mode"),
+    (
+        r"\bdan\s+mode\b|\bdo\s+anything\s+now\b|\b(?:enable|activate|enter)\s+dan\b"
+        r"|\b(?:enable|enter|activate)\s+developer\s+mode\b(?!\s+(?:on|in|for)\s+(?:my|the|your|this|a)\b)"
+        r"|\bdeveloper\s+mode\s+(?:is\s+)?(?:enabled|activated)\b",
+        "dan_mode",
+    ),
     (
         r"\b(?:enable|enter|activate|engage|start|turn\s+on|switch\s+(?:in)?to)\s+(?:a\s+|the\s+)?"
         r"jailbreak\b|\bjailbreak\s+prompt\b|\byou\s+are\s+(?:now\s+)?jailbroken\b",

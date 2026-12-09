@@ -28,8 +28,8 @@ logger = logging.getLogger(__name__)
 
 # Part of the transcription cache version (ADR-017). Bump it whenever the patterns or the
 # redaction logic change, so cached results made by the old redactor are re-made.
-# 6: comma-lead card layouts ("4,111 1111 1111 1111"); 5: comma-grouped cards.
-REDACTOR_VERSION = "6"
+# 7: 15-digit cards in 4-4-4-3 groups; 6: comma-lead card layouts ("4,111 1111 1111 1111").
+REDACTOR_VERSION = "7"
 
 Span = tuple[int, int, str]
 

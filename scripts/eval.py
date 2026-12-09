@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import hashlib
+import json
 import logging
 import os
 import re
@@ -387,6 +388,15 @@ def _model_label(config: Config) -> str:
     return getattr(config, f"{config.llm_provider}_model", "fixtures")
 
 
+def _final_dims(view: PipelineResult) -> dict[str, int]:
+    """Dimension scores as reported (after Python's compliance checks), from the JSON report.
+
+    Called only when QA ran, so the run completed or was flagged and the report exists.
+    """
+    qa = json.loads(Path(str(view.json_path)).read_text(encoding="utf-8"))["qa"]
+    return {d: qa[d]["score"] for d in DIMENSION_WEIGHTS}
+
+
 def _record_from(
     view: PipelineResult,
     tracker: Tracker,
@@ -396,7 +406,7 @@ def _record_from(
     samples_dir: Path = SAMPLES_DIR,
 ) -> RunRecord:
     qa = tracker.qa if view.overall_score is not None else None
-    dims = {d: getattr(qa, d).score for d in DIMENSION_WEIGHTS} if qa is not None else {}
+    dims = _final_dims(view) if qa is not None else {}
     return RunRecord(
         sample=sample,
         run=run,

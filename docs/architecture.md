@@ -337,6 +337,11 @@ sequenceDiagram
   carries a critical flag. It raises the worst other flag to `critical`, or adds a fixed-text
   critical flag at the first `MM:SS` of the compliance justification, and logs a count only. So a
   call the model scores 1 on compliance always reaches `supervisor_step`.
+- **Compliance checks from the transcript (v1.0.4).** `enforce_compliance()` then checks the
+  redacted transcript: with no "recorded"/"recording" in any segment it adds a fixed-text
+  `medium` flag (unless one exists) and caps compliance at 2; any `critical` flag sets compliance
+  to 1. The note added to the justification is fixed text, and `overall_score` is computed from
+  the adjusted scores.
 - **Where the mock sits.** `LLM_PROVIDER=mock` swaps in `MockChatModel` in `get_llm`, keyed by the
   audio hash to a fixture under `utils/mock_fixtures/`. It goes through the same
   `with_structured_output` and retry path, needs no key or network, and exists for CI and the

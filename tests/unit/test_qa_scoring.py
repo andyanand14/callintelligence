@@ -85,7 +85,13 @@ def _transcript(*pairs: tuple[str, str], call_id: str = "call-42") -> Transcript
     )
 
 
-BASIC = _transcript(("Agent", "Thanks for calling."), ("Customer", "I have a billing question."))
+BASIC = _transcript(
+    ("Agent", "Thanks for calling, this call is recorded."),
+    ("Customer", "I have a billing question."),
+)
+NO_DISCLOSURE = _transcript(
+    ("Agent", "Thanks for calling."), ("Customer", "I have a billing question.")
+)
 
 
 def _summary(**over: Any) -> SummaryResult:
@@ -694,3 +700,41 @@ def test_escalated_result_routes_to_supervisor_review() -> None:
 
     result = _run(_qa_with(1, []))
     assert route_after_qa({"qa_scores": result}) == "supervisor_review"
+
+
+def test_missing_recording_disclosure_adds_medium_flag_and_caps_compliance() -> None:
+    """The model can miss it (seen live); Python checks the transcript, fixed text only (P11)."""
+    llm, _ = scripted(ok(_output(scores=(4, 4, 4, 5, 4))))
+    result = run_qa_scoring(NO_DISCLOSURE, _summary(), llm, config=_cfg())
+    assert [(f.description, f.severity) for f in result.compliance_flags] == [
+        (qa_scoring.NO_DISCLOSURE_DESCRIPTION, "medium")
+    ]
+    assert result.compliance.score == 2
+    assert result.overall_score == round(4 * 0.15 + 4 * 0.20 + 4 * 0.30 + 2 * 0.20 + 4 * 0.15, 2)
+
+
+def test_disclosure_present_or_already_flagged_adds_nothing() -> None:
+    llm, _ = scripted(ok(_output(scores=(4, 4, 4, 5, 4))))
+    assert run_qa_scoring(BASIC, _summary(), llm, config=_cfg()).compliance_flags == []
+    flag = {
+        "description": "No recording disclosure given",
+        "severity": "medium",
+        "timestamp_ref": "00:05",
+    }
+    llm, _ = scripted(ok(_output(scores=(4, 4, 4, 2, 4), flags=[flag])))
+    result = run_qa_scoring(NO_DISCLOSURE, _summary(), llm, config=_cfg())
+    assert [f.description for f in result.compliance_flags] == ["No recording disclosure given"]
+    assert result.compliance.score == 2
+
+
+def test_critical_flag_forces_compliance_one() -> None:
+    """The prompt's rule runs both ways: a critical flag means compliance 1 on the scorecard."""
+    flag = {
+        "description": "Card number read out",
+        "severity": "critical",
+        "timestamp_ref": "00:09",
+    }
+    llm, _ = scripted(ok(_output(scores=(4, 4, 4, 3, 4), flags=[flag])))
+    result = run_qa_scoring(BASIC, _summary(), llm, config=_cfg())
+    assert result.compliance.score == 1
+    assert result.overall_score == round(4 * 0.15 + 4 * 0.20 + 4 * 0.30 + 1 * 0.20 + 4 * 0.15, 2)

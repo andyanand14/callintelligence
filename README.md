@@ -49,7 +49,7 @@ make run           # http://localhost:7860, then pick 01_normal.mp3 and press An
 | 📈 | History and Observability tabs; append-only audit log |
 | 🐳 | Public-demo limits and a Docker image |
 
-Version 1.0.3. Demo: <link added when the demo goes public> (until then, run it locally as above).
+Version 1.0.4. Demo: <link added when the demo goes public> (until then, run it locally as above).
 
 ## Architecture
 
@@ -196,6 +196,8 @@ In this chooser, blue is a goal and green is what to run.
 - Network access for the first `make install` and the first start (the Whisper model is downloaded
   once)
 - Docker, only to build and run the image
+- `gitleaks`, only for the pre-commit hook in a git clone (`brew install gitleaks`; not needed
+  from the ZIP)
 - ffmpeg, only to regenerate the sample calls; the app and the tests do not need it (audio is
   decoded through PyAV, which bundles its own; the Docker image still installs ffmpeg, as the
   stack in SPEC §21 specifies)
@@ -235,6 +237,9 @@ python app.py      # the same app without make (inside the activated .venv)
 make docker-build  # image with the Whisper tiny model baked in
 make docker-run    # http://localhost:7860, records kept in the callintelligence-data volume
 ```
+
+The footer shows the version and commit. From a ZIP there is no git, so it shows the version
+from `pyproject.toml` and `unknown` for the commit.
 
 The Whisper model is loaded once at startup and shared by every call. See
 [Usage](#usage) for what each tab does and [Configuration](#configuration) for the settings.
@@ -405,8 +410,9 @@ its name).
 
 > [!WARNING]
 > On the public Space, never upload a real call: a banner says so too. Analyses there are
-> limited per session and per day, and the six bundled samples are already analysed so History
-> and Observability are not empty.
+> limited per session and per day. The six bundled samples are already analysed with the mock
+> provider (canned answers, labelled as such in History and Observability), so those tabs are not
+> empty. Each browser session sees only its own analyses plus those six rows.
 
 What happens when you press **Analyze Call**. The purple box is the only call to an AI
 provider, and it only ever receives pattern-redacted text: SSN, card, email and phone are masked,

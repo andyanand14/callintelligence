@@ -201,7 +201,7 @@ def _run_outside_git(
     tmp_path: Path, target: str, ceiling: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run a target from a copy of the files a downloaded ZIP has, with no .git (PY stubbed)."""
-    for name in ("Makefile", ".pre-commit-config.yaml", "scripts/version.sh"):
+    for name in ("Makefile", ".pre-commit-config.yaml", "scripts/version.sh", "pyproject.toml"):
         dest = tmp_path / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes((ROOT / name).read_bytes())
@@ -226,7 +226,9 @@ def test_run_from_a_zip_without_git_prints_no_git_error(tmp_path: Path) -> None:
     result = _run_outside_git(tmp_path, "run")
     assert result.returncode == 0, result.stderr
     assert "fatal" not in result.stderr
-    assert "APP_VERSION=dev GIT_SHA=unknown" in result.stdout
+    # No git: the footer still names the release, read from pyproject.toml.
+    version = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(), re.M)
+    assert version and f"APP_VERSION=v{version.group(1)} GIT_SHA=unknown" in result.stdout
 
 
 def test_install_from_a_zip_unpacked_inside_another_repo_skips_hooks(tmp_path: Path) -> None:

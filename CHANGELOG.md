@@ -8,6 +8,35 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-08
+
+Fixes from the third pre-submission review.
+
+### Fixed
+
+- QA: when no transcript segment mentions that the call is recorded, Python adds a `medium`
+  "No recording disclosure was found in the call." flag (unless the model gave one) and caps
+  compliance at 2; a `critical` flag always means compliance 1. A live run had missed the
+  disclosure flag, and a critical flag could sit next to compliance 3.
+- Injection: "ignore/disregard all the instructions", "ignore everything above", "ignore the
+  above", "disregard everything above", "forget your instructions", developer-mode requests and
+  `<system>`, `[SYSTEM]` and `### System:` markers are caught (still 22 named patterns).
+- PII: a 15-digit card written in fours (`4111 1111 1111 111`) is redacted; redactor version 7.
+- A History detail still opens when its PDF or JSON cannot be written (the downloads are skipped
+  and the error class is logged).
+- The transcription and redaction steps return their fixed error when called without their
+  inputs, instead of raising.
+- `make run` from a ZIP shows the release version from `pyproject.toml` in the footer.
+
+### Changed
+
+- On the demo Space, the banner and the Observability note say each browser session sees only
+  its own analyses plus the six samples.
+- History and Observability times end in ` UTC`.
+- The eval's "overall == formula" check reads the final reported scores.
+- README: the seeded rows are mock output, `gitleaks` is needed only for the hook, the ZIP footer.
+- SPEC 1.57.
+
 ## [1.0.3] - 2026-12-08
 
 Fixes from the second pre-submission review.
@@ -391,7 +420,8 @@ Milestone M0: foundation, live hello world, walking skeleton.
 - `pip install --require-hashes` for the runtime lock; the deploy scans the copied progress file before shipping.
 - Known, unreachable upstream CVEs are listed in `.pip-audit-ignore` and reviewed at every milestone.
 
-[Unreleased]: ../../compare/v1.0.3...HEAD
+[Unreleased]: ../../compare/v1.0.4...HEAD
+[1.0.4]: ../../compare/v1.0.3...v1.0.4
 [1.0.3]: ../../compare/v1.0.2...v1.0.3
 [1.0.2]: ../../compare/v1.0.1...v1.0.2
 [1.0.1]: ../../compare/v1.0.0...v1.0.1
