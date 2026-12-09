@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 RECENT_EVENTS = 20
 _NA = "n/a"
-_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+_TIME_FORMAT = "%Y-%m-%d %H:%M:%S UTC"
 
 
 def _qa(raw: str | None) -> QAScoreResult | None:
@@ -43,7 +43,8 @@ def _langsmith_md(config: Config) -> str:
 
 SEEDED_NOTE = (
     "_On the demo Space, the six pre-loaded sample rows use canned demo answers (mock LLM),"
-    " so they are counted here but are not live analyses._"
+    " so they are counted here but are not live analyses. You see only the calls analysed in this"
+    " browser session plus the six samples._"
 )
 
 

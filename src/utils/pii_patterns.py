@@ -61,6 +61,7 @@ _SEP = f"[ .\u00a0{DASHES}]"
 _CARD_LAYOUTS = (
     (4, 4, 4, 4, 3),  # 19 digits
     (4, 4, 4, 4),  # 16 digits; "4111 11111111 1111" is this layout with one gap left empty
+    (4, 4, 4, 3),  # 15 digits split into fours, as Whisper can write a spoken Amex number
     (4, 6, 5),  # 15 digits (Amex)
     (4, 6, 4),  # 14 digits (Diners)
 )

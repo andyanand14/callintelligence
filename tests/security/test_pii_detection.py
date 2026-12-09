@@ -597,7 +597,7 @@ def test_card_then_a_separate_year_keeps_the_year() -> None:
 
 def test_redactor_version_bumped_for_union_and_new_patterns() -> None:
     # 6: comma-lead card layouts; cached rows redacted by version 5 may hold a card digit.
-    assert pii_redactor.REDACTOR_VERSION == "6"
+    assert pii_redactor.REDACTOR_VERSION == "7"
 
 
 @pytest.mark.parametrize(
@@ -651,3 +651,13 @@ def test_card_with_a_comma_in_the_first_group_leaves_no_digit(text: str) -> None
 )
 def test_comma_number_near_digits_is_not_a_card(text: str) -> None:
     assert redact_pii(text) == RedactionResult(text, False, {})
+
+
+@pytest.mark.parametrize(
+    "text", ["card 4111 1111 1111 111 ok", "card 3782-8224-6310-005.", "card 3782.8224.6310.005"]
+)
+def test_fifteen_digit_card_in_4_4_4_3_groups_is_redacted(text: str) -> None:
+    """Whisper can split a spoken 15-digit number into fours (v1.0.3 review)."""
+    out = redact_pii(text).redacted_text
+    assert "[REDACTED_CREDIT_CARD]" in out
+    assert not re.search(r"\d{3}", out)

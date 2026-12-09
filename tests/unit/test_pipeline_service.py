@@ -457,7 +457,7 @@ def _process(
 
 LINE_RE = re.compile(r"^\[\d\d:\d\d\] (Agent|Customer): .+", re.MULTILINE)
 DIALOGUE = [
-    ("Thank you for calling, how can I help you today?", 0, 3),
+    ("Thank you for calling, this call is recorded. How can I help you today?", 0, 3),
     ("I'm calling about my account, I was charged twice.", 3.5, 7),
     ("Let me check that for you.", 7.2, 9),
 ]

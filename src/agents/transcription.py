@@ -547,7 +547,9 @@ def transcribe_step(
     """Transcribe (cache read first) and audit the outcome; an error leaves state unchanged."""
     if state.get("error"):
         return state
-    intake = state["intake"]
+    intake = state.get("intake")
+    if intake is None:  # called without intake: a fixed error, never a KeyError (P6)
+        return {**state, "error": TRANSCRIPTION_FAILED_ERROR}
     try:
         result = run_transcription(intake, db_engine, config=config)
     except AudioTooLongError:
@@ -634,8 +636,10 @@ def pii_redact_step(
     """
     if state.get("error"):
         return state
-    raw = state["transcription"]
-    call_id = state["intake"].call_id
+    raw, intake = state.get("transcription"), state.get("intake")
+    if raw is None or intake is None:  # called without its inputs: a fixed error (P6)
+        return {**state, "error": PII_REDACTION_FAILED_ERROR}
+    call_id = intake.call_id
     try:
         redacted = redact_transcript(raw)
         counts = (

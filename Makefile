@@ -37,7 +37,7 @@ format: ## Auto-format and fix
 
 run: ## Run the app on http://localhost:7860
 	@rm -f BUILD_INFO  # a stale file from docker-build would win over the env vars below
-	APP_VERSION=$$(scripts/version.sh 2>/dev/null || echo dev) \
+	APP_VERSION=$$(scripts/version.sh 2>/dev/null || sed -n 's/^version = "\(.*\)"/v\1/p' pyproject.toml) \
 	GIT_SHA=$$(scripts/version.sh --sha 2>/dev/null || echo unknown) $(PY) app.py
 
 clean: ## Remove caches and build artefacts
@@ -55,7 +55,7 @@ check-models: ## One tiny call per provider with a key (manual, uses your key)
 	$(PY) scripts/eval.py --check-models
 
 docker-build: ## Build the image
-	printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$$(scripts/version.sh 2>/dev/null || echo dev)" \
+	printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$$(scripts/version.sh 2>/dev/null || sed -n 's/^version = "\(.*\)"/v\1/p' pyproject.toml)" \
 		"$$(scripts/version.sh --sha 2>/dev/null || echo unknown)" > BUILD_INFO
 	docker build -t callintelligence:local .
 

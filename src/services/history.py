@@ -28,10 +28,12 @@ _NONE = "-"
 HISTORY_HEADERS = ["Time", "File", "Status", "Score", "Flags"]
 SPACE_BANNER = (
     "Demo storage resets on restart. The six pre-loaded sample rows use canned demo answers"
-    " (mock LLM), not a live analysis; analyse a sample yourself for a real result."
+    " (mock LLM), not a live analysis; analyse a sample yourself for a real result. You see"
+    " only the calls analysed in this browser session plus the six samples; reloading the page"
+    " starts a new session."
 )
 _EMPTY_DETAIL: tuple[str, str, str, str | None, str | None] = ("", "", "", None, None)
-_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+_TIME_FORMAT = "%Y-%m-%d %H:%M:%S UTC"
 
 
 @dataclass(frozen=True)
@@ -101,10 +103,19 @@ def list_calls(engine: Engine, session_id: str | None, *, config: Config) -> lis
     return rows
 
 
-def _downloads(report: CallReport, config: Config) -> tuple[str, str]:
-    """Regenerate the PDF and JSON from the stored report into the app temp dir (P10)."""
-    pdf = write_temp(generate_report_pdf(report), f"_call_{report.call_id}.pdf")
-    js = write_temp(generate_report_json(report).encode("utf-8"), f"_call_{report.call_id}.json")
+def _downloads(report: CallReport, config: Config) -> tuple[str | None, str | None]:
+    """Regenerate the PDF and JSON from the stored report into the app temp dir (P10).
+
+    A failed render or write is logged by class name only (P11) and costs only the downloads.
+    """
+    try:
+        pdf = write_temp(generate_report_pdf(report), f"_call_{report.call_id}.pdf")
+        js = write_temp(
+            generate_report_json(report).encode("utf-8"), f"_call_{report.call_id}.json"
+        )
+    except Exception as exc:  # noqa: BLE001 - the detail view must still open
+        logger.warning("history downloads failed: %s", type(exc).__name__)
+        return None, None
     # The grace period keeps a burst of row clicks from evicting another visitor's upload (F5).
     cleanup_rolling(
         default_temp_dir(), config.temp_file_max, min_age_seconds=config.temp_file_grace_seconds
