@@ -755,3 +755,14 @@ def test_bare_record_verb_counts_as_a_disclosure(line: str, disclosed: bool) -> 
     llm, _ = scripted(ok(_output(scores=(4, 4, 4, 5, 4))))
     result = run_qa_scoring(transcript, _summary(), llm, config=_cfg())
     assert (result.compliance_flags == []) is disclosed
+
+
+def test_a_customer_asking_about_recording_is_not_a_disclosure() -> None:
+    transcript = _transcript(
+        ("Agent", "Thanks for calling."), ("Customer", "Are you recording this call?")
+    )
+    llm, _ = scripted(ok(_output(scores=(4, 4, 4, 5, 4))))
+    result = run_qa_scoring(transcript, _summary(), llm, config=_cfg())
+    assert [f.description for f in result.compliance_flags] == [
+        qa_scoring.NO_DISCLOSURE_DESCRIPTION
+    ]

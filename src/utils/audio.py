@@ -1,8 +1,9 @@
 """Audio format detection and validation (REQ-AUD-01..03, P4).
 
 Format comes from magic bytes (the first 12 bytes), never from the filename.
-Gate order (P4): empty; WAV duration from the header before size; size; then format
-(an oversize file of unknown type reports the size, per the [MF] M1 self-check).
+Gate order (P4): empty; format from magic bytes (an unknown type reports the size when it is
+oversize, per the course's M1 self-check, else "unsupported"); for WAV, the header duration
+before the size; then size.
 MP3 is detected by an ID3 tag or the course's sync rule (0xFF then 0xE0 sync bits). AAC
 ADTS (0xFF 0xF1/0xF9) also matches; it is rejected later by `extract_audio_properties`.
 Error messages never contain file bytes or the filename (P11).

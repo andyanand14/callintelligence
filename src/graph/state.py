@@ -205,6 +205,10 @@ class CallReport(BaseModel):
     processing_seconds: float
     created_at: datetime
     trace_id: str | None = None
+    # v1.0.6: PII-masked caller metadata, so a saved report can be tied back to its call. The upload
+    # file name is never copied into a report: a name like "jane_doe.mp3" is not pattern-masked.
+    caller_id: str | None = None
+    department: str | None = None
 
 
 class PipelineState(TypedDict, total=False):

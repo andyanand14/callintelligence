@@ -201,7 +201,8 @@ def test_detail_failed_no_downloads(db_engine: Engine) -> None:
     detail = get_call_detail(db_engine, _uid("f1"), None, config=_cfg())
     assert detail is not None
     assert detail.pdf_path is None and detail.json_path is None
-    assert detail.summary_md is None and detail.qa_md is None
+    assert detail.summary_md == "❌ **Failed:** boom"  # the stored reason, not a blank pane
+    assert detail.qa_md is None
     assert detail.transcript_text == ""
 
 
@@ -396,3 +397,12 @@ def test_history_times_are_labelled_utc(db_engine: Engine) -> None:
 
 def test_space_banner_says_history_is_per_session() -> None:
     assert "only the calls analysed in this browser session" in history.SPACE_BANNER
+
+
+def test_failed_row_detail_says_why_it_failed(db_engine: Engine) -> None:
+    """A failed call's detail is not blank: it shows the stored, fixed-text reason."""
+    _add(db_engine, "x1", status="failed", transcript=None)  # the helper stores error "boom"
+    detail = get_call_detail(db_engine, _uid("x1"), None, config=_cfg())
+    assert detail is not None
+    assert detail.summary_md == "❌ **Failed:** boom"
+    assert (detail.pdf_path, detail.json_path) == (None, None)

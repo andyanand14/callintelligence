@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.58 · 2026-12-09 |
+| **Version** | 1.59 · 2026-12-09 |
 | **Status** | **APPROVED** by the project owner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + project owner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -298,7 +298,7 @@ Models are added to `state.py` by the milestone that first needs them: `AudioInp
 | `ComplianceFlag` | `description: str`, `severity: Literal[low,medium,high,critical]`, `timestamp_ref: str` (`MM:SS` or `MM:SS-MM:SS`) |
 | `InjectionResult` | `injection_detected: bool`, `matched_patterns: list[str]` (pattern names only, never the matched text; P11) |
 | `QAScoreResult` | `call_id`, `professionalism`, `empathy`, `problem_resolution`, `compliance`, `communication_clarity` (each `QADimensionScore`), `compliance_flags: list[ComplianceFlag]`, `overall_score: float (ge=1, le=5)` |
-| `CallReport` | `call_id`, `status`, `intake`, `transcription \| None` (a failed intake has none; ADR-012), `summary \| None`, `qa \| None`, `error \| None`, `processing_seconds: float`, `created_at: datetime`, `trace_id: str \| None` (reserved: no writer yet, so it stays `None`; LangSmith runs are tagged with the `call_id` instead) |
+| `CallReport` | `call_id`, `status`, `intake`, `transcription \| None` (a failed intake has none; ADR-012), `summary \| None`, `qa \| None`, `error \| None`, `processing_seconds: float`, `created_at: datetime`, `trace_id: str \| None` (reserved: no writer yet, so it stays `None`; LangSmith runs are tagged with the `call_id` instead), `caller_id \| None`, `department \| None` (PII-masked upload metadata, v1.0.6; the upload file name is never copied into a report) |
 
 `PipelineState` is a `TypedDict, total=False` with the keys `session_id` (str \| None, REQ-SEC-06), `audio_input`, `intake`, `transcription`, `injection_matches`, `redacted` (bool from M5: `pii_redact_step` sets it and replaces `transcription` with the redacted copy, ADR-020), `started_at` (float, `time.monotonic()` set by `process_call`, for `processing_seconds`; M5), `run_id` (str, `uuid4().hex[:12]` set by `process_call`; correlates the start, intake, LLM-retry, terminal (report built / pipeline failed) and finish log lines, REQ-OBS-04; M6), `summary`, `qa_scores`, `report`, `error`, `status`. `injection_matches`, `redacted` and `started_at` go beyond [MF]'s key list, which is allowed because state is a superset.
 
@@ -778,6 +778,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.56 | 2026-12-08 | v1.0.3 fixes from the second pre-submission review: REQ-SEC-02 states redactor version 6 and the comma-lead card; `ignore_previous` also catches a bare "ignore all/your instructions"; §12.2 banner and the Observability metrics say the seeded rows are mock output; the PDF header adds the analysis time and processing time; `make install` installs hooks only in this folder's own checkout; [MF] file-name deviations listed | Learner request to validate and submit; second persona review |
 | 1.57 | 2026-12-08 | v1.0.4 fixes from the third pre-submission review: §9.2 `enforce_compliance` (missing recording disclosure ⇒ medium flag and compliance ≤ 2; critical flag ⇒ compliance 1); injection patterns catch "ignore/disregard all the instructions", "ignore everything above", "forget your instructions", developer-mode requests and XML/bracket/markdown system markers (still 22 names); REQ-SEC-02 4-4-4-3 cards, redactor version 7; §12.2 per-session note and UTC times; History downloads survive a write failure; transcription and redaction steps return a fixed error on a partial state; `make run` from a ZIP shows the pyproject version; `trace_id` marked reserved; [MF] hash deviation listed | Learner request to validate and submit; third persona review |
 | 1.58 | 2026-12-09 | v1.0.5 fixes from the fourth pre-submission review: the spoken-disclosure check also accepts "we/I record"; `disregard the above` is caught (still 22 names); `injection_check_step` and `summarize_and_qa_step` return fixed errors without `intake`; the summary prompt lists commitments that complete after the call as action items; `make run`/`docker-build` read git only in this folder's own checkout | Learner request to validate and submit; fourth persona review |
+| 1.59 | 2026-12-09 | v1.0.6 fixes from the fifth pre-submission review: a failed History row shows its stored reason; `CallReport` gains PII-masked `caller_id` and `department`, and the PDF header shows them with the duration (never the upload file name); only non-Customer lines count as a recording disclosure; "stop/don't follow your instructions" is caught (still 22 names) | Learner request to validate and submit; fifth persona review |
 
 ---
 

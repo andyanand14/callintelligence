@@ -145,11 +145,17 @@ def get_call_detail(
     pdf_path = json_path = None
     if report is not None and status != "failed":
         pdf_path, json_path = _downloads(report, config)
+    failed_md = None
+    if status == "failed" and report is not None and report.error:
+        # The stored error is already a fixed message (P6, P11); masked again for safety.
+        failed_md = f"❌ **Failed:** {report.error}"
     return CallDetail(
         call_id=call_id,
         status=status,
         transcript_text=mask_pii(transcript),
-        summary_md=mask_pii(format_summary(summary)) if summary else None,
+        summary_md=mask_pii(format_summary(summary))
+        if summary
+        else mask_pii(failed_md or "") or None,
         qa_md=mask_pii(format_qa(qa)) if qa else None,
         pdf_path=pdf_path,
         json_path=json_path,

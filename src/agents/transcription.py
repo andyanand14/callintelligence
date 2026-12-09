@@ -189,7 +189,7 @@ def _clamp(value: float) -> float:
 
 
 def _segment_confidence(avg_logprob: float, no_speech_prob: float) -> float:
-    """0.7 * clamp(1 + avg_logprob) + 0.3 * (1 - no_speech_prob), rounded to 4 places."""
+    """0.7 * clamp(1 + avg_logprob) + 0.3 * clamp(1 - no_speech_prob), rounded to 4 places."""
     return round(0.7 * _clamp(1 + avg_logprob) + 0.3 * _clamp(1 - no_speech_prob), 4)
 
 

@@ -230,7 +230,10 @@ def run_qa_scoring(
     if escalated:
         logger.info("compliance escalation: escalated=%d", escalated)  # count only (P11)
     compliance, flags = enforce_compliance(
-        [seg.text for seg in transcript.segments], parsed.compliance, flags
+        # Only non-Customer lines disclose: a customer's "are you recording this?" is not one.
+        [seg.text for seg in transcript.segments if seg.speaker != "Customer"],
+        parsed.compliance,
+        flags,
     )
     data["compliance"] = compliance.model_dump()
     data["compliance_flags"] = flags

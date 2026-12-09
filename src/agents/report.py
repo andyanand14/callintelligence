@@ -31,7 +31,7 @@ from src.database.models import CallRecord
 from src.graph.state import CallReport, CallStatus, PipelineState, QAScoreResult
 from src.security.audit import log_best_effort
 from src.utils.config import Config
-from src.utils.pii_patterns import find_pii_spans, replace_pii_spans
+from src.utils.pii_patterns import find_pii_spans, mask_pii, replace_pii_spans
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,10 @@ def compile_report(state: PipelineState) -> CallReport:
     _check_call_ids(state, intake.call_id)
     started_at = state.get("started_at")
     seconds = 0.0 if started_at is None else max(time.monotonic() - started_at, 0.0)
+    audio = state.get("audio_input")
     return CallReport(
+        caller_id=_masked(audio.caller_id if audio else None),
+        department=_masked(audio.department if audio else None),
         call_id=intake.call_id,
         status=state.get("status", "failed"),
         intake=intake.model_copy(update={"audio_path": None, "audio_hash": None}),
@@ -139,6 +142,27 @@ def compile_report(state: PipelineState) -> CallReport:
         processing_seconds=seconds,
         created_at=datetime.now(UTC),
     )
+
+
+def _masked(value: str | None) -> str | None:
+    """PII-masked metadata (P11), or None when the field was not given."""
+    return mask_pii(value) if value else None
+
+
+def _header_lines(report: CallReport) -> list[str]:
+    """Caller, department and duration lines for the fields that are known (never the file name)."""
+    lines = [
+        f"{label}: {value}"
+        for label, value in (
+            ("Caller ID", report.caller_id),
+            ("Department", report.department),
+        )
+        if value
+    ]
+    if report.intake.properties is not None:
+        total = int(report.intake.properties.duration_seconds)
+        lines.append(f"Duration: {total // 60:02d}:{total % 60:02d}")
+    return lines
 
 
 def _p(text: str, style: ParagraphStyle) -> Paragraph:
@@ -169,6 +193,7 @@ def generate_report_pdf(report: CallReport) -> bytes:
         _p(f"Status: {report.status}", body),
         _p(f"Analyzed: {report.created_at:%Y-%m-%d %H:%M} UTC", body),
         _p(f"Processing time: {report.processing_seconds:.1f} s", body),
+        *(_p(line, body) for line in _header_lines(report)),
     ]
     if report.error:
         story.append(_p(f"Reason: {report.error}", body))
