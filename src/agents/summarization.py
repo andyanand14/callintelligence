@@ -115,7 +115,9 @@ def summarize_and_qa_step(
         return {**state, "error": NOT_REDACTED_ERROR}
     if state.get("injection_matches"):
         return {**state, "error": INJECTION_SKIPPED_ERROR}
-    intake = state["intake"]
+    intake = state.get("intake")
+    if intake is None:  # called without intake: a fixed error, never a KeyError (P6)
+        return {**state, "error": GENERIC_ANALYSIS_ERROR}
     call_id = intake.call_id
     out: PipelineState = {**state}
 

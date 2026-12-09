@@ -8,6 +8,28 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-09
+
+Fixes from the fourth pre-submission review.
+
+### Fixed
+
+- The recording-disclosure check also accepts the bare verb ("we record all calls", "I may record
+  this call"); "your records" still does not count.
+- Injection: "disregard the above" is caught, like "ignore the above" (still 22 named patterns).
+- The injection-check and summary steps return their fixed error when called without `intake`.
+- `make run` and `make docker-build` read the version from git only in this folder's own
+  checkout, so a ZIP unpacked inside another repository shows its own version.
+
+### Changed
+
+- The summary prompt lists commitments that complete after the call (refunds, callbacks, credits)
+  as action items.
+- README: the PII limitation row no longer lists the 4-4-4-3 card (fixed in 1.0.4); the
+  compliance checks in code; coverage 100%; the eval run predates 1.0.4's compliance checks;
+  Python 3.11 is the tested version; the footer from a ZIP; architecture diagram label.
+- SPEC 1.58.
+
 ## [1.0.4] - 2026-12-08
 
 Fixes from the third pre-submission review.
@@ -420,7 +442,8 @@ Milestone M0: foundation, live hello world, walking skeleton.
 - `pip install --require-hashes` for the runtime lock; the deploy scans the copied progress file before shipping.
 - Known, unreachable upstream CVEs are listed in `.pip-audit-ignore` and reviewed at every milestone.
 
-[Unreleased]: ../../compare/v1.0.4...HEAD
+[Unreleased]: ../../compare/v1.0.5...HEAD
+[1.0.5]: ../../compare/v1.0.4...v1.0.5
 [1.0.4]: ../../compare/v1.0.3...v1.0.4
 [1.0.3]: ../../compare/v1.0.2...v1.0.3
 [1.0.2]: ../../compare/v1.0.1...v1.0.2

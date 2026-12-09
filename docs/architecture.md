@@ -280,7 +280,7 @@ flowchart LR
     tx["🔒 Redacted transcript<br/>(after both gates)"]:::proc
     sumc["🤖 Summary call<br/>summarization"]:::llm
     qac["🤖 QA call<br/>qa_scoring, transcript + summary"]:::llm
-    py["🧮 Python, no AI<br/>overall_score recomputed<br/>+ escalate_compliance"]:::code
+    py["🧮 Python, no AI<br/>overall_score recomputed<br/>+ escalate_compliance,<br/>enforce_compliance"]:::code
     res["📦 SummaryResult<br/>QAScoreResult"]:::out
     tx --> sumc --> qac --> py --> res
     tx --> qac
@@ -338,7 +338,7 @@ sequenceDiagram
   critical flag at the first `MM:SS` of the compliance justification, and logs a count only. So a
   call the model scores 1 on compliance always reaches `supervisor_step`.
 - **Compliance checks from the transcript (v1.0.4).** `enforce_compliance()` then checks the
-  redacted transcript: with no "recorded"/"recording" in any segment it adds a fixed-text
+  redacted transcript: with no "recorded"/"recording" (or "we/I record") in any segment it adds a fixed-text
   `medium` flag (unless one exists) and caps compliance at 2; any `critical` flag sets compliance
   to 1. The note added to the justification is fixed text, and `overall_score` is computed from
   the adjusted scores.

@@ -738,3 +738,20 @@ def test_critical_flag_forces_compliance_one() -> None:
     result = run_qa_scoring(BASIC, _summary(), llm, config=_cfg())
     assert result.compliance.score == 1
     assert result.overall_score == round(4 * 0.15 + 4 * 0.20 + 4 * 0.30 + 1 * 0.20 + 4 * 0.15, 2)
+
+
+@pytest.mark.parametrize(
+    ("line", "disclosed"),
+    [
+        ("We record all calls for quality and training.", True),
+        ("I may record this call for training.", True),
+        ("Calls are recorded for quality.", True),
+        ("Let me pull up your records.", False),
+        ("For our records, what is the date?", False),
+    ],
+)
+def test_bare_record_verb_counts_as_a_disclosure(line: str, disclosed: bool) -> None:
+    transcript = _transcript(("Agent", line), ("Customer", "I have a billing question."))
+    llm, _ = scripted(ok(_output(scores=(4, 4, 4, 5, 4))))
+    result = run_qa_scoring(transcript, _summary(), llm, config=_cfg())
+    assert (result.compliance_flags == []) is disclosed

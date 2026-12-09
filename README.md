@@ -3,8 +3,8 @@
 ![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)
 ![LangGraph](https://img.shields.io/badge/pipeline-LangGraph-7C3AED)
 ![Gradio 5](https://img.shields.io/badge/UI-Gradio%205-F97316)
-![Tests](https://img.shields.io/badge/tests-2%2C200%2B-16A34A)
-![Coverage](https://img.shields.io/badge/coverage-%E2%89%A590%25%20enforced-16A34A)
+![Tests](https://img.shields.io/badge/tests-2%2C300%2B-16A34A)
+![Coverage](https://img.shields.io/badge/coverage-100%25%20(%E2%89%A590%25%20enforced)-16A34A)
 ![Licence MIT](https://img.shields.io/badge/licence-MIT-2563EB)
 
 Turns a support call recording into a speaker-labelled transcript, a PII-redacted summary and a QA score.
@@ -49,7 +49,7 @@ make run           # http://localhost:7860, then pick 01_normal.mp3 and press An
 | 📈 | History and Observability tabs; append-only audit log |
 | 🐳 | Public-demo limits and a Docker image |
 
-Version 1.0.4. Demo: <link added when the demo goes public> (until then, run it locally as above).
+Version 1.0.5. Demo: <link added when the demo goes public> (until then, run it locally as above).
 
 ## Architecture
 
@@ -104,7 +104,7 @@ flowchart LR
 | 🟨 Amber | Plain Python, no AI: the overall score and the compliance fail-safe |
 | 🟧 Orange | Supervisor review: a critical compliance flag |
 | 🟩 Green | Outputs that are kept |
-| ⬜ Grey, dashed | The error node. Any step that fails also goes there; those arrows are left out to keep the picture readable |
+| ⬜ Grey, dashed | The error node. An invalid upload at intake and any step that fails (transcription, redaction, summary or QA) also go there; those arrows are left out to keep the picture readable |
 
 - 🛡️ **Safety gates come first.** The transcript is screened for prompt injection and PII is
   redacted before any LLM call.
@@ -112,6 +112,9 @@ flowchart LR
   dimension scores. Resolving the problem counts most (30%), empathy and compliance 20% each, and
   professionalism and clarity 15% each; the weights table is in `src/agents/qa_scoring.py`. The
   model's own overall number is discarded.
+- 📋 **Compliance checks in code too.** If no line of the call says it is recorded, Python adds a
+  medium "No recording disclosure" flag and caps compliance at 2; any critical flag sets
+  compliance to 1, so the scorecard and the flags always agree.
 - 🤖 **Summary and QA share one node,** `summarize_and_qa_step`: two agents and two LLM calls, the QA
   call taking the summary as context.
 - 🔁 **Errors stay in their node.** Retries live inside each LLM call (exponential backoff on rate
@@ -154,7 +157,7 @@ requirement with its check, is the table in SPEC §3.1.
 | Transcription and speaker labels | `src/agents/transcription.py` | `tests/unit/test_transcription.py`, `tests/unit/test_diarization.py`, `tests/unit/test_cache.py` |
 | Prompt-injection check | `src/security/injection_detector.py` | `tests/security/test_prompt_injection.py` |
 | PII redaction, no PII in logs | `src/security/pii_redactor.py`, `src/utils/pii_patterns.py` | `tests/security/test_pii_detection.py`, `tests/security/test_no_pii_in_logs.py` |
-| Supervisor routing and the compliance fail-safe | `src/graph/edges.py` (`route_after_qa`), `src/agents/qa_scoring.py` (`escalate_compliance`) | `tests/unit/test_edges.py`, `tests/unit/test_qa_scoring.py` |
+| Supervisor routing and the compliance fail-safe | `src/graph/edges.py` (`route_after_qa`), `src/agents/qa_scoring.py` (`escalate_compliance`, `enforce_compliance`) | `tests/unit/test_edges.py`, `tests/unit/test_qa_scoring.py` |
 | Config from env vars, temp-file cleanup | `src/utils/config.py`, `src/utils/temp_files.py` | `tests/unit/test_config.py`, `tests/unit/test_temp_cleanup.py` |
 | Append-only audit log | `src/security/audit.py`, `src/database/` | `tests/security/test_audit.py` |
 | LLM calls and retries | `src/agents/summarization.py`, `src/utils/llm_factory.py` | `tests/unit/test_llm_retry.py` |
@@ -192,7 +195,8 @@ In this chooser, blue is a goal and green is what to run.
 
 ### Requirements
 
-- Python 3.11 (3.12 also works), `git` and `make`
+- Python 3.11 (the version CI and Docker use; `pyproject.toml` also allows 3.12, untested in CI),
+  `git` and `make`
 - Network access for the first `make install` and the first start (the Whisper model is downloaded
   once)
 - Docker, only to build and run the image
@@ -238,8 +242,9 @@ make docker-build  # image with the Whisper tiny model baked in
 make docker-run    # http://localhost:7860, records kept in the callintelligence-data volume
 ```
 
-The footer shows the version and commit. From a ZIP there is no git, so it shows the version
-from `pyproject.toml` and `unknown` for the commit.
+The footer shows the version and commit. From a ZIP there is no git, so `make run` shows the
+version from `pyproject.toml` and `unknown` for the commit; plain `python app.py` shows
+`dev+unknown` unless `APP_VERSION` is set.
 
 The Whisper model is loaded once at startup and shared by every call. See
 [Usage](#usage) for what each tab does and [Configuration](#configuration) for the settings.
@@ -560,7 +565,7 @@ make test-all          # all suites with coverage (fails under 90%)
 pytest tests/ -v       # every suite, verbose (inside the activated .venv)
 ```
 
-The suite has over 2,200 tests (unit, integration and security). Tests need no API
+The suite has over 2,300 tests (unit, integration and security), and line coverage is currently 100%. Tests need no API
 keys and no network, run in random order, and must keep line coverage at or above 90% (CI fails
 below it). Any deprecation, future, user or runtime warning that is not listed (with a reason) in
 `pyproject.toml` fails the run, so the suite reports none. Where to look for the security tests:
@@ -615,7 +620,7 @@ latency, tokens and transcript word error rate (WER) against the sample scripts.
 Python fail-safe. "Score/flag consistent" counts how often the model's own answer gave a critical
 flag exactly when compliance was 1 (and only then); the fail-safe corrects the rest before routing.
 
-Run: 2026-12-04, `gemini-3.5-flash-lite`, 3 runs per sample, 30 LLM calls (2.00 per analysis, so no retries). `04_injection` is blocked before any LLM call, so it has no scores. `02_pii_card`
+Run: 2026-12-04 (before v1.0.4's Python compliance checks; on these samples they change no routing, because 03 and 05 already score compliance 1 with a critical flag and the others say the call is recorded), `gemini-3.5-flash-lite`, 3 runs per sample, 30 LLM calls (2.00 per analysis, so no retries). `04_injection` is blocked before any LLM call, so it has no scores. `02_pii_card`
 has no expected flag or routing label, so it shows `n/a` there. Runs 2 and 3 of each sample reuse
 the first transcript from the cache, so each WER value is one Whisper pass.
 
@@ -627,7 +632,7 @@ the first transcript from the cache, so each WER value is one Whisper pass.
 
 | | Area | Limitation | What limits the impact |
 |---|---|---|---|
-| 🔒 | PII redaction | Covers SSN, card, email and phone only. Names, addresses, dates of birth, account numbers and unusual formats (a 15-digit card split 4-4-4-3, many non-US phone formats) are not redacted, so they reach the LLM provider and the database | The demo banner asks people not to upload real calls |
+| 🔒 | PII redaction | Covers SSN, card, email and phone only. Names, addresses, dates of birth, account numbers and unusual formats (for example many non-US phone formats, or card digits grouped other than 4-4-4-4, 4-4-4-4-3, 4-4-4-3, 4-6-5 and 4-6-4) are not redacted, so they reach the LLM provider and the database | The demo banner asks people not to upload real calls |
 | 🛡️ | Injection check | English regex with 22 named patterns that are public in the code; paraphrases and other languages get through. A blocked call shows the matched pattern names, which also tells a tester which phrasing was caught | The transcript is passed as untrusted data in a delimited block. A phrasing that gets through can still change the dimension scores and flags, but not the weighting (computed in Python), and the model has no tools or other data to reach |
 | 🗣️ | Speaker labels | A heuristic (voice pitch, then phrases and pauses), not trained diarization; built for two-speaker calls | Falls back to text rules when the pitch gives no clear answer |
 | 🌐 | Language | English only: Whisper runs with `language="en"` | |

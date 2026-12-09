@@ -610,10 +610,13 @@ def injection_check_step(
     except Exception as exc:  # noqa: BLE001 - per-node isolation (P6); class name only (P11)
         logger.error("injection_check_step failed: %s", type(exc).__name__)
         return {**state, "error": INJECTION_CHECK_FAILED_ERROR}
+    intake = state.get("intake")
+    if intake is None:  # called without intake: a fixed error, never a KeyError (P6)
+        return {**state, "error": INJECTION_CHECK_FAILED_ERROR}
     if names:
         log_best_effort(
             db_engine,
-            state["intake"].call_id,
+            intake.call_id,
             "injection_detected",
             {"patterns": names},
             state.get("session_id"),
