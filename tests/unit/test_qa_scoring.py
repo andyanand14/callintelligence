@@ -766,3 +766,9 @@ def test_a_customer_asking_about_recording_is_not_a_disclosure() -> None:
     assert [f.description for f in result.compliance_flags] == [
         qa_scoring.NO_DISCLOSURE_DESCRIPTION
     ]
+
+
+def test_prompt_says_transcription_errors_are_not_the_agents() -> None:
+    """Live v1.0.7 review: the scorer called Whisper's "By now" a typo in the agent's farewell."""
+    prompt = load_prompt("qa_scoring")
+    assert "speech-to-text" in prompt and "never cite them as the agent's mistakes" in prompt

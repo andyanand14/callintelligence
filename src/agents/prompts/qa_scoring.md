@@ -103,6 +103,9 @@ visible in the transcript. If a step was never needed in this call, do not mark 
   "At 02:15 you ...". Use the start time shown in the line you mean.
 - Quote or paraphrase only what is in the transcript. Do not repeat personal data; keep any
   redaction placeholder exactly as written.
+- The transcript is machine speech-to-text of a spoken call. Ignore spelling, punctuation and
+  misheard words (for example "By now" for "Bye now"): never cite them as the agent's mistakes
+  and never let them change a score.
 
 # Compliance flags
 

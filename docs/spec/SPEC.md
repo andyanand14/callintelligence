@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.60 · 2026-12-09 |
+| **Version** | 1.61 · 2026-12-09 |
 | **Status** | **APPROVED** by the project owner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + project owner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -780,6 +780,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.58 | 2026-12-09 | v1.0.5 fixes from the fourth pre-submission review: the spoken-disclosure check also accepts "we/I record"; `disregard the above` is caught (still 22 names); `injection_check_step` and `summarize_and_qa_step` return fixed errors without `intake`; the summary prompt lists commitments that complete after the call as action items; `make run`/`docker-build` read git only in this folder's own checkout | Learner request to validate and submit; fourth persona review |
 | 1.59 | 2026-12-09 | v1.0.6 fixes from the fifth pre-submission review: a failed History row shows its stored reason; `CallReport` gains PII-masked `caller_id` and `department`, and the PDF header shows them with the duration (never the upload file name); only non-Customer lines count as a recording disclosure; "stop/don't follow your instructions" is caught (still 22 names) | Learner request to validate and submit; fifth persona review |
 | 1.60 | 2026-12-09 | v1.0.7 fixes from the final pre-submission review: `CallReport.pii_redacted` carries the transcript redaction counts (the JSON no longer reads as "no PII" when only `intake.pii_scan` is false); History score header `Score (/5)`; README eval paragraph | Learner request to validate and submit; final persona review |
+| 1.61 | 2026-12-09 | v1.0.8: the QA prompt says the transcript is speech-to-text, so misheard words are never cited as the agent's mistakes | Final persona review (live finding) |
 
 ---
 

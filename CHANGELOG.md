@@ -8,6 +8,14 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-09
+
+### Changed
+
+- The QA prompt says the transcript is machine speech-to-text: misheard words (for example
+  "By now" for "Bye now") are never cited as the agent's mistakes or allowed to change a score.
+  SPEC 1.61.
+
 ## [1.0.7] - 2026-12-09
 
 ### Changed
@@ -471,7 +479,8 @@ Milestone M0: foundation, live hello world, walking skeleton.
 - `pip install --require-hashes` for the runtime lock; the deploy scans the copied progress file before shipping.
 - Known, unreachable upstream CVEs are listed in `.pip-audit-ignore` and reviewed at every milestone.
 
-[Unreleased]: ../../compare/v1.0.7...HEAD
+[Unreleased]: ../../compare/v1.0.8...HEAD
+[1.0.8]: ../../compare/v1.0.7...v1.0.8
 [1.0.7]: ../../compare/v1.0.6...v1.0.7
 [1.0.6]: ../../compare/v1.0.5...v1.0.6
 [1.0.5]: ../../compare/v1.0.4...v1.0.5
