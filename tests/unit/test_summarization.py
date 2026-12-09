@@ -295,3 +295,8 @@ def test_log_line_reports_tokens_and_attempts(caplog: pytest.LogCaptureFixture) 
     assert "attempts=1" in line
     assert "in_tokens=7" in line
     assert "out_tokens=3" in line
+
+
+def test_summarize_step_without_intake_returns_a_fixed_error() -> None:
+    out = summarization.summarize_and_qa_step({"redacted": True}, config=_cfg())
+    assert out["error"] == summarization.GENERIC_ANALYSIS_ERROR

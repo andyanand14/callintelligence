@@ -142,6 +142,12 @@ def escalate_compliance(
 # v1.0.4: the model can miss a missing recording disclosure (seen live), and can pair a critical
 # flag with a compliance score above 1. Python checks both from the (redacted) transcript and the
 # flags; the added text is fixed and never quotes the call (P11).
+# What counts as a spoken disclosure: "recorded/recording", or the bare verb with a speaker
+# ("we record all calls", "I may record this call"). "your records" is not a disclosure.
+_SPOKEN_DISCLOSURE_RE = re.compile(
+    r"\brecord(?:ing|ed|ings)\b|\b(?:we|i)\s+(?:may\s+|will\s+|do\s+|might\s+)?record\b",
+    re.IGNORECASE,
+)
 NO_DISCLOSURE_DESCRIPTION: Final = "No recording disclosure was found in the call."
 _CAPPED_NOTE: Final = " (Python: capped at 2, no recording disclosure found in the call.)"
 _CRITICAL_NOTE: Final = " (Python: set to 1, a critical compliance flag was raised.)"
@@ -154,7 +160,7 @@ def enforce_compliance(
     out = list(flags)
     score = compliance.score  # type: ignore[attr-defined]
     note = ""
-    disclosed = any(_DISCLOSURE_RE.search(t) for t in segments_text)
+    disclosed = any(_SPOKEN_DISCLOSURE_RE.search(t) for t in segments_text)
     if not disclosed and not any(_DISCLOSURE_RE.search(f.description) for f in out):
         out.append(
             ComplianceFlag(

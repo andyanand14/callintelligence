@@ -249,3 +249,34 @@ def test_install_from_a_zip_unpacked_inside_another_repo_skips_hooks(tmp_path: P
         text=True,
     )
     assert hooks.stdout == ""
+
+
+def test_run_from_a_zip_inside_another_repo_shows_the_pyproject_version(tmp_path: Path) -> None:
+    """The enclosing repo's tags and commit must never end up in this app's footer."""
+    outer = tmp_path / "outer"
+    inner = outer / "callintelligence-main"
+    inner.mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CONFIG_GLOBAL"] = os.devnull  # no signing or hooks from the developer's config
+    subprocess.run(["git", "init", "-q", str(outer)], check=True, env=env)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+        cwd=outer,
+        check=True,
+        env=env,
+    )
+    subprocess.run(["git", "tag", "v9.9.9"], cwd=outer, check=True, env=env)
+    result = _run_outside_git(inner, "run", ceiling=tmp_path)
+    version = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(), re.M)
+    assert version and f"APP_VERSION=v{version.group(1)} GIT_SHA=unknown" in result.stdout
