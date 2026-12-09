@@ -357,8 +357,8 @@ def test_format_call_view_shows_masked_metadata_lines() -> None:
     )
     out = format_call_view(view)
     assert "- **PII detected:** caller_id" in out
-    assert "- **Caller ID (masked):** [REDACTED_SSN]" in out
-    assert "- **Department (masked):** Billing" in out
+    assert "- **Caller ID (PII-masked):** [REDACTED_SSN]" in out
+    assert "- **Department (PII-masked):** Billing" in out
     plain = PipelineResult(call_id="c2", status="completed", validation_passed=True)
     assert "- **PII detected:** none" in format_call_view(plain)
 
@@ -792,8 +792,8 @@ def test_format_call_view_keeps_m2_masked_metadata_lines() -> None:
         masked_department="billing",
     )
     text = format_call_view(view)
-    assert "- **Caller ID (masked):** [REDACTED_SSN]" in text
-    assert "- **Department (masked):** billing" in text
+    assert "- **Caller ID (PII-masked):** [REDACTED_SSN]" in text
+    assert "- **Department (PII-masked):** billing" in text
 
 
 # ---- M4 S5: summary and QA in the flow --------------------------------------------------

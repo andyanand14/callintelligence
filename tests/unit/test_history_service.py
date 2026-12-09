@@ -365,6 +365,8 @@ def test_open_call_no_flags_text(db_engine: Engine) -> None:
 
 
 def test_space_banner() -> None:
-    assert history.SPACE_BANNER == "Demo storage resets on restart."
+    assert history.SPACE_BANNER.startswith("Demo storage resets on restart.")
+    # The seeded rows come from the mock LLM; say so, so they are not read as live results.
+    assert "canned demo answers (mock LLM)" in history.SPACE_BANNER
     assert history.banner_for(_cfg("space")) == history.SPACE_BANNER
     assert history.banner_for(_cfg("local")) == ""

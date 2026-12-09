@@ -167,6 +167,8 @@ def generate_report_pdf(report: CallReport) -> bytes:
         _p("Call Quality Report", styles["Title"]),
         _p(f"Call ID: {report.call_id}", body),
         _p(f"Status: {report.status}", body),
+        _p(f"Analyzed: {report.created_at:%Y-%m-%d %H:%M} UTC", body),
+        _p(f"Processing time: {report.processing_seconds:.1f} s", body),
     ]
     if report.error:
         story.append(_p(f"Reason: {report.error}", body))

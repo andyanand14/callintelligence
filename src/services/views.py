@@ -159,9 +159,9 @@ def format_call_view(view: PipelineResult) -> str:
             f"- **PII detected:** {_metadata_pii(view)}",
         ]
         if view.masked_caller_id is not None:
-            lines.append(f"- **Caller ID (masked):** {view.masked_caller_id}")
+            lines.append(f"- **Caller ID (PII-masked):** {view.masked_caller_id}")
         if view.masked_department is not None:
-            lines.append(f"- **Department (masked):** {view.masked_department}")
+            lines.append(f"- **Department (PII-masked):** {view.masked_department}")
         if view.redaction_counts:
             counts = ", ".join(f"{k}: {v}" for k, v in sorted(view.redaction_counts.items()))
             lines.append(f"- **Redacted:** {counts}")

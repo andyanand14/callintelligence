@@ -116,3 +116,10 @@ def test_readme_has_evaluation_table() -> None:
     assert header in section
     rows = [ln for ln in section.splitlines() if re.match(r"\| 0\d_", ln)]
     assert len(rows) == 5
+
+
+def test_readme_status_version_matches_pyproject() -> None:
+    root = Path(__file__).resolve().parents[2]
+    version = re.search(r'^version = "([^"]+)"', (root / "pyproject.toml").read_text(), re.M)
+    readme = (root / "README.md").read_text()
+    assert version and f"Version {version.group(1)}." in readme

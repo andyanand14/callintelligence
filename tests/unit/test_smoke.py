@@ -544,7 +544,7 @@ GOOD_M2 = "\n".join(
         "- **Validation:** passed",
         "- **Format:** MP3",
         "- **PII detected:** caller_id",
-        "- **Caller ID (masked):** [REDACTED_SSN]",
+        "- **Caller ID (PII-masked):** [REDACTED_SSN]",
     ]
 )
 

@@ -213,3 +213,10 @@ def test_no_raw_pii_in_dashboard_or_history(db_engine: Engine) -> None:
     blob: Any = metrics + langsmith + json.dumps(rows)
     assert "jane.doe@example.com" not in blob and "123-45-6789" not in blob
     assert "[REDACTED_" in blob
+
+
+def test_space_metrics_say_the_seeded_rows_are_mock(db_engine: Engine) -> None:
+    space, _, _ = get_observability_dashboard(db_engine, "A", config=_cfg("space"))
+    local, _, _ = get_observability_dashboard(db_engine, None, config=_cfg())
+    assert "pre-loaded sample rows use canned demo answers (mock LLM)" in space
+    assert "mock LLM" not in local

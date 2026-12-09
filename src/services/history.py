@@ -26,7 +26,10 @@ logger = logging.getLogger(__name__)
 SPACE_ENV = "space"
 _NONE = "-"
 HISTORY_HEADERS = ["Time", "File", "Status", "Score", "Flags"]
-SPACE_BANNER = "Demo storage resets on restart."
+SPACE_BANNER = (
+    "Demo storage resets on restart. The six pre-loaded sample rows use canned demo answers"
+    " (mock LLM), not a live analysis; analyse a sample yourself for a real result."
+)
 _EMPTY_DETAIL: tuple[str, str, str, str | None, str | None] = ("", "", "", None, None)
 _TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
