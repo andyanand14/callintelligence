@@ -498,7 +498,7 @@ erDiagram
 
 ## UI, history and the public demo
 
-- **UI layer.** `ui/app_ui.py` builds the tabs (Analyze, All MP3 History, Observability, and Build
+- **UI layer.** `ui/app_ui.py` builds the tabs (Analyze Call, All MP3 History, Observability, and Build
   Progress when enabled); each tab module only wires components to a service function, so the UI
   holds no logic and never imports `agents` or `database`. Event handlers that are not part of the
   public API use `api_name=False`. The named endpoints are `/analyze`, `/history` and

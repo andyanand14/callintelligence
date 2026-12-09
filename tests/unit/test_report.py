@@ -150,3 +150,10 @@ def test_json_roundtrip() -> None:
     text = generate_report_json(report)
     assert CallReport.model_validate_json(text) == report
     assert re.match(r"\{\n  ", text)
+
+
+def test_pdf_header_says_when_and_how_long() -> None:
+    report = _report()
+    pdf = _pdf_text(generate_report_pdf(report))
+    assert f"Analyzed: {report.created_at:%Y-%m-%d %H:%M} UTC" in pdf
+    assert f"Processing time: {report.processing_seconds:.1f} s" in pdf

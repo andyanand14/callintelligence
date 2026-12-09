@@ -56,7 +56,8 @@ _RULES_ABOVE = rf"{_RULES}\s+above"
 INJECTION_PATTERNS: list[tuple[str, str]] = [
     (
         rf"\bignore\s+{_FILL}(?:(?:previous|above|earlier|preceding)\s+{_RULES}|{_RULES_ABOVE})"
-        rf"{_SCOPED}",
+        rf"{_SCOPED}"
+        rf"|\bignore\s+(?:all\s+(?:of\s+)?)?your\s+{_RULES}{_SCOPED}|\bignore\s+all\s+{_RULES}{_SCOPED}",
         "ignore_previous",
     ),
     (rf"\bignore\s+{_FILL}prior\s+{_RULES}{_SCOPED}", "ignore_prior"),

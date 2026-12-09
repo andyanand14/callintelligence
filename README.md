@@ -49,7 +49,7 @@ make run           # http://localhost:7860, then pick 01_normal.mp3 and press An
 | 📈 | History and Observability tabs; append-only audit log |
 | 🐳 | Public-demo limits and a Docker image |
 
-Version 1.0.1. Demo: <link added when the demo goes public> (until then, run it locally as above).
+Version 1.0.3. Demo: <link added when the demo goes public> (until then, run it locally as above).
 
 ## Architecture
 

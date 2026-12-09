@@ -197,7 +197,9 @@ def test_clean_clone_venv_uses_a_supported_python() -> None:
     assert "$(BOOT_PY) -m venv .venv" in recipe and "python3 -m venv" not in recipe
 
 
-def _run_outside_git(tmp_path: Path, target: str) -> subprocess.CompletedProcess[str]:
+def _run_outside_git(
+    tmp_path: Path, target: str, ceiling: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run a target from a copy of the files a downloaded ZIP has, with no .git (PY stubbed)."""
     for name in ("Makefile", ".pre-commit-config.yaml", "scripts/version.sh"):
         dest = tmp_path / name
@@ -205,7 +207,7 @@ def _run_outside_git(tmp_path: Path, target: str) -> subprocess.CompletedProcess
         dest.write_bytes((ROOT / name).read_bytes())
     (tmp_path / "scripts/version.sh").chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env["GIT_CEILING_DIRECTORIES"] = str(tmp_path.parent)
+    env["GIT_CEILING_DIRECTORIES"] = str(ceiling or tmp_path.parent)
     stub = tmp_path / "py.sh"  # stands in for python: prints the version env it was given
     stub.write_text('#!/bin/sh\necho "APP_VERSION=$APP_VERSION GIT_SHA=$GIT_SHA"\n')
     stub.chmod(0o755)
@@ -225,3 +227,23 @@ def test_run_from_a_zip_without_git_prints_no_git_error(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "fatal" not in result.stderr
     assert "APP_VERSION=dev GIT_SHA=unknown" in result.stdout
+
+
+def test_install_from_a_zip_unpacked_inside_another_repo_skips_hooks(tmp_path: Path) -> None:
+    """Only this folder's own checkout gets hooks; never an enclosing repo's config."""
+    outer = tmp_path / "outer"
+    inner = outer / "callintelligence-main"
+    inner.mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init", "-q", str(outer)], check=True, env=env)
+    result = _run_outside_git(inner, "install", ceiling=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "skipping pre-commit install" in result.stdout
+    hooks = subprocess.run(
+        ["git", "config", "--local", "--get", "core.hooksPath"],
+        cwd=outer,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert hooks.stdout == ""

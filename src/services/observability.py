@@ -12,7 +12,7 @@ from sqlalchemy import Engine, func, select
 from src.database.connection import session_scope
 from src.database.models import AuditLogEntry, CallRecord
 from src.graph.state import QAScoreResult
-from src.services.history import viewer_filter
+from src.services.history import SPACE_ENV, viewer_filter
 from src.utils.config import Config
 from src.utils.pii_patterns import mask_pii
 
@@ -39,6 +39,12 @@ def _langsmith_md(config: Config) -> str:
         return "LangSmith tracing: disabled"
     link = f"{config.langsmith_ui_url.rstrip('/')}/projects"
     return f"LangSmith tracing: enabled — project [`{config.langchain_project}`]({link})"
+
+
+SEEDED_NOTE = (
+    "_On the demo Space, the six pre-loaded sample rows use canned demo answers (mock LLM),"
+    " so they are counted here but are not live analyses._"
+)
 
 
 def get_observability_dashboard(
@@ -84,5 +90,6 @@ def get_observability_dashboard(
             f"- **Compliance flags:** {flag_total}",
             f"- **Audit events:** {audit_total}",
         ]
+        + ([SEEDED_NOTE] if config.app_env == SPACE_ENV else [])
     )
     return metrics_md, _langsmith_md(config), rows

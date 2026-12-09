@@ -8,6 +8,30 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-08
+
+Fixes from the second pre-submission review.
+
+### Fixed
+
+- Injection: a bare "ignore all instructions" or "ignore your instructions" is now caught by
+  `ignore_previous` (still 22 named patterns); benign "ignore all the instructions on the box"
+  still passes.
+- `make install` installs the pre-commit hooks only when this folder is its own git checkout, so
+  a ZIP unpacked inside another repository never changes that repository's hooks.
+- The README status line shows the released version, and a test keeps it equal to
+  `pyproject.toml`.
+
+### Changed
+
+- On the demo Space, the History banner and the Observability metrics say that the six
+  pre-loaded sample rows use canned demo answers (mock LLM), not live analyses.
+- The PDF report header shows when the call was analysed and the processing time.
+- The status lines read "Caller ID (PII-masked)" and "Department (PII-masked)": only PII
+  patterns are masked, other text is shown as typed.
+- SPEC 1.56: REQ-SEC-02 states redactor version 6; the course's own file names are listed with
+  the project's equivalents.
+
 ## [1.0.2] - 2026-12-08
 
 Fixes from the pre-submission review: a live card-redaction gap, the install from a downloaded
@@ -367,7 +391,8 @@ Milestone M0: foundation, live hello world, walking skeleton.
 - `pip install --require-hashes` for the runtime lock; the deploy scans the copied progress file before shipping.
 - Known, unreachable upstream CVEs are listed in `.pip-audit-ignore` and reviewed at every milestone.
 
-[Unreleased]: ../../compare/v1.0.2...HEAD
+[Unreleased]: ../../compare/v1.0.3...HEAD
+[1.0.3]: ../../compare/v1.0.2...v1.0.3
 [1.0.2]: ../../compare/v1.0.1...v1.0.2
 [1.0.1]: ../../compare/v1.0.0...v1.0.1
 [1.0.0]: ../../compare/v0.9.0...v1.0.0

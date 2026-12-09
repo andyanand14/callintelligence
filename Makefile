@@ -13,7 +13,7 @@ help: ## Show this help
 install: ## Install the hashed lock, then the package with dev extras and pre-commit hooks
 	$(PY) -m pip install --require-hashes -r requirements.lock
 	$(PY) -m pip install --prefer-binary -e ".[dev]"
-	@if [ -f .pre-commit-config.yaml ] && git rev-parse --git-dir >/dev/null 2>&1; then \
+	@if [ -f .pre-commit-config.yaml ] && [ -e .git ]; then \
 		git config --local core.hooksPath .git/hooks; \
 		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0= $(PY) -m pre_commit install; \
 	else echo "not a git checkout (for example a downloaded ZIP), skipping pre-commit install"; fi
