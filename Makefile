@@ -13,10 +13,10 @@ help: ## Show this help
 install: ## Install the hashed lock, then the package with dev extras and pre-commit hooks
 	$(PY) -m pip install --require-hashes -r requirements.lock
 	$(PY) -m pip install --prefer-binary -e ".[dev]"
-	@if [ -f .pre-commit-config.yaml ]; then \
+	@if [ -f .pre-commit-config.yaml ] && git rev-parse --git-dir >/dev/null 2>&1; then \
 		git config --local core.hooksPath .git/hooks; \
 		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0= $(PY) -m pre_commit install; \
-	else echo "no .pre-commit-config.yaml yet, skipping pre-commit install"; fi
+	else echo "not a git checkout (for example a downloaded ZIP), skipping pre-commit install"; fi
 
 test: ## Unit and security tests
 	$(PY) -m pytest $(UNIT_SUITES)
@@ -37,7 +37,8 @@ format: ## Auto-format and fix
 
 run: ## Run the app on http://localhost:7860
 	@rm -f BUILD_INFO  # a stale file from docker-build would win over the env vars below
-	APP_VERSION=$$(scripts/version.sh) GIT_SHA=$$(scripts/version.sh --sha) $(PY) app.py
+	APP_VERSION=$$(scripts/version.sh 2>/dev/null || echo dev) \
+	GIT_SHA=$$(scripts/version.sh --sha 2>/dev/null || echo unknown) $(PY) app.py
 
 clean: ## Remove caches and build artefacts
 	rm -rf BUILD_INFO .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov build dist *.egg-info src/*.egg-info mutants
@@ -54,7 +55,8 @@ check-models: ## One tiny call per provider with a key (manual, uses your key)
 	$(PY) scripts/eval.py --check-models
 
 docker-build: ## Build the image
-	printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$$(scripts/version.sh)" "$$(scripts/version.sh --sha)" > BUILD_INFO
+	printf 'APP_VERSION=%s\nGIT_SHA=%s\n' "$$(scripts/version.sh 2>/dev/null || echo dev)" \
+		"$$(scripts/version.sh --sha 2>/dev/null || echo unknown)" > BUILD_INFO
 	docker build -t callintelligence:local .
 
 docker-run: ## Run the image on :7860 (call records persist in the callintelligence-data volume)

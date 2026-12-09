@@ -564,7 +564,8 @@ def test_cache_hit_keeps_redaction_counts_and_audit_consistent(
     assert json.loads(rows[0])["counts"] == json.loads(rows[1])["counts"] == first.redaction_counts
     text = format_call_view(second)
     assert "- **Redacted:** EMAIL: 1, SSN: 1" in text
-    assert "metadata" in text.split("PII detected:**")[1].splitlines()[0]
+    line = text.split("PII detected:**")[1].splitlines()[0]
+    assert "none in the filename or caller fields" in line and "Redacted" in line
     assert RAW_SSN not in text and RAW_EMAIL not in text
 
 

@@ -8,23 +8,47 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-08
+
+Fixes from the pre-submission review: a live card-redaction gap, the install from a downloaded
+ZIP, and names that differed from the course brief; plus the docs work since 1.0.1.
+
+### Fixed
+
+- PII: a card that Whisper writes with a thousands comma in its first group
+  (`4,111 1111 1111 1111`, or a repeated lead `4,4111 …`) is now redacted whole; before, one digit
+  could stay visible. The redactor version is bumped, so cached transcripts are rebuilt.
+- Injection: ChatML special tokens (`<|im_start|>`, `<|system|>`) and a bare "disregard your
+  instructions" are now caught, inside the existing `llama_system_tag` and `disregard_prior`
+  patterns (still 22 named patterns).
+- Transcript cleaning collapses punctuated runaway repeats ("Thank you. Thank you. Thank you.");
+  numbers are still left intact for the redactor. The transcript version is bumped.
+- `make install` works from a downloaded ZIP (no `.git`): it skips the pre-commit hooks instead of
+  failing, and `make run` shows `dev` in the footer without git errors.
+- A graph invoked without `audio_input` now ends at the error node instead of raising.
+- The Layers and LLM-retry diagrams in `docs/architecture.md` render on GitHub.
+
 ### Changed
 
+- The first tab is named **Analyze Call**, and the audit table columns are Timestamp, Call ID,
+  Action, Details, as in the course brief.
+- When only the transcript had PII, the status line says "PII detected: none in the filename or
+  caller fields (transcript: see Redacted)".
+- History downloads use the same `_call_<call_id>` file names as the Analyze Call tab.
+- The eval metric is named "Flag accuracy" (it counts correct flags and correct no-flags).
+- README: steps for a downloaded ZIP, `python app.py`, the seven stages mapped to the graph nodes,
+  the Whisper decoding defaults and the SHA-256 cache key. The pre-commit public-check hook runs
+  `make public-check`.
 - The Docker base image digest was updated (Dependabot).
 - `make eval` reports say how they were made, that later runs reuse the cached transcript, and why
   `02_pii_card` shows `n/a`; the drift table names its last column.
 - Docs review: the README adds a quick start, an evidence map, limitations and troubleshooting;
   the docs now match the code on gate order, `make smoke` defaults, mutation scope, endpoint list
   and the request body cap.
-
 - Docs are easier to scan: colour-coded Mermaid diagrams with the LLM step highlighted (pipeline,
   a "which path is mine" chooser, the Analyze request sequence, the raw-versus-redacted data
   boundary, call status and the database tables), GitHub callouts for tips and warnings, icons,
   badges, and tables for limitations and troubleshooting. Eval verdicts show ✅ or ❌.
-
-### Fixed
-
-- The Layers and LLM-retry diagrams in `docs/architecture.md` render on GitHub.
 
 ## [1.0.1] - 2026-12-05
 
@@ -343,7 +367,8 @@ Milestone M0: foundation, live hello world, walking skeleton.
 - `pip install --require-hashes` for the runtime lock; the deploy scans the copied progress file before shipping.
 - Known, unreachable upstream CVEs are listed in `.pip-audit-ignore` and reviewed at every milestone.
 
-[Unreleased]: ../../compare/v1.0.1...HEAD
+[Unreleased]: ../../compare/v1.0.2...HEAD
+[1.0.2]: ../../compare/v1.0.1...v1.0.2
 [1.0.1]: ../../compare/v1.0.0...v1.0.1
 [1.0.0]: ../../compare/v0.9.0...v1.0.0
 [0.9.0]: ../../compare/v0.6.0...v0.9.0

@@ -68,13 +68,19 @@ _CARD_GROUPED = "|".join(
     f"{_SEP}?".join(f"\\d{{{size}}}" for size in layout) for layout in _CARD_LAYOUTS
 )
 
+# Whisper sometimes writes the first digits of a spoken card with a thousands comma:
+# "4,111 1111 1111 1111" (1-3 + 3 + 4 + 4 + 4) or a repeated lead "4,4111 1111 1111 1111".
+# The comma lead is taken into the match so no card digit survives redaction.
+_CARD_COMMA_LEAD = rf"\d{{1,3}}, ?(?:\d{{3}}(?:{_SEP}\d{{4}}){{3}}|(?:{_CARD_GROUPED}))"
+
 PII_PATTERNS: dict[str, re.Pattern[str]] = {
     "SSN": re.compile(
         rf"(?<!\d)(?:\d{{3}}{_SEP}\d{{2}}{_SEP}\d{{4,5}}|(?:{_SSN_CONTEXT})\d{{9}})(?!\d)",
         re.IGNORECASE,
     ),
     "CREDIT_CARD": re.compile(
-        rf"(?<!\d)(?:{_CARD_GROUPED}|\d{{13,}}|(?<!\d,)\d{{1,3}}(?:,\d{{3}}){{4,}}(?!,\d))(?!\d)"
+        rf"(?<!\d)(?:{_CARD_COMMA_LEAD}|{_CARD_GROUPED}|\d{{13,}}"
+        rf"|(?<!\d,)\d{{1,3}}(?:,\d{{3}}){{4,}}(?!,\d))(?!\d)"
     ),
     "EMAIL": re.compile(
         # The lookbehind starts a match only at the start of a run of address characters, so a

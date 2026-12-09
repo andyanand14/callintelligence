@@ -153,7 +153,8 @@ _FOOTER_RE = re.compile(
     re.IGNORECASE,
 )
 # A 1-4 word phrase repeated 3+ times in a row collapses to one; two repeats stay.
-_REPEAT_RE = re.compile(r"\b((?:[\w']+[ ,]+){0,3}[\w']+)(?:[ ,]+\1\b){2,}", re.IGNORECASE)
+# Separators include sentence punctuation: Whisper's runaway tails look like "Thank you. Thank you."
+_REPEAT_RE = re.compile(r"\b((?:[\w']+[ ,]+){0,3}[\w']+)(?:[ ,.!?]+\1\b){2,}", re.IGNORECASE)
 # P1: cleaning runs before redaction, so numbers must reach the redactor intact.
 # "4111 1111 1111 1111" or "one one one one" must never collapse to a shorter run.
 _NUMERIC_RE = re.compile(r"\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b", re.I)
@@ -198,7 +199,7 @@ GAP_SWITCH_SECONDS = 1.2
 DEFAULT_LONG_SEGMENT_SECONDS = 4.0
 _SHORT_REPLY_MAX_WORDS = 3
 # Bump when cleaning or speaker labelling changes what a cached transcript would contain.
-TRANSCRIPT_VERSION = "2"
+TRANSCRIPT_VERSION = "3"
 PITCH_RATIO_MIN = 1.25  # two voices count as distinct when their median pitches differ by 25%
 _MIN_PITCHED_SEGMENTS = 4  # and each voice has at least two segments with a pitch
 _PITCH_SAMPLE_RATE = 16000

@@ -112,4 +112,4 @@ def test_empty_table_hint_hidden_once_a_row_has_data(rows: list[list[object]]) -
 
 def test_empty_hints_point_to_the_analyze_tab() -> None:
     for hint in (views.HISTORY_EMPTY_HINT, views.EVENTS_EMPTY_HINT):
-        assert "Analyze tab" in hint
+        assert "Analyze Call tab" in hint

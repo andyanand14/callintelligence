@@ -28,14 +28,14 @@ INJECTION_NOTE = (
     "The transcript is withheld because the call stopped before PII redaction."
 )
 HISTORY_EMPTY_HINT = (
-    "No calls yet — analyse one on the Analyze tab (all audio formats appear here)."
+    "No calls yet — analyse one on the Analyze Call tab (all audio formats appear here)."
 )
-EVENTS_EMPTY_HINT = "No events yet — analyse a call on the Analyze tab, then refresh."
+EVENTS_EMPTY_HINT = "No events yet — analyse a call on the Analyze Call tab, then refresh."
 
 
 @dataclass(frozen=True)
 class AudioView:
-    """What the Analyze tab shows for one audio file (SPEC §5)."""
+    """What the Analyze Call tab shows for one audio file (SPEC §5)."""
 
     format: str | None = None
     duration_seconds: float | None = None
@@ -46,7 +46,7 @@ class AudioView:
 
 @dataclass(frozen=True)
 class IntakeView:
-    """What the Analyze tab shows after intake. Metadata is masked; never raw (P11)."""
+    """What the Analyze Call tab shows after intake. Metadata is masked; never raw (P11)."""
 
     call_id: str | None = None
     validation_passed: bool = False
@@ -116,7 +116,9 @@ def _metadata_pii(view: PipelineResult) -> str:
     redactions are the separate `Redacted` line, so say so when the two differ."""
     if view.pii_fields:
         return ", ".join(view.pii_fields)
-    return "none (metadata; see Redacted)" if view.redaction_counts else "none"
+    if view.redaction_counts:
+        return "none in the filename or caller fields (transcript: see Redacted)"
+    return "none"
 
 
 def _failed_lines(view: PipelineResult) -> list[str]:

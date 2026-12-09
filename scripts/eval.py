@@ -609,7 +609,7 @@ def render_report(result: EvalResult, *, day: str, previous: Mapping[str, float]
     precision = flag_precision(runs)
     rows = precision[0]
     lines += _metric_section(
-        "Flag precision",
+        "Flag accuracy",
         "03 and 05 must flag high or critical (the model's own output); 01 and 06 must not. A "
         "correct no-flag counts too, so this is accuracy over the four labelled samples.",
         precision,

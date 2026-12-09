@@ -312,6 +312,10 @@ def test_graded_defaults_constant_is_immutable() -> None:
         ("♪ la la ♪ hello", "la la hello"),
         ("yes yes yes yes I do", "yes I do"),
         ("thank you thank you thank you", "thank you"),
+        ("Thank you. Thank you. Thank you. Thank you.", "Thank you."),
+        ("Bye. Bye. Bye.", "Bye."),
+        ("No. No. I said no.", "No. No. I said no."),
+        ("4111. 4111. 4111.", "4111. 4111. 4111."),
         ("I am   fine\n today", "I am fine today"),
         ("very very good", "very very good"),
         ("Hello, I need help with my bill.", "Hello, I need help with my bill."),
@@ -528,3 +532,8 @@ def test_run_passes_pitches_to_the_diarizer(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(tr, "_segment_pitches", lambda path, segments: [210, 120, 205, 118])
     result = tr.run_transcription(intake(), None, config=cfg())
     assert [s.speaker for s in result.segments] == ["Agent", "Customer", "Agent", "Customer"]
+
+
+def test_transcript_version_bumped_for_punctuated_repeats() -> None:
+    # 3: punctuated runaway repeats collapse, so cached cleaned text must be rebuilt.
+    assert tr.TRANSCRIPT_VERSION == "3"

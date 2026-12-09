@@ -127,7 +127,7 @@ formats nothing itself and never touches the file bytes.
   gate, the MP3/FLAC/M4A container headers at intake, and the decoded length just before
   Whisper runs (`AudioTooLongError`, same message).
 - `services/pipeline.analyze_audio` validates, extracts, and returns an `AudioView` (the properties
-  or one error message); it never raises. The Analyze tab uses it for the "est. ~N s" message
+  or one error message); it never raises. The Analyze Call tab uses it for the "est. ~N s" message
   shown while a call runs.
 - `scripts/smoke.py --milestone M1` (and every later milestone, each including the earlier checks)
   exercises this path live through the Gradio API.
@@ -148,7 +148,7 @@ formats nothing itself and never touches the file bytes.
 - `intake_step` is the graph node wrapper: it also replaces PII in the metadata fields of
   `audio_input` with `[REDACTED_<TYPE>]` placeholders, so later stages and the UI see only the masked
   text (P1, P11).
-- `services/pipeline.process_call` turns the intake part of the final state into the Analyze tab's
+- `services/pipeline.process_call` turns the intake part of the final state into the Analyze Call tab's
   call ID, audio properties and masked metadata through `_build_intake_view`, and deletes the
   upload's temp file in `finally`, even on error (REQ-SEC-04). That delete never raises and logs
   the exception class only.
@@ -158,7 +158,7 @@ formats nothing itself and never touches the file bytes.
 ## Transcription and security stages
 
 `services/pipeline.process_call` runs this flow through the compiled graph (see [The pipeline graph](#the-pipeline-graph)) and never raises: intake, then three steps from `agents/transcription.py` in order, and
-`agents/report.error_step` after the first failure. The Analyze tab calls it and renders
+`agents/report.error_step` after the first failure. The Analyze Call tab calls it and renders
 `format_call_view`; the transcript box and the status Markdown are outputs of one `/analyze`
 endpoint (`api_name="analyze"`).
 
@@ -273,7 +273,7 @@ call's audit actions. `scripts/smoke.py --milestone M3` checks the path live (se
 `agents/summarization.summarize_and_qa_step` runs after `pii_redact_step` and produces two results
 from the redacted transcript: first the summary, then the QA score. `services/pipeline.process_call`
 runs it inside the graph, and `format_call_view` plus the `summary_md` and `qa_md` fields feed the
-Analyze tab's first four outputs (transcript, status, summary, QA) from the same `/analyze` endpoint.
+Analyze Call tab's first four outputs (transcript, status, summary, QA) from the same `/analyze` endpoint.
 
 ```mermaid
 flowchart LR
@@ -504,7 +504,7 @@ erDiagram
   public API use `api_name=False`. The named endpoints are `/analyze`, `/history` and
   `/observability` (the last two read-only and viewer-filtered); the smoke script drives all three.
 - **Header.** `views.intro_markdown(config)` puts a header above the tabs: what the demo produces
-  and its limits, read from the same config the validators use. On the Analyze tab, alerts (a
+  and its limits, read from the same config the validators use. On the Analyze Call tab, alerts (a
   critical flag, a low-quality transcript) come first in the status area, and an injection block
   is explained in plain words with the pattern names in code format. Empty tables show a hint.
 - **Read services.** `services/history.py` and `services/observability.py` read `call_records` and
@@ -541,7 +541,7 @@ erDiagram
 - **History detail.** Selecting a row fills five outputs: transcript, summary, QA, PDF and JSON.
   The transcript is speaker-labelled, rebuilt from the stored redacted segments.
   The compliance flags (with severity icons) are part of the QA Markdown from `format_qa`, the same
-  text the Analyze tab shows, so they appear once.
+  text the Analyze Call tab shows, so they appear once.
 
 ## Release checks
 

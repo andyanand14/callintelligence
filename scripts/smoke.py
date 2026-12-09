@@ -243,7 +243,7 @@ def ensure_private_space(api: HfApi, space_id: str, *, allow_public: bool = Fals
 # --- checks -------------------------------------------------------------------------------------
 
 
-CORE_TABS = ("Analyze", "All MP3 History", "Observability")
+CORE_TABS = ("Analyze Call", "All MP3 History", "Observability")
 PROGRESS_TAB = "Build Progress"
 
 
@@ -980,7 +980,9 @@ def _banner_problems(client: httpx.Client, url: str, token: str | None) -> list[
     except (ValueError, TypeError, AttributeError, KeyError):
         return ["/config is not valid Gradio config JSON"]
     # The History tab carries its own storage banner (SPEC §12.2); REQ-SEC-06's is on Analyze.
-    return [] if DEMO_BANNER in tabs.get("Analyze", "") else ["demo banner missing in Analyze tab"]
+    if DEMO_BANNER in tabs.get("Analyze Call", ""):
+        return []
+    return ["demo banner missing in Analyze Call tab"]
 
 
 def _wait_for_seed(api: Any) -> list[list[Any]]:

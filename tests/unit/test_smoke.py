@@ -44,7 +44,7 @@ def _config(label: str, escaped: bool = False) -> str:
 
 def _tabs_config(
     label: str = "v0.0.0-abc+abc",
-    tabs: tuple[str, ...] = ("Analyze", "All MP3 History", "Observability", "Build Progress"),
+    tabs: tuple[str, ...] = ("Analyze Call", "All MP3 History", "Observability", "Build Progress"),
     progress_text: str = "| M0 Foundation | 🟡 |",
 ) -> str:
     components: list[dict] = [{"id": 0, "type": "column", "props": {}}]
@@ -496,13 +496,13 @@ def test_progress_tab_expected_defaults_to_absent_like_the_app() -> None:
 
 def test_missing_core_tab_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
-    body = _tabs_config(tabs=("Analyze", "Observability", "Build Progress"))
+    body = _tabs_config(tabs=("Analyze Call", "Observability", "Build Progress"))
     assert _main(monkeypatch, body) == 4
 
 
 def test_missing_progress_tab_exit_4(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SHOW_PROGRESS_TAB", "true")
-    body = _tabs_config(tabs=("Analyze", "All MP3 History", "Observability"))
+    body = _tabs_config(tabs=("Analyze Call", "All MP3 History", "Observability"))
     assert _main(monkeypatch, body) == 4
 
 
@@ -513,7 +513,7 @@ def test_progress_tab_without_m0_exit_4(monkeypatch: pytest.MonkeyPatch) -> None
 
 @pytest.mark.parametrize("raw", ["false", "0", "No"])
 def test_progress_tab_off_asserts_absent(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
-    absent = _tabs_config(tabs=("Analyze", "All MP3 History", "Observability"))
+    absent = _tabs_config(tabs=("Analyze Call", "All MP3 History", "Observability"))
     assert _main(monkeypatch, absent, tab=raw) == 0
     assert _main(monkeypatch, _tabs_config(), tab=raw) == 4
 
@@ -1620,7 +1620,7 @@ M6_JOURNEYS = (*JOURNEY_FILES, "05_critical_violation.mp3")
 
 
 def _space_config(banner: bool = True) -> str:
-    """The tab shell with the demo banner in the Analyze tab."""
+    """The tab shell with the demo banner in the Analyze Call tab."""
     cfg = json.loads(_tabs_config())
     texts = [
         c for c in cfg["components"] if c["type"] == "markdown" and "elem_id" not in c["props"]

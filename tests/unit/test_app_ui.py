@@ -45,13 +45,14 @@ def test_delete_cache_is_set_from_config() -> None:
 
 def test_all_four_tabs_when_progress_shown() -> None:
     demo = build_demo(INFO, _cfg(True))
-    assert _tab_labels(demo) == ["Analyze", "All MP3 History", "Observability", "Build Progress"]
+    labels = ["Analyze Call", "All MP3 History", "Observability", "Build Progress"]
+    assert _tab_labels(demo) == labels
 
 
 def test_progress_tab_hidden_when_disabled() -> None:
     demo = build_demo(INFO, _cfg(False))
     assert "Build Progress" not in _tab_labels(demo)
-    assert _tab_labels(demo) == ["Analyze", "All MP3 History", "Observability"]
+    assert _tab_labels(demo) == ["Analyze Call", "All MP3 History", "Observability"]
 
 
 @pytest.mark.parametrize("show", [True, False])
