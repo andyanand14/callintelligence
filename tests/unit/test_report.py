@@ -157,3 +157,42 @@ def test_pdf_header_says_when_and_how_long() -> None:
     pdf = _pdf_text(generate_report_pdf(report))
     assert f"Analyzed: {report.created_at:%Y-%m-%d %H:%M} UTC" in pdf
     assert f"Processing time: {report.processing_seconds:.1f} s" in pdf
+
+
+def test_report_carries_masked_caller_and_department_but_never_the_file_name() -> None:
+    """A saved PDF or JSON can be tied back to its call; only masked values (P11)."""
+    from src.graph.state import AudioInput
+
+    audio = AudioInput(
+        audio_data=b"x",
+        filename="call 123-45-6789.mp3",
+        caller_id="QA-TEST-1",
+        department="Billing jane@example.com",
+    )
+    report = _report(audio_input=audio)
+    assert report.caller_id == "QA-TEST-1"
+    assert report.department == "Billing [REDACTED_EMAIL]"
+    pdf = _pdf_text(generate_report_pdf(report))
+    assert ".mp3" not in pdf and ".mp3" not in generate_report_json(report)
+    assert "Caller ID: QA-TEST-1" in pdf and "Department: Billing [REDACTED_EMAIL]" in pdf
+    assert "123-45-6789" not in pdf and "jane@example.com" not in pdf
+    assert '"caller_id":"QA-TEST-1"' in generate_report_json(report).replace(" ", "")
+
+
+def test_pdf_shows_duration_and_leaves_out_missing_metadata() -> None:
+    report = _report()
+    pdf = _pdf_text(generate_report_pdf(report))
+    assert "Caller ID:" not in pdf and "Department:" not in pdf
+    props = report.intake.properties
+    if props is not None:
+        seconds = int(props.duration_seconds)
+        assert f"Duration: {seconds // 60:02d}:{seconds % 60:02d}" in pdf
+
+
+def test_pdf_header_without_audio_properties_has_no_duration() -> None:
+    """A failed intake has no audio properties, so the header has no duration line."""
+    bad = _intake().model_copy(
+        update={"validation_passed": False, "validation_error": "Unsupported", "properties": None}
+    )
+    report = _report(intake=bad, status="failed", error="Unsupported", redacted=False)
+    assert "Duration:" not in _pdf_text(generate_report_pdf(report))

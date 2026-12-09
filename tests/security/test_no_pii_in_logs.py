@@ -37,11 +37,11 @@ def _assert_clean(text: str) -> None:
 # The last card group counts when standalone or chained by hyphens to other 4-digit groups or
 # `[REDACTED_*]` labels, so timings (0.004242...), hex IDs and UUID groups don't match.
 _GROUP = r"(?:\d{4}|\[REDACTED_\w+\])"
-_CARD_FRAGMENT = re.compile(rf"(?<![\w.-])(?:{_GROUP}-)*4242(?:-{_GROUP})*(?![\w-])")
 
 
-def _has_card_fragment(text: str) -> bool:
-    return _CARD_FRAGMENT.search(text) is not None
+def _has_card_fragment(text: str, digits: str = "4242") -> bool:
+    pattern = rf"(?<![\w.-])(?:{_GROUP}-)*{digits}(?:-{_GROUP})*(?![\w-])"
+    return re.search(pattern, text) is not None
 
 
 def test_card_fragment_check_ignores_timings_and_ids_but_catches_leaks() -> None:
@@ -50,6 +50,13 @@ def test_card_fragment_check_ignores_timings_and_ids_but_catches_leaks() -> None
     assert not _has_card_fragment("call_id=1f3a4242-0000 session=ab4242cd")
     assert _has_card_fragment("card 4242 ends")
     assert _has_card_fragment("last four: 4242.")
+
+
+def test_card_lead_check_ignores_timings_and_ids_but_catches_leaks() -> None:
+    # Regression (v1.0.6): the bare "4111" check failed when a run id or a timing held "4111".
+    assert not _has_card_fragment("timings={'llm_qa': 0.0411179}", "4111")
+    assert not _has_card_fragment("run_id=1f3a4111-0000 trace=ab4111cd", "4111")
+    assert _has_card_fragment("card 4111 1111", "4111")
 
 
 @pytest.mark.parametrize(
@@ -373,7 +380,7 @@ def test_no_pii_in_traces(
     assert "[REDACTED_SSN]" in dump
     _assert_clean(dump)
     assert not _has_card_fragment(dump)
-    assert "4111" not in dump
+    assert not _has_card_fragment(dump, "4111")
     assert not _run_names(posted_runs) & PRE_REDACTION_NODES
     assert "audio_data" not in dump
 

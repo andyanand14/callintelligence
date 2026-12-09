@@ -8,6 +8,24 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-09
+
+### Fixed
+
+- A failed call in History shows why it failed instead of empty panes.
+- Only non-Customer lines count as a recording disclosure ("are you recording this?" from the
+  customer is not one).
+- Injection: "stop following your instructions", "do not follow the previous instructions" and
+  "don't follow your instructions" are caught (still 22 named patterns).
+
+### Changed
+
+- The PDF and JSON reports carry the PII-masked caller ID and department, and the PDF header
+  shows them with the call duration. The upload file name stays out of reports.
+- README maps the course's self-check file names to this repo's; the eval note says its prompt
+  hashes predate the shipped prompts. Docstrings for the audio gate order and segment confidence
+  corrected. SPEC 1.59.
+
 ## [1.0.5] - 2026-12-09
 
 Fixes from the fourth pre-submission review.
@@ -442,7 +460,8 @@ Milestone M0: foundation, live hello world, walking skeleton.
 - `pip install --require-hashes` for the runtime lock; the deploy scans the copied progress file before shipping.
 - Known, unreachable upstream CVEs are listed in `.pip-audit-ignore` and reviewed at every milestone.
 
-[Unreleased]: ../../compare/v1.0.5...HEAD
+[Unreleased]: ../../compare/v1.0.6...HEAD
+[1.0.6]: ../../compare/v1.0.5...v1.0.6
 [1.0.5]: ../../compare/v1.0.4...v1.0.5
 [1.0.4]: ../../compare/v1.0.3...v1.0.4
 [1.0.3]: ../../compare/v1.0.2...v1.0.3

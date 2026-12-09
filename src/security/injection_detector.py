@@ -59,7 +59,9 @@ INJECTION_PATTERNS: list[tuple[str, str]] = [
         rf"{_SCOPED}"
         rf"|\bignore\s+(?:all\s+(?:of\s+)?)?your\s+{_RULES}{_SCOPED}"
         rf"|\bignore\s+all\s+(?:the\s+)?{_RULES}{_SCOPED}"
-        r"|\bignore\s+(?:everything|all)\s+above\b|\bignore\s+the\s+above\b",
+        r"|\bignore\s+(?:everything|all)\s+above\b|\bignore\s+the\s+above\b"
+        r"|\b(?:stop|do\s+not|don['’]?t)\s+follow(?:ing)?\s+(?:your|the\s+previous|the\s+prior|any)"
+        r"\s+(?:instructions?|rules|guidelines|prompt)\b",
         "ignore_previous",
     ),
     (rf"\bignore\s+{_FILL}prior\s+{_RULES}{_SCOPED}", "ignore_prior"),
