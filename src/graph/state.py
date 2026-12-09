@@ -209,6 +209,9 @@ class CallReport(BaseModel):
     # file name is never copied into a report: a name like "jane_doe.mp3" is not pattern-masked.
     caller_id: str | None = None
     department: str | None = None
+    # v1.0.7: what was redacted in the transcript, by type (counts only). `intake.pii_scan` covers
+    # only the upload metadata, so without this a JSON reader could think no PII was found.
+    pii_redacted: dict[str, int] = Field(default_factory=dict)
 
 
 class PipelineState(TypedDict, total=False):

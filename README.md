@@ -49,7 +49,7 @@ make run           # http://localhost:7860, then pick 01_normal.mp3 and press An
 | 📈 | History and Observability tabs; append-only audit log |
 | 🐳 | Public-demo limits and a Docker image |
 
-Version 1.0.6. Demo: <link added when the demo goes public> (until then, run it locally as above).
+Version 1.0.7. Demo: <link added when the demo goes public> (until then, run it locally as above).
 
 ## Architecture
 
@@ -625,9 +625,16 @@ latency, tokens and transcript word error rate (WER) against the sample scripts.
 Python fail-safe. "Score/flag consistent" counts how often the model's own answer gave a critical
 flag exactly when compliance was 1 (and only then); the fail-safe corrects the rest before routing.
 
-Run: 2026-12-04 (before v1.0.4's Python compliance checks and the later summary-prompt edits, so the prompt hashes in the report are older than the shipped prompts; on these samples they change no routing, because 03 and 05 already score compliance 1 with a critical flag and the others say the call is recorded), `gemini-3.5-flash-lite`, 3 runs per sample, 30 LLM calls (2.00 per analysis, so no retries). `04_injection` is blocked before any LLM call, so it has no scores. `02_pii_card`
-has no expected flag or routing label, so it shows `n/a` there. Runs 2 and 3 of each sample reuse
-the first transcript from the cache, so each WER value is one Whisper pass.
+Run: 2026-12-04, `gemini-3.5-flash-lite`, 3 runs per sample, 30 LLM calls (2.00 per analysis, so
+no retries). Runs 2 and 3 reuse the cached transcript, so each WER value is one Whisper pass.
+
+- `04_injection` is blocked before any LLM call, so it has no scores.
+- `02_pii_card` shows `n/a` for flags and routing because its script has no expected label. In all
+  three runs the model flagged it `critical` (the agent asks for the SSN to verify identity) and
+  it went to supervisor review.
+- The run predates v1.0.4's Python compliance checks and later summary-prompt edits, so its prompt
+  hashes are older than the shipped prompts. On these samples those changes alter no routing: 03
+  and 05 already score compliance 1 with a critical flag, and the others say the call is recorded.
 
 ## Limitations and trade-offs
 

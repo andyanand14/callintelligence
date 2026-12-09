@@ -8,6 +8,17 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-09
+
+### Changed
+
+- The report JSON carries `pii_redacted`, the transcript redaction counts by type, so a reader
+  of the downloaded file sees what was redacted (`intake.pii_scan` covers only the upload
+  metadata).
+- The History score column reads `Score (/5)`.
+- README: the eval paragraph is split into short points and explains the `n/a` for
+  `02_pii_card`. SPEC 1.60.
+
 ## [1.0.6] - 2026-12-09
 
 ### Fixed
@@ -460,7 +471,8 @@ Milestone M0: foundation, live hello world, walking skeleton.
 - `pip install --require-hashes` for the runtime lock; the deploy scans the copied progress file before shipping.
 - Known, unreachable upstream CVEs are listed in `.pip-audit-ignore` and reviewed at every milestone.
 
-[Unreleased]: ../../compare/v1.0.6...HEAD
+[Unreleased]: ../../compare/v1.0.7...HEAD
+[1.0.7]: ../../compare/v1.0.6...v1.0.7
 [1.0.6]: ../../compare/v1.0.5...v1.0.6
 [1.0.5]: ../../compare/v1.0.4...v1.0.5
 [1.0.4]: ../../compare/v1.0.3...v1.0.4

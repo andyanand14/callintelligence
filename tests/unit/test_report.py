@@ -196,3 +196,11 @@ def test_pdf_header_without_audio_properties_has_no_duration() -> None:
     )
     report = _report(intake=bad, status="failed", error="Unsupported", redacted=False)
     assert "Duration:" not in _pdf_text(generate_report_pdf(report))
+
+
+def test_report_json_carries_transcript_redaction_counts() -> None:
+    """The JSON says what was redacted; intake.pii_scan only covers the upload metadata."""
+    report = _report()
+    assert report.pii_redacted == {"SSN": 1}
+    assert json.loads(generate_report_json(report))["pii_redacted"] == {"SSN": 1}
+    assert _report(redacted=False).pii_redacted == {}

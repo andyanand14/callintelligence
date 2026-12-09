@@ -384,7 +384,7 @@ def test_history_tab_components() -> None:
     demo = build_demo(INFO, _cfg(False))
     table = _by_label(demo, "Past calls")
     assert type(table).__name__ == "Dataframe"
-    assert table.headers == ["Time", "File", "Status", "Score", "Flags"]
+    assert table.headers == ["Time", "File", "Status", "Score (/5)", "Flags"]
     assert table.interactive is False
     transcript = _by_label(demo, "Transcript (PII redacted, selected call)")
     assert transcript.lines == 15

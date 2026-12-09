@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 SPACE_ENV = "space"
 _NONE = "-"
-HISTORY_HEADERS = ["Time", "File", "Status", "Score", "Flags"]
+HISTORY_HEADERS = ["Time", "File", "Status", "Score (/5)", "Flags"]
 SPACE_BANNER = (
     "Demo storage resets on restart. The six pre-loaded sample rows use canned demo answers"
     " (mock LLM), not a live analysis; analyse a sample yourself for a real result. You see"

@@ -30,6 +30,7 @@ from src.database.connection import session_scope
 from src.database.models import CallRecord
 from src.graph.state import CallReport, CallStatus, PipelineState, QAScoreResult
 from src.security.audit import log_best_effort
+from src.security.pii_redactor import count_placeholders
 from src.utils.config import Config
 from src.utils.pii_patterns import find_pii_spans, mask_pii, replace_pii_spans
 
@@ -129,13 +130,15 @@ def compile_report(state: PipelineState) -> CallReport:
     started_at = state.get("started_at")
     seconds = 0.0 if started_at is None else max(time.monotonic() - started_at, 0.0)
     audio = state.get("audio_input")
+    transcript = state.get("transcription") if state.get("redacted") else None
     return CallReport(
+        pii_redacted=count_placeholders(transcript.full_text) if transcript else {},
         caller_id=_masked(audio.caller_id if audio else None),
         department=_masked(audio.department if audio else None),
         call_id=intake.call_id,
         status=state.get("status", "failed"),
         intake=intake.model_copy(update={"audio_path": None, "audio_hash": None}),
-        transcription=state.get("transcription") if state.get("redacted") else None,
+        transcription=transcript,
         summary=state.get("summary"),
         qa=state.get("qa_scores"),
         error=state.get("error"),

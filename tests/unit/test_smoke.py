@@ -1664,7 +1664,7 @@ class FakeM6Api(FakeM5Api):
         if api_name == "/history":
             self.history_calls += 1
             rows = [["t", f, "completed", "4.00", 0] for f, _ in self.world.visible(self.session)]
-            return {"headers": ["Time", "File", "Status", "Score", "Flags"], "data": rows}
+            return {"headers": ["Time", "File", "Status", "Score (/5)", "Flags"], "data": rows}
         if api_name == "/observability":
             seen = self.world.visible(self.session)
             total = len(seen) + self.observability_total_shift
