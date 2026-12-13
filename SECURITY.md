@@ -25,18 +25,12 @@ channel and contains **no details**.
 
 ## What to expect
 
-This is a small project; the maintainer (the repository owner) handles reports on a best-effort
-basis:
+This is a small personal project. Reports are read and handled on a
+best-effort basis, with **no guaranteed response or fix times**. Serious issues are looked at first.
 
-| Step | Target |
-|---|---|
-| Acknowledge the report | Within 7 days |
-| First assessment (valid or not, how serious) | Within 14 days |
-| Fix released | Serious issues first; we aim to fix and disclose within 90 days |
-
-- **Coordinated disclosure.** Please keep the details private until a fix is released or 90 days
-  have passed, whichever comes first. Confirmed issues are published as a GitHub Security Advisory
-  (with a CVE where one applies), and you are credited if you want to be.
+- **Coordinated disclosure.** Please keep the details private until a fix is released or the
+  maintainer agrees to disclosure. A confirmed issue may be published as a GitHub Security Advisory,
+  and you can be credited if you want to be.
 - **Safe harbour.** Good-faith research that follows this policy is authorised, and we will not
   pursue it: synthetic data only, no access to other people's data, and no disruption of the public demo.
 

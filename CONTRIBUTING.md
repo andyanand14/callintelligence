@@ -125,8 +125,8 @@ instruction file the project was built with (ignore the local files and workflow
   `gitleaks` checks must pass, the branch must be up to date with `main`, review comments must be
   resolved, and the maintainer must approve before it can merge. CI also runs a dependency audit
   (`audit`).
-- For a first-time contributor, CI starts after the maintainer approves the workflow run. Expect a
-  first response within a few days.
+- For a first-time contributor, CI starts after the maintainer approves the workflow run. Reviews
+  are best-effort, with no guaranteed response time.
 - When behaviour changes, update the README, [docs/requirements.md](docs/requirements.md) and
   [docs/architecture.md](docs/architecture.md) as needed, and add a line under **Unreleased** in
   [CHANGELOG.md](CHANGELOG.md).
