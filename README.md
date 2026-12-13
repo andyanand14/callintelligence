@@ -18,6 +18,7 @@ score computed in code, not by the model.
 | 🚀 [Setup](#setup) | 🧭 [How it works](#architecture) | 🔍 [Evidence](#where-to-find-the-evidence) | ⚙️ [Configuration](#configuration) | 🖥️ [Usage](#usage) |
 |---|---|---|---|---|
 | 🧪 [Tests](#tests) | 📊 [Evaluation](#evaluation) | ⚠️ [Limitations](#limitations-and-trade-offs) | 🛠️ [Troubleshooting](#troubleshooting) | 📋 [Requirements, contributing and security](#requirements-contributing-and-security) |
+
 **Try it in a few minutes** (no API key; needs network for the install and the first start, which
 downloads the Whisper model; uses canned model answers):
 

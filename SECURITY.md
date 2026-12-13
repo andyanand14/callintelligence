@@ -5,8 +5,8 @@ that data safe are very welcome.
 
 ## Supported versions
 
-Only the latest 1.0.x patch release gets security fixes. A report against an older version is checked on the latest release first. Fixes ship as the
-next patch release and are listed in [CHANGELOG.md](CHANGELOG.md).
+Only the latest 1.0.x patch release gets security fixes. A report against an older version is
+checked on the latest release first. Fixes ship as the next patch release and are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## How to report
 
@@ -38,8 +38,7 @@ basis:
   have passed, whichever comes first. Confirmed issues are published as a GitHub Security Advisory
   (with a CVE where one applies), and you are credited if you want to be.
 - **Safe harbour.** Good-faith research that follows this policy is authorised, and we will not
-  pursue it: synthetic data
-  only, no access to other people's data, and no disruption of the public demo.
+  pursue it: synthetic data only, no access to other people's data, and no disruption of the public demo.
 
 ## In scope
 
@@ -55,10 +54,9 @@ Problems that break a promise the product makes, for example:
   (`GRADIO_CACHE_CLEAN_SECONDS` plus one sweep), or that another visitor can read or download.
 - **Demo isolation:** one visitor of the public demo seeing another visitor's calls or reports, or
   getting around the per-session, global or daily limits.
-- **Secrets:** an API key or session secret exposed in the app, the repository, the image or logs.
-- **The app itself:** tracebacks or server details shown to users, request bodies accepted beyond the documented
-  limits, or any
-  way for a visitor to read or change files or data they should not.
+- **Secrets:** an API key or the session-id salt (`SESSION_ID_SALT`) exposed in the app, the repository, the image or logs.
+- **The app itself:** tracebacks or server details shown to users, request bodies accepted beyond
+  the documented limits, or any way for a visitor to read or change files or data they should not.
 - **The audit log:** any way to change or delete an audit entry through the product.
 - **Dependencies:** a known vulnerability in a dependency that the product's own use makes
   exploitable.

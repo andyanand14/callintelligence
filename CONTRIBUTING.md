@@ -24,8 +24,9 @@ few rules here are stricter than usual. They come first.
    to need an exception, open an issue first.
 4. **Documented behaviour changes start in the spec.** If your change alters what
    [docs/spec/SPEC.md](docs/spec/SPEC.md) or [docs/requirements.md](docs/requirements.md) says the
-   product does, update the matching rows in the same pull request. Leave the SPEC version number
-   and its change-log line to the maintainer. Bug fixes that make the code match the docs need no spec change.
+   product does, update the matching rows in the same pull request. The maintainer bumps the SPEC
+   version and adds its change-log line when merging. Bug fixes that make the code match the docs
+   need no spec change.
 
 ## Questions and bugs
 

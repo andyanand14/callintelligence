@@ -89,3 +89,56 @@ def test_readme_links_the_docs() -> None:
     readme = _text("README.md")
     for rel in DOCS:
         assert f"({rel})" in readme, f"README does not link {rel}"
+
+
+ANCHOR_LINK = re.compile(r"\]\(([^)\s#]*)#([^)\s]+)\)")
+MAKE_TARGET = re.compile(r"(?:`|^\s*)make ([a-z][\w-]*)", re.M)
+
+
+def _slug(heading: str) -> str:
+    """GitHub's heading anchor: lowercase, drop punctuation (keep - and _), spaces to hyphens."""
+    text = re.sub(r"[^\w\s-]", "", heading.strip().lower())
+    return text.replace(" ", "-")
+
+
+def _anchors(rel: str) -> set[str]:
+    headings = re.findall(r"^#{1,6}\s+(.+?)\s*$", _text(rel), re.M)
+    return {_slug(h) for h in headings}
+
+
+@pytest.mark.parametrize("rel", (*DOCS, "README.md"))
+def test_link_anchors_resolve(rel: str) -> None:
+    base = (ROOT / rel).parent
+    dead = []
+    for target, fragment in ANCHOR_LINK.findall(_text(rel)):
+        if "://" in target:
+            continue
+        doc = (base / target).resolve().relative_to(ROOT).as_posix() if target else rel
+        if fragment not in _anchors(doc):
+            dead.append(f"{target}#{fragment}")
+    assert dead == [], f"{rel} links to missing headings: {dead}"
+
+
+@pytest.mark.parametrize("rel", (*DOCS, "README.md"))
+def test_make_targets_exist(rel: str) -> None:
+    makefile = _text("Makefile")
+    missing = sorted(
+        t
+        for t in set(MAKE_TARGET.findall(_text(rel)))
+        if not re.search(rf"^{re.escape(t)}:", makefile, re.M)
+    )
+    assert missing == [], f"{rel} names make targets the Makefile lacks: {missing}"
+
+
+def test_slug_matches_github_rules() -> None:
+    assert _slug("21. Repository structure & layout") == "21-repository-structure--layout"
+    assert _slug("Limitations and trade-offs") == "limitations-and-trade-offs"
+
+
+def test_dependabot_keeps_the_docker_base_on_python_311() -> None:
+    import yaml
+
+    data = yaml.safe_load(_text(".github/dependabot.yml"))
+    docker = next(u for u in data["updates"] if u["package-ecosystem"] == "docker")
+    ignored = {i["dependency-name"]: i.get("versions", []) for i in docker.get("ignore", [])}
+    assert ">=3.12" in ignored.get("python", []), "Dockerfile base must stay on Python 3.11"
