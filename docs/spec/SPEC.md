@@ -2,13 +2,14 @@
 
 > [!NOTE]
 > **Who this is for:** this is the build contract the code follows. New to the project? Start with
-> [README.md](../../README.md), then [docs/architecture.md](../architecture.md). The most useful
+> [README.md](../../README.md), then [docs/requirements.md](../requirements.md) (the requirements in
+> plain language) and [docs/architecture.md](../architecture.md). The most useful
 > parts here are 📋 §3.1 (every requirement with the test that proves it), 🧭 §4.2 (the pipeline
 > graph), ⚙️ §11 (configuration) and 🔐 §17 (threats and mitigations).
 
 | | |
 |---|---|
-| **Version** | 1.61 · 2026-12-09 |
+| **Version** | 1.62 · 2026-12-12 |
 | **Status** | **APPROVED** by the project owner on 2026-11-24 ("approve spec"); recorded in §20. Changes now need an ADR + version bump + §20 line + project owner approval |
 | **Sources** | [RD] requirements and evaluation guide · [RB] grading rubric · [MF] milestones and FAQ — course material in `docs/source/` (git-ignored, never published) |
 | **Precedence** | [RB] > [RD] > [MF] > this spec. If this spec conflicts with a source, the source wins and this spec is corrected through an ADR |
@@ -781,6 +782,7 @@ The live checks are automated in `scripts/smoke.py --url <url> --milestone M<n>`
 | 1.59 | 2026-12-09 | v1.0.6 fixes from the fifth pre-submission review: a failed History row shows its stored reason; `CallReport` gains PII-masked `caller_id` and `department`, and the PDF header shows them with the duration (never the upload file name); only non-Customer lines count as a recording disclosure; "stop/don't follow your instructions" is caught (still 22 names) | Learner request to validate and submit; fifth persona review |
 | 1.60 | 2026-12-09 | v1.0.7 fixes from the final pre-submission review: `CallReport.pii_redacted` carries the transcript redaction counts (the JSON no longer reads as "no PII" when only `intake.pii_scan` is false); History score header `Score (/5)`; README eval paragraph | Learner request to validate and submit; final persona review |
 | 1.61 | 2026-12-09 | v1.0.8: the QA prompt says the transcript is speech-to-text, so misheard words are never cited as the agent's mistakes | Final persona review (live finding) |
+| 1.62 | 2026-12-12 | Public docs for open source (no behaviour change): `docs/requirements.md` (product requirements in plain language, ISO/IEC/IEEE 29148 outline, RFC 2119 keywords, traced to §3.1), `CONTRIBUTING.md` and `SECURITY.md` added to §21.1, the §21.3 allowlist and `public_check.py`; `tests/unit/test_project_docs.py` keeps their IDs, links, paths, weights and pattern count in step with the code | Project owner, 2026-12-12 ("do all 3") |
 
 ---
 
@@ -797,6 +799,7 @@ callintelligence/                                   M
 ├── README.md                  setup, run, test, architecture, GPU notes     M0 → M7
 ├── CHANGELOG.md               drafted from merged PR titles, then edited           M0
 ├── LICENSE                    MIT (holder "CallIntelligence contributors"; the learner may change it at M7, shown in the pre-public diff)   M0
+├── CONTRIBUTING.md · SECURITY.md   how to contribute; how to report a vulnerability privately   1.0.x (v1.62)
 ├── pyproject.toml · requirements.lock                                      M0
 ├── Makefile                   all REQ-DEP-04 targets                       M0
 ├── Dockerfile · .dockerignore                                              M0 (S2a minimal; S5 production)
@@ -848,6 +851,7 @@ callintelligence/                                   M
     ├── reviews/ 🔒            RUBRIC-MATRIX.md, M<n>-selfcheck.md, M<n>-review.md, (local only, never committed; §21.3)   created locally in M0, never tracked
     ├── learn/ 🔒                 local study notes (per-slice notes, glossary, practice Q&A, M7 walkthrough)   M0 →
     ├── eval.md                                                             M4
+    ├── requirements.md        product requirements in plain language (what and why; traces to §3.1)   1.0.x (v1.62)
     └── images/                README screenshots (synthetic data only)     M7
 🔒 also git-ignored: BUILD_INFO (generated), docs/decisions/, docs/progress/progress.json, .claude/worktrees/, docs/reviews/, docs/learn/, docs/plan/, .env, .queue/, docs/progress/STATE.md, docs/progress/daily/, .claude/settings.local.json, .public-check.local, model caches, .venv/, __pycache__/, .coverage, htmlcov/
 ```
@@ -881,6 +885,8 @@ The code is shared publicly, so a file is checked in only if a grader, a user or
 | `scripts/` (`version.sh`, `deploy_space.sh`, `smoke.py`, `public_check.py`, `make_samples.py`, `eval.py`) | Build, deploy, checks |
 | `.github/` (`workflows/ci.yml`, `dependabot.yml`, `pull_request_template.md`; arrive in S3b), `.gitignore`, `.pre-commit-config.yaml`, `.gitleaks.toml`, `.public-check-allow`, `.pip-audit-ignore` | CI and hygiene |
 | `docs/spec/SPEC.md`, `docs/architecture.md`, `docs/eval.md` | Design, trade-offs and measured results for graders and readers |
+| `docs/requirements.md` | Self-contained product requirements for outside readers, who cannot open the course sources; traces each requirement to §3.1 (v1.62) |
+| `CONTRIBUTING.md`, `SECURITY.md` | How to contribute safely, and how to report a vulnerability privately (open-source community files, v1.62) |
 | `CLAUDE.md`, `docs/process/ORCHESTRATOR-PROMPT.md`, `.claude/commands/ec-resume.md` | Shows the AI-assisted build process; generic; course files are referred to only as `docs/source/requirements.md`, `rubric.md` and `milestones.md`. If moved local, CLAUDE.md's links to them become dead and the README must not point to them. The learner can move these to local before v1.0.0 (one ADR line) |
 
 **Never checked in:** `docs/reviews/` (all reviews and scores), `docs/decisions/` (ADRs), `docs/progress/progress.json`, `docs/learn/` (local study notes), `docs/plan/`, `docs/progress/STATE.md`, deploy logs and the export folder, `docs/progress/daily/`, `docs/source/`, `.queue/`, `.env`, `.claude/settings.local.json`, `.public-check.local`, `BUILD_INFO`, `data/audio/`, `data/*.db`, model caches, `.venv/`, `__pycache__/`, `.coverage`, `htmlcov/`.

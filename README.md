@@ -17,7 +17,7 @@ score computed in code, not by the model.
 
 | 🚀 [Setup](#setup) | 🧭 [How it works](#architecture) | 🔍 [Evidence](#where-to-find-the-evidence) | ⚙️ [Configuration](#configuration) | 🖥️ [Usage](#usage) |
 |---|---|---|---|---|
-| 🧪 [Tests](#tests) | 📊 [Evaluation](#evaluation) | ⚠️ [Limitations](#limitations-and-trade-offs) | 🛠️ [Troubleshooting](#troubleshooting) | 📐 [Architecture doc](docs/architecture.md) |
+| 🧪 [Tests](#tests) | 📊 [Evaluation](#evaluation) | ⚠️ [Limitations](#limitations-and-trade-offs) | 🛠️ [Troubleshooting](#troubleshooting) | 📋 [Requirements, contributing and security](#requirements-contributing-and-security) |
 
 **Try it in a few minutes** (no API key; needs network for the install and the first start, which
 downloads the Whisper model; uses canned model answers):
@@ -675,6 +675,15 @@ The project was built with Claude Code as a course capstone. `CLAUDE.md` holds t
 `REQ-*`, build stages M0–M7), and [docs/process/ORCHESTRATOR-PROMPT.md](docs/process/ORCHESTRATOR-PROMPT.md)
 describes how the build was run. Decision records (ADR-*), reviews and local progress notes
 referenced in those files are kept private; the decisions are summarised in the SPEC.
+
+## Requirements, contributing and security
+
+| Document | Read it for |
+|---|---|
+| [docs/requirements.md](docs/requirements.md) | What the product must do and why: goals, users, user journeys, functional and non-functional requirements, limits, and how each is checked |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Setting up, the test rules, the product rules P1–P11, and how to open a pull request |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability privately, and what is in scope |
+| [docs/architecture.md](docs/architecture.md) · [docs/eval.md](docs/eval.md) · [CHANGELOG.md](CHANGELOG.md) | Diagrams, measured quality, and what changed in each release |
 
 ## Licence
 

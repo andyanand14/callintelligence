@@ -165,6 +165,9 @@ def test_path_not_allowed(path: str) -> None:
         ".public-check-allow",
         ".pip-audit-ignore",
         ".claude/commands/ec-resume.md",
+        "docs/requirements.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
     ],
 )
 def test_allowlisted_paths_pass(path: str) -> None:
