@@ -8,6 +8,21 @@ rules in `CLAUDE.md`. Versions follow the build stages: M6 shipped as 0.9.0, so 
 
 ## [Unreleased]
 
+### Added
+
+- `docs/requirements.md`: the product requirements in plain language (goals, users, user
+  journeys, functional and non-functional requirements, limits, verification), each traced to
+  SPEC §3.1.
+- `CONTRIBUTING.md` (setup, test rules, product rules, pull requests) and `SECURITY.md` (private
+  vulnerability reporting, scope, safe testing), linked from the README.
+- A test keeps these docs in step with the code: SPEC IDs, links, paths, QA weights and the
+  injection pattern count. SPEC 1.62.
+
+### Changed
+
+- Dependabot no longer proposes Python base images newer than 3.11 (the supported version);
+  digest updates still come through.
+
 ## [1.0.8] - 2026-12-09
 
 ### Changed
